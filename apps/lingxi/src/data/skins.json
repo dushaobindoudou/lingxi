@@ -1,6 +1,26 @@
 [
   {
     "schemaVersion": 1,
+    "id": "lingxi-tabby",
+    "name": "灵犀奶猫",
+    "description": "灰棕暖虎斑 · 雪白围嘴与小手套 · 琥珀大眼",
+    "rigId": "lingxi-cat-v1",
+    "pattern": "tabby",
+    "materials": {
+      "fur": "#BD9A7E",
+      "pattern": "#6D4F3B",
+      "cream": "#FCF5EC",
+      "iris": "#C9A75A",
+      "pupil": "#211813",
+      "nose": "#F29AA4",
+      "paw": "#FCF5EC",
+      "mouth": "#6A423C",
+      "whisker": "#FFFBF6",
+      "tongue": "#F08EA2"
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "apricot-letter",
     "name": "杏糖来信",
     "description": "暖杏橘 · 奶油围嘴 · 焦糖细纹",

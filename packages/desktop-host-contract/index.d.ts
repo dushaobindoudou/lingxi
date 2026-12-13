@@ -105,6 +105,8 @@ export type PettingRegion = 'head' | 'body' | 'belly';
 export interface Renderer {
   /** Surface hit on the posed cat; no screen-box approximation. */
   pettingHitTest?(point: { x: number; y: number }, bellyExposed: boolean): PettingRegion | null;
+  /** Optional playful tap reaction (e.g., nose boop or paw high-five). */
+  boopAt?(point: { x: number; y: number }): 'nose' | 'paw' | 'body' | null;
   readonly capabilities: RendererCapabilities;
   /** Actual body/toy contact; optional for renderers with no physical geometry. */
   toyInteraction?(request: ToyInteractionRequest): ToyInteraction | null;
@@ -120,6 +122,8 @@ export interface Renderer {
    * than an error - a persisted theme id can outlive the asset it named.
    */
   setSkin?(id: string): void;
+  /** Switch the wearable accessory ("配饰") by id. Optional: ignored by renderers without accessories. */
+  setAccessory?(id: string): void;
   /**
    * Replace the renderer's clip library, expression set and theme catalogue with user-supplied
    * ones. Returns a list of per-file problems; anything that failed validation is NOT applied,
@@ -171,6 +175,9 @@ export interface Renderer {
    * body, and a cat that walks out from under its own grooming animation reads as broken.
    */
   readonly playingAction?: { id: string; remainingMs: number; legFree: boolean } | null;
+  /** Ground the character covered by itself since last asked (logical px) - a pounce that has landed - for the host to
+   *  move the simulation on by (life engine `lunge`); null when there is none. Asked once a frame, after render. */
+  takeLunge?(): { x: number; y: number } | null;
   /** Where the character's head currently is on screen, for anchoring overlays like a speech
    *  bubble. Same logical pixel space as resize/render. */
   headScreenPoint?(): { x: number; y: number };
@@ -231,7 +238,14 @@ export interface Renderer {
    * hit when the host supports precise hit testing.
    */
   render(
-    state: { state: string; position: { x: number; y: number }; facing: 1 | -1; pointer?: { engaged: boolean; byUser: boolean }; pettingContact?: boolean },
+    state: {
+      state: string;
+      position: { x: number; y: number };
+      facing: 1 | -1;
+      pointer?: { engaged: boolean; byUser: boolean };
+      pettingContact?: boolean;
+      toy?: { kind: string; position: { x: number; y: number }; charge?: number; aiming?: { x: number; y: number } | null } | null;
+    },
     deltaSeconds: number,
     cursor: { x: number; y: number } | null,
   ): void;

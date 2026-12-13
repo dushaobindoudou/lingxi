@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createShortCoatMaterial, type createCoatMotion } from './realistic-groom.ts';
 
 // Short hairs where groom.bin leaves the painted skin showing. Its strands are 15-25 mm on the head and body and groomed
 // away from the features; on the paws they are 2-6 mm. So close up there was a bald ring round each eye, a smooth,
@@ -30,7 +31,7 @@ export interface CoatFuzzRegion {
   vertexValues?: Float32Array;
 }
 
-export function createCoatFuzz(mesh: THREE.SkinnedMesh, region: CoatFuzzRegion): THREE.SkinnedMesh | null {
+export function createCoatFuzz(mesh: THREE.SkinnedMesh, region: CoatFuzzRegion, motion?: ReturnType<typeof createCoatMotion>): THREE.SkinnedMesh | null {
   const g = mesh.geometry, p = g.getAttribute('position'), col = g.getAttribute('color'), normals = g.getAttribute('normal');
   const joints = g.getAttribute('skinIndex'), weights = g.getAttribute('skinWeight'), ix = g.getIndex(), coat = g.getAttribute('furScale');
   if (!p || !col || !normals || !joints || !weights) return null;
@@ -127,7 +128,7 @@ export function createCoatFuzz(mesh: THREE.SkinnedMesh, region: CoatFuzzRegion):
     geometry.morphTargetsRelative = true;
     geometry.morphAttributes.position = morphs.map((values) => new THREE.BufferAttribute(values.slice(0, made * 12), 3));
   }
-  const fuzz = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
+  const fuzz = new THREE.SkinnedMesh(geometry, createShortCoatMaterial(geometry, motion));
   fuzz.name = `${mesh.name}_${region.name}`;
   fuzz.bind(mesh.skeleton, mesh.bindMatrix);
   fuzz.bindMode = mesh.bindMode;

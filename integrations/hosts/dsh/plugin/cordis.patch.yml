@@ -1,0 +1,4 @@
+# cordis.patch.yml — dsh profile overlay mounting dsh-lingxi (the 灵犀 desktop cat's tools).
+- insert:
+    - id: lingxi
+      name: dsh-lingxi

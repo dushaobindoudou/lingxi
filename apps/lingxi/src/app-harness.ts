@@ -4,13 +4,15 @@
 // is what makes this possible - keep it that way.
 //
 // Dev-only entry: not in vite.config.ts's build inputs.
+import { createKittenRenderer } from './kitten-renderer.ts';
 import { createThreeRenderer } from './renderer.ts';
 import { createRealisticRenderer } from './realistic-renderer.ts';
 import { frameDelta } from './animation-clock.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx } from './fx/stage-fx.ts';
+import { createVoice } from './voice.ts';
 import { createPerformanceRunner } from './fx/performances.ts';
-import { pickPointerReaction } from './anim/interactions.ts';
+import { pickPointerReaction, pickToyReaction } from './anim/interactions.ts';
 import { createLifeEngine, DEFAULT_WANDER_SPEED } from '../../../packages/life-engine/src/index.mjs';
 
 const log = document.getElementById('log')!;
@@ -34,10 +36,24 @@ if (params.has('nolog')) log.style.display = 'none';
 // ?bg=<css colour>: what is behind the (transparent) window - the app floats over the desktop, not over this page's dark grey
 if (params.get('bg')) document.documentElement.style.background = document.body.style.background = params.get('bg')!;
 const REALISTIC_URL = `${import.meta.env.BASE_URL}characters/lingxi-realistic/current/cat.glb`;
+// The switcher only forwards the host contract's methods, so the look-dev hooks (tuneLookdev) need the real
+// renderer kept on the side.
+let realisticRenderer: ReturnType<typeof createRealisticRenderer> | null = null;
 const renderer = createRendererSwitcher({
   voxel: () => createThreeRenderer(),
-  realistic: () => createRealisticRenderer({ assetUrl: REALISTIC_URL, shells: Number(params.get('shells') ?? 32), originalGroom: params.get('fur') !== 'shells', autonomous: !params.has('still'), clipBlinks: !params.has('noblink'), fitCanvasToCat: params.has('fit') }),
+  kitten: () => createKittenRenderer(error => {
+    say(String(error));
+    void renderer.switchStyle('voxel');
+  }),
+  realistic: () => {
+    const next = createRealisticRenderer({ assetUrl: REALISTIC_URL, shells: Number(params.get('shells') ?? 32), originalGroom: params.get('fur') !== 'shells', autonomous: !params.has('still'), clipBlinks: !params.has('noblink'), fitCanvasToCat: params.has('fit'), lookdev: params.get('lookdev') });
+    realisticRenderer = next;
+    return next;
+  },
 });
+if (params.get('style') === 'kitten') {
+  void renderer.switchStyle('kitten').then(result => say('kitten ' + JSON.stringify(result)));
+}
 if (params.get('style') === 'realistic') {
   void renderer.switchStyle('realistic').then((r) => { say(`style realistic: ${JSON.stringify(r)}`);
     if (r.applied) {
@@ -53,11 +69,15 @@ if (params.get('style') === 'realistic') {
 }
 say(`renderer created in ${(performance.now() - t0).toFixed(0)}ms`);
 renderer.mount(stage);
-const fx = createStageFx();
+// ?voice: the companion's voice with speech and sounds on - packed lines only (no host to run edge-tts), else the
+// system voice
+const voice = createVoice({ synthesize: () => Promise.reject(new Error('no host in the harness')), log: say });
+if (params.has('voice')) voice.set({ enabled: true, sfx: true, volume: 0.7, voice: params.get('voice') || 'zh-CN-YunxiaNeural' });
+const fx = createStageFx({ onSay: (text) => voice.speak(text) });
 fx.mount(stage);
 say('renderer + fx mounted');
 // for scripted look-dev captures (Chrome DevTools protocol): the renderer, to hold expressions and find the head
-(window as unknown as { __harness: unknown }).__harness = { renderer, get engine() { return engine; }, get performances() { return performances; } };
+(window as unknown as { __harness: unknown }).__harness = { renderer, voice, get realistic() { return realisticRenderer; }, get engine() { return engine; }, get performances() { return performances; } };
 
 const width = stage.clientWidth;
 const height = stage.clientHeight;
@@ -70,6 +90,7 @@ say('scale 0.5 applied');
 const engine = createLifeEngine({
   bounds: { width, height },
   position: { x: width / 2, y: height / 2 },
+  toyInteraction: renderer.toyInteraction,
 });
 say('life engine created');
 
@@ -77,6 +98,8 @@ let cursor: { x: number; y: number } | null = null;
 window.addEventListener('mousemove', (e) => { cursor = { x: e.clientX, y: e.clientY }; });
 
 let lastFrameAt: number | null = null;
+let toyReactionUntil = 0;
+let heldForAction: string | null = null;
 let first = true;
 let errors = 0;
 function frame(now: number) {
@@ -89,7 +112,7 @@ function frame(now: number) {
     engine.setSprintPace(renderer.sprintPace?.() ?? null);
     // ?still=1: a fixed, centred, idle cat for look-dev comparisons (no wandering between screenshots)
     let snapshot = params.has('still')
-      ? ({ ...engine.tick(now, null), state: 'idle', position: { x: width / 2, y: height * 0.62 }, facing: 1 } as ReturnType<typeof engine.tick>)
+      ? ({ ...engine.tick(now, null), state: 'idle', position: { x: width / 2, y: height * (renderer.activeStyle === 'kitten' ? .80 : .62) }, facing: 1 } as ReturnType<typeof engine.tick>)
       : engine.tick(now, cursor, cursor ? renderer.hitTest(cursor, true) : false);
     if (params.has('walk') && readyAt != null) {
       const speed = Number(params.get('walk'));
@@ -100,6 +123,21 @@ function frame(now: number) {
         position: { x: width * .25 + (forward ? p : span * 2 - p), y: height * .68 } };
     }
     renderer.render(snapshot, dt, cursor);
+    // as main.ts: toy reactions, a landed pounce moving the engine on, and the legs held for a playing action
+    if (snapshot.toy && snapshot.toy.kind !== 'pet' && snapshot.state === 'play_toy' && now >= toyReactionUntil && !params.has('noreact')) {
+      const aim = snapshot.target ?? snapshot.toy.position;
+      const reaction = pickToyReaction({ kind: snapshot.toy.kind, distance: Math.hypot(aim.x - snapshot.position.x, aim.y - snapshot.position.y),
+        toySpeed: Math.hypot(snapshot.toy.velocity.x, snapshot.toy.velocity.y), held: snapshot.toy.held, playingClip: renderer.playingAction?.id });
+      if (reaction) {
+        if (reaction.clip) { renderer.playAction?.(reaction.clip); say(`toy reaction ${reaction.clip}`); }
+        toyReactionUntil = now + reaction.cooldownMs;
+      }
+    }
+    const lunge = renderer.takeLunge?.();
+    if (lunge) say(`lunge ${lunge.x.toFixed(0)},${lunge.y.toFixed(0)}: ${engine.lunge(lunge.x, lunge.y)}`);
+    const playing = renderer.playingAction ?? null;
+    if (playing && playing.id !== heldForAction) { heldForAction = playing.id; if (!playing.legFree) engine.hold(playing.remainingMs, now, true); }
+    else if (!playing) heldForAction = null;
     fx.petHand(snapshot.toy?.kind === 'pet' ? cursor : null);
     if (params.get('toy') === 'pet' && snapshot.toy?.kind === 'pet' && cursor && renderer.hitTest(cursor, true)) {
       if (lastStrokePoint) strokeTravel += Math.hypot(cursor.x - lastStrokePoint.x, cursor.y - lastStrokePoint.y);
@@ -156,6 +194,7 @@ const performances = createPerformanceRunner({
   petPosition: () => engine.position,
   restoreCamera: () => renderer.setCameraPreset?.('game'),
   now: () => performance.now(),
+  dub: { say: (text) => voice.speak(text), sound: (name, durationMs) => voice.sound(name, durationMs) },
 });
 (window as unknown as Record<string, unknown>).__lingxi = {
   renderer, engine, stage, fx, performances,

@@ -9,7 +9,7 @@
 // a request overtaken by a newer one is disposed when it lands, never applied.
 import type { Renderer, RendererCapabilities } from '../../../packages/desktop-host-contract/index.d.ts';
 
-export type RenderStyle = 'voxel' | 'realistic';
+export type RenderStyle = 'fluffy' | 'stylized' | 'voxel' | 'realistic' | 'kitten';
 type Factory = () => Renderer & { readonly ready?: Promise<void> };
 type FrameState = Parameters<Renderer['render']>[0];
 
@@ -19,14 +19,17 @@ export interface RendererSwitcher extends Renderer {
   switchStyle(style: RenderStyle): Promise<{ applied: boolean; error?: string }>;
 }
 
-export function createRendererSwitcher(factories: Record<RenderStyle, Factory>, initial: RenderStyle = 'voxel'): RendererSwitcher {
-  let active: Renderer = factories[initial]();
+export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Factory>>, initial: RenderStyle = 'voxel'): RendererSwitcher {
+  const initialFactory = factories[initial];
+  if (!initialFactory) throw new Error(`missing renderer factory for initial style "${initial}"`);
+  let active: Renderer = initialFactory();
   let activeStyle: RenderStyle = initial;
   let generation = 0;
   let container: HTMLElement | null = null;
   let size: { w: number; h: number } | null = null;
   let scale: number | null = null;
   let skin: string | null = null;
+  let accessory: string | null = null;
   let camera: string | null = null;
   let lastFrame: { state: FrameState; cursor: { x: number; y: number } | null } | null = null;
   let pendingStyle: RenderStyle | null = null;
@@ -41,7 +44,9 @@ export function createRendererSwitcher(factories: Record<RenderStyle, Factory>, 
     if (pendingStyle == null) return { applied: true }; // asked back for what is already showing
     let next: (Renderer & { readonly ready?: Promise<void> }) | null = null;
     try {
-      next = factories[style]();
+      const factory = factories[style];
+      if (!factory) throw new Error(`unknown render style "${style}"`);
+      next = factory();
       await next.ready;
       if (mine !== generation) { next.dispose(); return { applied: false }; }
       if (container) next.mount(container);
@@ -49,6 +54,7 @@ export function createRendererSwitcher(factories: Record<RenderStyle, Factory>, 
       if (scale != null) next.setScale(scale);
       if (camera != null) next.setCameraPreset?.(camera);
       if (skin != null) next.setSkin?.(skin);
+      if (accessory != null) next.setAccessory?.(accessory);
       if (lastFrame) next.render(lastFrame.state, 0, lastFrame.cursor);
       const old = active;
       active = next;
@@ -69,11 +75,13 @@ export function createRendererSwitcher(factories: Record<RenderStyle, Factory>, 
     switchStyle,
     get capabilities(): RendererCapabilities { return active.capabilities; },
     pettingHitTest: (point, exposed) => active.pettingHitTest?.(point, exposed) ?? null,
+    boopAt: (point) => active.boopAt?.(point) ?? null,
     toyInteraction: (request) => active.toyInteraction?.(request) ?? null,
     mount(target) { container = target; active.mount(target); },
     resize(w, h) { size = { w, h }; active.resize(w, h); },
     setScale(s) { scale = s; active.setScale(s); },
     setSkin(id) { skin = id; active.setSkin?.(id); },
+    setAccessory(id) { accessory = id; active.setAccessory?.(id); },
     applyCustomAssets: (payload) => active.applyCustomAssets?.(payload) ?? [],
     get customBubbleStyle() { return active.customBubbleStyle ?? null; },
     setCameraPreset(id) { camera = id; active.setCameraPreset?.(id); },
@@ -81,6 +89,7 @@ export function createRendererSwitcher(factories: Record<RenderStyle, Factory>, 
     playAction: (id) => active.playAction?.(id) ?? false,
     playExpression: (name, holdMs) => active.playExpression?.(name, holdMs) ?? false,
     get playingAction() { return active.playingAction ?? null; },
+    takeLunge: () => active.takeLunge?.() ?? null,
     headScreenPoint: () => active.headScreenPoint?.() ?? { x: lastFrame?.state.position.x ?? 0, y: lastFrame?.state.position.y ?? 0 },
     rumpScreenPoint: (onGround?: boolean) => active.rumpScreenPoint?.(onGround) ?? { x: lastFrame?.state.position.x ?? 0, y: (lastFrame?.state.position.y ?? 0) - (onGround ? 0 : (active.screenExtent?.().above ?? 120) * 0.35) },
     screenExtent: () => active.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 },

@@ -61,3 +61,29 @@ test('returning to the current form cancels an in-flight model switch', async ()
   assert.equal(created[0].disposed, false);
   switcher.dispose();
 });
+
+test('stylized style forwards accessory changes and switches smoothly to voxel and back', async () => {
+  const calls = [];
+  const make = (style) => ({
+    capabilities: { style },
+    mount() {},
+    resize() {},
+    setScale() {},
+    setSkin(id) { calls.push([style, 'skin', id]); },
+    setAccessory(id) { calls.push([style, 'accessory', id]); },
+    render() {},
+    dispose() {},
+  });
+  const switcher = createRendererSwitcher({
+    stylized: () => make('stylized'),
+    voxel: () => make('voxel'),
+    realistic: () => make('realistic'),
+  }, 'stylized');
+  assert.equal(switcher.activeStyle, 'stylized');
+  switcher.setSkin('lingxi-tabby');
+  switcher.setAccessory('sprout');
+  assert.deepEqual(await switcher.switchStyle('voxel'), { applied: true });
+  assert.deepEqual(await switcher.switchStyle('stylized'), { applied: true });
+  assert.ok(calls.some((c) => c[0] === 'stylized' && c[1] === 'accessory' && c[2] === 'sprout'));
+  switcher.dispose();
+});

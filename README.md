@@ -6,91 +6,61 @@
 
 > 你忙你的，我在这里。
 
-一只安静住在 macOS 桌面上的 3D 小猫。它会散步、休息、躲开鼠标，也会追毛线球、扑逗猫棒。
-接入编程 Agent 后，任务完成、失败或需要你处理时，它会用表情、动作和头顶气泡提醒你。
+一只安静住在 macOS 桌面上的 **Live2D 2.5D 超毛绒治愈奶猫**。
+与品牌 Logo 一脉相承的细腻绒毛与水汪汪大眼睛，会随着你的鼠标转头追视、缓慢信任眨眼、耳尖轻抖、尾巴慢摇；鼠标直接划过毛发就能享受**指尖凹陷绒毛**的真实撸猫手感，摸着摸着它会眯成 `^ ^` 笑眼呼噜、甚至开心到翻肚皮露粉色小肉垫。**右键小猫**即可喂小鱼干、逗猫棒、毛线球、翻肚皮或蜷成毛球安睡。
 
-<img src="assets/brand/lingxi-icon-v3.png" width="200" alt="灵犀：灰棕虎斑小猫，露出白色小爪" />
+<img src="assets/brand/fluffy-showcase.png" width="880" alt="灵犀 Live2D 2.5D 超毛绒奶猫实机渲染展示：11 种姿态与 7 种原画表情" />
 
-支持方块猫与写实猫两种形态，在主界面「外观 → 风格」中随时切换；上图为品牌形象。
+*以上均为实时 WebGL 实机渲染效果。默认使用 **毛绒奶猫（Live2D 2.5D）**，同时支持在「装扮 → 风格」中随时切换 **软萌 3D 猫**、**方块猫** 与 **写实猫**。*
 
-当前最新版本为 **v1.2.1**。支持 **macOS 12 及以上、Apple 芯片和 Intel**。
+支持 **macOS 12 及以上（Apple 芯片 & Intel）**。
+
+## 为什么你会喜欢它
+
+- **与 Logo 一样的极致萌毛绒奶猫**：11 种发丝级无白边精抠原画姿态（揣手看你、毛绒面包趴、伸爪懒趴、蜷成毛球安睡、翻肚皮露粉肉垫、舔爪、洗脸、挠耳、立身扑抓、抬爪贴贴、炸毛哈气）× 7 种无缝原画表情（`^ ^` 开心笑眼、安然闭眼、困困半睁、俏皮眨眼、星星眼、张嘴打哈欠、吐小舌头），实时 WebGL 64×64 Live2D 网格呼吸与 2.5D 视差驱动，60fps 轻盈流畅、低占用。
+- **真正想每天看一看、摸一摸的真实手感**：鼠标直接划过就能撸猫，指尖下的毛发会随抚摸真实凹陷、耳朵放松下垂、脸颊微红并响起轻柔奶猫呼噜声；连续轻抚还会开心翻肚皮，轻点粉鼻子会害羞缩头，轻点爪爪会和你击掌。
+- **桌面右键随手互动**：不用反复打开设置窗口——直接在桌面上**右键小猫**即可喂小鱼干、摸摸头、丢毛线球、挥逗猫棒、玩激光笔、翻肚皮、蜷团睡、洗脸舔爪或一键开关呼噜喵声；双击小猫它会蹭蹭你并冒爱心。
+- **无压力治愈陪伴**：记录相伴天数、今日陪伴时长、投喂与贴贴次数，逐步解锁「初遇小团子 → 桌边好朋友 → 黏人小跟班 → 暖心小太阳 → 灵魂小暖炉」称号；不同时间段给你温柔问候，绝不饿死、绝不催促。
+- **输入时不打扰**：在「设置 → 输入时不打扰」开启并授权辅助功能后，打字写文档时自动绕开输入框与当前行（只检测位置，绝不读取输入内容）。
+- **贴心生活提醒 & 柔和音效**：支持喝水、伸懒腰、站会等日常与每日重复提醒；可选开启柔和的喵喵、呼噜音效与可爱朗读配音。
+- **自由 DIY**：动作、表情、毛色与气泡样式均支持本地 JSON 与贴图自定义。
+
+## 2.0 的绒毛 3D 奶猫
+
+安装包内置毛绒、软萌 3D、方块、写实四种形态。在「装扮」中可查看第五种绒毛 3D 奶猫的可用状态。它使用独立的本地模型包和支持 WebGPU 的 Google Chrome，公开发行包不包含第三方模型与原型脚本。缺少资源时其他形态仍可使用。
+
+已经拥有匹配资源的用户可从仓库根目录执行 `node scripts/install-kitten-pack.mjs /path/to/pack`，安装程序会按版本清单核对文件。重启灵犀后再选择「绒毛 3D」。只有选用该形态时才会通过隔离的 Chrome 实例在本机渲染，资源开销较高。10 套内置配色、动作和表情按新骨架近似映射，暂不支持自定义贴图和配饰。
+
+在设置中可分别开启猫叫与气泡朗读。常用台词随应用提供。若另行安装 edge-tts，开启朗读后未收录的台词会交给在线语音服务合成，内容可能包括任务消息。需要仅使用本地音效时请关闭气泡朗读。
 
 ## 下载与安装
 
-1. 打开 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest)，下载最新应用版本的 `Lingxi-<版本>-universal.dmg`。
-2. 打开磁盘映像，将「灵犀」拖入「应用程序」，再启动它。
-3. 点击菜单栏猫咪图标 →「打开灵犀…」，可以调整大小、性格、外观、玩具和 Agent 接入。
+1. 打开 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest)，下载最新版本的 `Lingxi-<版本>-universal.dmg`。
+2. 打开磁盘映像，将「灵犀」拖入「应用程序」并启动。
+3. **右键桌面小猫**即可随手互动，或点击菜单栏猫咪图标 →「打开灵犀…」进入猫咪小窝。
 
-直接使用桌面应用不需要安装 Node.js 或 Rust。版本尚未发布时，Latest 仍会指向上一版，请以发布页版本号为准。
-签名与首次启动步骤以对应版本的发布说明为准；未经过 Apple 公证的构建需要在「系统设置 → 隐私与安全性」中允许打开。
-每个应用版本附 `SHA256SUMS.txt`，可以用 `shasum -a 256` 校验下载文件。
+> 直接使用桌面应用不需要安装 Node.js 或 Rust。未经过 Apple 公证的构建首次启动时，按发布说明在「系统设置 → 隐私与安全性」中点击「仍要打开」即可。每个版本附 `SHA256SUMS.txt` 可供校验。
 
-## 日常陪伴
+## 进阶：可选 AI 工具联动
 
-- **自己活动**：在屏幕边缘散步、休息和睡觉，工作时避开鼠标；隐藏猫咪、锁屏或睡眠时暂停活动与渲染。
-- **输入时不打扰**：在「设置 → 输入时不打扰」开启并授权辅助功能后，自动避开输入框和编辑器当前行，只检测位置，不读取输入内容。
-- **互动与玩具**：双击互动，或者放下毛线球、逗猫棒、激光笔。逗猫棒握柄跟手，羽毛自然摆动，猫靠近会蓄力跳扑。「玩法 → 撸猫」里按住左键轻轻摸头和身体；点「翻个肚皮」后可摸肚皮，点「结束撸猫」退出。
-- **自动特效**：在「设置」开启后，Agent 会结合任务特点偶尔给个小惊喜；默认关闭，至少间隔 10 分钟。手动特效仍在「玩法」中，托盘保留常用入口。
-- **任务提醒**：接入 Agent 后显示来源图标和会话名称，按失败、待处理、完成等事件作出反应。
-- **记事与提醒**：主界面可以添加提醒与每日重复提醒；你离开电脑时，提醒会等你回来再说。
-- **性格与外观**：五个性格滑杆影响行为，大小、视角、主题即时切换。动作、表情和皮肤支持通过 JSON 自定义。
+如果你同时使用编程或 AI 工具，灵犀也支持接入 **Claude Code、Codex、Cursor、WorkBuddy / CodeBuddy、豆包、DeepSeek Harness** 及任意 MCP 客户端——任务完成、出错或需要确认时，小猫会用表情和头顶气泡提醒你。日常单纯当治愈系桌宠使用完全不需要配置这些。
 
-## 接入编程 Agent
+- **Claude Code**：`claude plugin marketplace add dushaobindoudou/lingxi && claude plugin install lingxi@lingxi`
+- **Codex**：`codex plugin marketplace add dushaobindoudou/lingxi && codex plugin add lingxi@lingxi`
+- **通用 MCP 客户端**：使用 `npx -y lingxi-mcp`
+- 更多宿主说明见 [完整接入文档](integrations/README.md)。
 
-桌面应用和各接入渠道都只支持 macOS。插件与 MCP 服务在应用缺失时可以从 GitHub Releases 安装它，
-已有应用和用户数据会被复用。自动下载需要网络；桌面猫的日常行为在本地运行。
-DSH 推荐使用独立 npm 集成：`dsh plugin --profile <名称> add dsh-lingxi`。新版随包注册安装引导和互动 skill，支持实时能力查询及受设置控制的自动特效；[说明与版本](https://www.npmjs.com/package/dsh-lingxi)。不要同时加载 npm 集成和旧动态插件，以免重复注册工具。
+## 数据与隐私边界
 
-DSH 动态插件注册与 MCP 相同的 13 个工具。应用没装时，它会在后台用同一套安装器下载最新版；`LINGXI_AUTOINSTALL=0` 可关闭。说明见 [DSH skill](integrations/hosts/dsh/skills/lingxi-dsh/SKILL.md)。
-
-**Claude Code**（需要宿主 CLI；MCP 服务需要 Node.js 22+）：
-
-```sh
-claude plugin marketplace add dushaobindoudou/lingxi
-claude plugin install lingxi@lingxi
-```
-
-**Codex**：
-
-```sh
-codex plugin marketplace add dushaobindoudou/lingxi
-codex plugin add lingxi@lingxi
-```
-
-**其他 MCP 客户端**（需要 Node.js 22+；把 `cursor` 换成实际宿主身份）：
-
-```json
-{
-  "mcpServers": {
-    "lingxi": {
-      "command": "npx",
-      "args": ["-y", "lingxi-mcp"],
-      "env": { "LINGXI_AGENT": "cursor" }
-    }
-  }
-}
-```
-
-更多接法：[WorkBuddy / CodeBuddy](integrations/hosts/workbuddy/README.md)、[Cursor](integrations/hosts/cursor/README.md)、
-[豆包](integrations/hosts/doubao/README.md)、[DeepSeek Harness](integrations/hosts/dsh/README.md)、[完整接入说明](integrations/README.md)。
-
-以上命令使用本仓库提供的插件市场。官方插件目录的审核与上架是独立流程；仓库可安装不代表已经进入官方目录。
-`LINGXI_AUTOINSTALL=0` 可关闭自动安装，`LINGXI_AUTOSTART=0` 可关闭自动启动。
-
-## 数据与边界
-
-- HTTP 桥只监听 `127.0.0.1:47811`，除健康检查外需要本机 token。任务观察接口不会批准或执行 Agent 的任务。
-- Agent 回复可在本机用于生成气泡，不写入任务事件日志、不发送到通知 webhook。记忆、提醒和设置保存在本机配置目录。
-- 交互次数和靠近猫咪的时长只在内存统计，重启清空；不记录鼠标轨迹。数据位置见[配置目录说明](apps/lingxi/src-tauri/README-config.md)。
-- 当前只支持 macOS。多显示器坐标及部分蜷缩动作仍有已知限制，详见[已知问题](docs/KNOWN_ISSUES.md)。
+- 全部日常陪伴、毛色、配饰与提醒数据均保存在本机，不上传云端。
+- 输入区避让仅读取光标/输入框几何位置，不读取文字内容、不记录按键。
+- 可选的本地 HTTP 桥仅监听 `127.0.0.1:47811` 并受本机令牌保护。详见[配置目录说明](apps/lingxi/src-tauri/README-config.md)与[已知问题](docs/KNOWN_ISSUES.md)。
 
 ## 自定义与开发
 
-主界面 → 外观 →「导出内置资源为模板」，编辑配置目录的 `assets/`，再点「重新加载自定义资源」。
-无效资源保留内置版本并显示错误。[自定义规范](integrations/skills/lingxi-authoring/SKILL.md)。
+在主界面「装扮 → 导出内置资源为模板」即可导出可编辑的 JSON 与贴图模板，修改后点击「重新加载自定义资源」立即生效。[自定义规范](integrations/skills/lingxi-authoring/SKILL.md)。
 
-开发使用 Tauri 2、Rust、TypeScript 和 Three.js。环境、测试、回归探针和贡献流程见[参与开发](CONTRIBUTING.md)，
-打包签名与渠道发布见[发布指南](docs/RELEASING.md)。
+技术栈：Tauri 2 · Rust · TypeScript · Three.js。开发与测试见[参与开发](CONTRIBUTING.md)，打包与发布见[发布指南](docs/RELEASING.md)。
 
 [文档索引](docs/README.md) · [English docs](docs/en/README.md) · [更新日志](CHANGELOG.md) ·
 [报告问题](https://github.com/dushaobindoudou/lingxi/issues) · [安全报告](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)

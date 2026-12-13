@@ -164,6 +164,8 @@ export interface LifeEngine {
   /** Stand still for `ms` without otherwise changing behaviour - used to stop the cat walking
    *  out from under an action clip that is mid-play. Weaker than a drag, a toy or an intent. */
   hold(ms: number, now: number, includeToy?: boolean): void;
+  /** The body leapt `dx`, `dy` (px) on its own (a pounce): continue from where it landed. False if refused. */
+  lunge(dx: number, dy: number): boolean;
   /** Explicit affection mode. Keeps still while input avoidance retains priority. */
   setPetting(enabled: boolean): void;
   /** 'auto' (default, stays out of the way) or 'play' ("逗猫模式", follows the cursor). */

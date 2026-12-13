@@ -13,6 +13,8 @@
 //   - Never block input. stage-fx is pointer-events:none throughout, and the cat's own
 //     click-through hit region is untouched.
 //   - Restore what you changed. A performance that borrows the camera angle puts it back.
+import { PERFORMANCE_DUBBING } from './performance-dubbing.ts';
+import type { SoundName } from '../voice.ts';
 import type { Renderer } from '../../../../packages/desktop-host-contract/index.d.ts';
 import type { StageFx } from './stage-fx.ts';
 
@@ -33,6 +35,8 @@ export interface PerformanceContext {
   viewport(): { width: number; height: number };
   /** Where the cat is on screen right now, in the same logical pixels. */
   petPosition(): { x: number; y: number };
+  /** The voice and sounds (voice.ts), cued from performance-dubbing.ts; absent, the set pieces play silent. */
+  dub?: { say(text: string): void; sound(name: SoundName, durationMs?: number): void };
   /** The camera preset to go back to when the performance ends. */
   restoreCamera(): void;
   now(): number;
@@ -651,6 +655,12 @@ export function createPerformanceRunner(context: PerformanceContext): Performanc
       active = performance.id;
       for (const beat of performance.beats) {
         timers.push(setTimeout(() => beat.run(context), beat.atMs));
+      }
+      for (const cue of PERFORMANCE_DUBBING[performance.id] ?? []) {
+        timers.push(setTimeout(() => {
+          if (cue.say) context.dub?.say(cue.say);
+          if (cue.sound) context.dub?.sound(cue.sound, cue.durationMs);
+        }, cue.atMs));
       }
       timers.push(
         setTimeout(() => {

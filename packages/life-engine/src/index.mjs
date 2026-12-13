@@ -1417,6 +1417,19 @@ export function createLifeEngine(config = {}) {
   }
 
   /**
+   * The body has carried itself `dx`, `dy` (logical px) by its own leap - a pounce lands where the renderer drew it, and
+   * the engine takes the cat on from there instead of from the take-off point (which it would otherwise slide back to).
+   * Refused (false) while dragged, for anything not finite, and across an input field; the edges clamp it as any move.
+   */
+  function lunge(dx, dy) {
+    if (state === 'dragged' || !Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+    const next = { x: clamp(position.x + dx, minX(), maxX()), y: clamp(position.y + dy, minY(), maxY()) };
+    if (!isProtected(position, protectedRegions) && pathProtected(position, next, protectedRegions)) return false;
+    position = next;
+    return true;
+  }
+
+  /**
    * Live-update how close the cursor has to get in 'auto' mode before the cat retargets
    * away (see `avoidRadius` above) - the management window's "性格行为" behavior presets
    * (安静/均衡/活泼) drive this at runtime, rather than only at construction time, since the
@@ -1937,6 +1950,7 @@ export function createLifeEngine(config = {}) {
     turnTo,
     clearIntent,
     hold,
+    lunge,
     setInteractionMode,
     setPersonality,
     setAvoidRadius,

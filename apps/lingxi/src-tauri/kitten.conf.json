@@ -1,0 +1,6 @@
+{
+  "identifier": "com.dushaobin.lingxi-kitten-preview",
+  "build": {
+    "devUrl": "http://127.0.0.1:1420"
+  }
+}

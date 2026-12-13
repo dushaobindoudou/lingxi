@@ -73,7 +73,8 @@ export function createSkinnedPettingProbe(root: THREE.Object3D, chest: THREE.Obj
   const matrix = new THREE.Matrix4(), inverse = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3();
   const ray = new THREE.Ray(), sphere = new THREE.Sphere(new THREE.Vector3(), 1);
   const normal = new THREE.Vector3(), belly = new THREE.Vector3(), hit = new THREE.Vector3();
-  return (caster: THREE.Raycaster, bellyExposed: boolean): PettingRegion | null => {
+  return (caster: THREE.Raycaster, bellyExposed: boolean, contact?: { anchor: THREE.Object3D | null; localPoint: THREE.Vector3 }): PettingRegion | null => {
+    if (contact) contact.anchor = null;
     root.updateWorldMatrix(true, true);
     let nearest = Infinity, region: PettingRegion | null = null;
     for (const volume of volumes) {
@@ -87,6 +88,10 @@ export function createSkinnedPettingProbe(root: THREE.Object3D, chest: THREE.Obj
       const distance = hit.distanceTo(caster.ray.origin);
       if (distance >= nearest || distance < caster.near || distance > caster.far) continue;
       nearest = distance;
+      if (contact) {
+        contact.anchor = volume.anchor;
+        volume.anchor.worldToLocal(contact.localPoint.copy(hit));
+      }
       belly.copy(volume.bellyLocal).applyQuaternion(volume.anchor.getWorldQuaternion(new THREE.Quaternion()));
       region = volume.region === 'body' && bellyExposed && normal.dot(belly) > 0.45 ? 'belly' : volume.region;
     }

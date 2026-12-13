@@ -1,0 +1,22 @@
+{
+  "name": "dsh-lingxi",
+  "version": "0.1.0",
+  "description": "灵犀 Lingxi desktop cat for the DeepSeek Harness: five lingxi_* model tools (task + mood, say, react, state, remember) mounted by a profile, installing the macOS app from GitHub when it is missing.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib", "scripts", "cordis.patch.yml", "README.md"],
+  "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "cordis-plugin", "lingxi", "desktop-pet"],
+  "author": "dushaobin (https://github.com/dushaobindoudou)",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": { "type": "git", "url": "git+https://github.com/dushaobindoudou/lingxi.git", "directory": "integrations/hosts/dsh/plugin" },
+  "homepage": "https://github.com/dushaobindoudou/lingxi/tree/main/integrations/hosts/dsh",
+  "engines": { "node": ">=22" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

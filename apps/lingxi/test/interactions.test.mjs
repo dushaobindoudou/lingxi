@@ -12,11 +12,9 @@ test('a wand held still just out of reach makes the cat set up rather than walk 
   }
 });
 
-test('a wand within reach reliably triggers a jump', () => {
-  for (const roll of [0.1, 0.9]) {
-    const reaction = pickToyReaction({ kind: 'feather', distance: 40, toySpeed: 30, held: false }, () => roll);
-    assert.ok(reaction?.clip === 'hop-catch', `got ${reaction?.clip}`);
-  }
+test('a wand within reach is always gone for: a jump, or reared up and batted at', () => {
+  assert.equal(pickToyReaction({ kind: 'feather', distance: 40, toySpeed: 30, held: false }, () => 0.1)?.clip, 'hop-catch');
+  assert.equal(pickToyReaction({ kind: 'feather', distance: 40, toySpeed: 30, held: false }, () => 0.9)?.clip, 'rear-up');
 });
 
 test('a toy whipping past is chased, not posed at', () => {
@@ -54,15 +52,28 @@ test('affection lines never repeat back to back', () => {
 
 test('wand contact does not starve the jump, and an active jump is never restarted', () => {
   const input={kind:'feather',distance:40,toySpeed:0,held:false};
-  assert.equal(pickToyReaction({...input,playingClip:'toy-swat'})?.clip,'hop-catch');
+  assert.equal(pickToyReaction({...input,playingClip:'toy-swat'},()=>0.1)?.clip,'hop-catch');
   assert.equal(pickToyReaction({...input,playingClip:'hop-catch'}),null);
   assert.equal(pickToyReaction({...input,playingClip:'belly-up'}),null);
 });
 
-test('a ball or a laser dot on the floor is run down, not stalked from halfway', () => {
+test('a ball or a laser dot still rolling is run down, not stalked from halfway', () => {
   for (const kind of ['yarn', 'laser']) {
     for (const roll of [0.1, 0.9]) {
-      assert.equal(pickToyReaction({ kind, distance: 200, toySpeed: 10, held: false }, () => roll), null);
+      assert.equal(pickToyReaction({ kind, distance: 200, toySpeed: 80, held: false }, () => roll), null);
     }
+  }
+});
+
+test('a ball or a dot come to rest is sometimes stalked or pounced on, mostly just run down, one roll per stop', () => {
+  for (const kind of ['yarn', 'laser']) {
+    const at = (roll) => pickToyReaction({ kind, distance: 200, toySpeed: 5, held: false }, () => roll);
+    assert.equal(at(0.1)?.clip, 'stalk-crouch');
+    assert.equal(at(0.3)?.clip, 'pounce');
+    const run = at(0.9);
+    assert.equal(run?.clip, null);
+    assert.ok(run.cooldownMs >= 2000, 'the decision to just run is held, not re-rolled next frame');
+    // right beside it, it is batted where it lies
+    assert.equal(pickToyReaction({ kind, distance: 100, toySpeed: 5, held: false }, () => 0.1), null);
   }
 });

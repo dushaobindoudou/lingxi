@@ -10,6 +10,7 @@ import './styles.css';
 import { createTauriDesktopHost } from './desktop-host.ts';
 import { createThreeRenderer } from './renderer.ts';
 import { createRealisticRenderer } from './realistic-renderer.ts';
+import { createFluffyLive2DRenderer } from './fluffy-live2d-renderer.ts';
 import { frameDelta } from './animation-clock.ts';
 import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
@@ -18,6 +19,7 @@ import { agentLook } from './ui/icons.ts';
 import { createPerformanceGate } from './fx/performance-gate.ts';
 import { createPerformanceRunner } from './fx/performances.ts';
 import { pickToyReaction, pickPointerReaction, pickAffectionLine } from './anim/interactions.ts';
+import { FIXED_LINES, PETTING_HINT, PETTING_LINES } from './data/voice-lines.ts';
 import { createPettingSession, bellyIsExposed } from './anim/petting.ts';
 import { createLifeEngine, DEFAULT_WANDER_SPEED, TOY_KINDS } from '../../../packages/life-engine/src/index.mjs';
 import type { Personality } from '../../../packages/life-engine/src/index.d.mts';
@@ -26,6 +28,23 @@ import type { WorkArea, FocusedInput } from '../../../packages/desktop-host-cont
 import type { AIIntent } from '../../../packages/perception-contract/index.d.ts';
 import { listen, emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { createVoice, DEFAULT_VOICE_SETTINGS, type VoiceSettings } from './voice.ts';
+import {
+  ACCESSORIES,
+  DEFAULT_ACCESSORY_ID,
+  nextAccessoryId,
+  normalizeAccessoryId,
+  type AccessoryId,
+} from './rig/stylized-accessories.ts';
+import {
+  loadCompanionStats,
+  pickCuteMoment,
+  pickTimeGreeting,
+  pickTreatLine,
+  rolloverCompanionStats,
+  saveCompanionStats,
+} from './companion/healing.ts';
+import { createDesktopQuickMenu, type QuickAction } from './ui/quick-menu.ts';
 
 // TEMPORARY: mirrors checkpoints into the Rust process's stdout, since the real
 // Tauri webview's console isn't otherwise reachable while debugging click-through.
@@ -54,8 +73,22 @@ const TOY_CATALOGUE = [
 ];
 
 const LAUNCH_STYLE_KEY = 'lingxi.launch-style';
+const LAUNCH_STYLE_MIGRATED_KEY = 'lingxi.launch-style.fluffy-v1';
+function parseRenderStyle(value: string | null | undefined): RenderStyle {
+  if (value === 'kitten' || value === 'fluffy' || value === 'voxel' || value === 'realistic' || value === 'stylized') return value;
+  return 'fluffy';
+}
 function readLaunchStyle(): RenderStyle {
-  try { return localStorage.getItem(LAUNCH_STYLE_KEY) === 'voxel' ? 'voxel' : 'realistic'; } catch { return 'realistic'; }
+  try {
+    if (!localStorage.getItem(LAUNCH_STYLE_MIGRATED_KEY)) {
+      localStorage.setItem(LAUNCH_STYLE_MIGRATED_KEY, '1');
+      localStorage.setItem(LAUNCH_STYLE_KEY, 'fluffy');
+      return 'fluffy';
+    }
+    return parseRenderStyle(localStorage.getItem(LAUNCH_STYLE_KEY));
+  } catch {
+    return 'fluffy';
+  }
 }
 
 async function main() {
@@ -78,9 +111,23 @@ async function main() {
   // 风格: one facade for the life of the window; the voxel or the realistic cat behind it (renderer-switcher.ts).
   // The window opens on the style it closed on (the realistic cat unless the user picked the voxel one), so the voxel
   // cat no longer flashes up first while Rust's settings are on their way.
-  const launchStyle: RenderStyle = readLaunchStyle();
+  const preview = await import('./kitten-renderer.ts');
+  // Never persist the experimental style. Keep the current renderer mounted
+  // until the first transparent frame passes its silhouette check.
+  let tryKitten = import.meta.env.DEV && import.meta.env.VITE_LINGXI_KITTEN === '1';
+  let originalStyle: RenderStyle | undefined;
+  const stationary = (style: RenderStyle) => style === 'fluffy';
+  const lastStyle=readLaunchStyle();
+  const launchStyle: RenderStyle = lastStyle==='kitten'?'fluffy':lastStyle;
   const firstRealistic: { ready?: Promise<void> } = {};
   const renderer = createRendererSwitcher({
+    kitten: preview ? () => preview.createKittenRenderer(error => {
+      console.warn('[kitten] stopped', error);
+      tryKitten = false;
+      if (renderer.requestedStyle === 'kitten') fallbackKitten('fluffy');
+    }) : undefined,
+    fluffy: () => createFluffyLive2DRenderer({ fitCanvasToCat: true }),
+    stylized: () => createThreeRenderer({ look: 'stylized', fitCanvasToCat: true }),
     voxel: () => createThreeRenderer({ fitCanvasToCat: true }),
     realistic: () => {
       const trace = (message: string) => void invoke('debug_log', { message: `[realcat] ${message}` }).catch(() => {});
@@ -92,35 +139,72 @@ async function main() {
       return next;
     },
   }, launchStyle);
-  // opened on the realistic cat and its model will not load: fall back to the voxel cat rather than an empty window
-  if (launchStyle === 'realistic') firstRealistic.ready?.catch(() => { if (renderer.activeStyle === 'realistic') void renderer.switchStyle('voxel'); });
+  // opened on the realistic cat and its model will not load: fall back to the fluffy cat rather than an empty window
+  if (launchStyle === 'realistic') firstRealistic.ready?.catch(() => { if (renderer.activeStyle === 'realistic') void renderer.switchStyle('fluffy'); });
+  function fallbackKitten(style:RenderStyle){
+    tryKitten=false;
+    const next=style==='kitten'?'fluffy':style;
+    void invoke('set_render_style',{style:next}).catch(()=>{});
+    void emit('kitten-error','奶猫加载失败，已恢复可用形态。请检查模型包与 Chrome 的 WebGPU 支持。');
+    applyRenderStyle(next);
+  }
   function applyRenderStyle(style: string | undefined): void {
-    const wanted: RenderStyle = style === 'voxel' ? 'voxel' : 'realistic';
-    try { localStorage.setItem(LAUNCH_STYLE_KEY, wanted); } catch { /* only costs the voxel user a flash of the realistic cat */ }
-    void invoke('debug_log', { message: `[realcat] style requested ${style} -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
+    const saved = parseRenderStyle(style);
+    originalStyle ??= saved;
+    if (saved !== originalStyle) tryKitten = false;
+    const wanted = tryKitten ? 'kitten' : saved;
+    try { localStorage.setItem(LAUNCH_STYLE_KEY, saved); } catch { /* storage optional */ }
+    void invoke('debug_log', { message: `[style] requested ${style} -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
     if (wanted === renderer.requestedStyle) return;
     void renderer.switchStyle(wanted).then((result) => {
       // Not dlog (dev only): a style that fails to load in the shipped app must leave a trace.
       void invoke('debug_log', { message: `render style ${wanted}: ${JSON.stringify(result)}` }).catch(() => {});
-      // the two cats draw different heights, and the margins follow what is drawn
-      if (result.applied) { syncMargins(); publishCapabilities(); }
+      if (wanted === 'kitten' && result.error && renderer.requestedStyle===renderer.activeStyle) {
+        console.warn('[kitten] keeping previous cat', result.error);
+        fallbackKitten(renderer.activeStyle);
+      }
+      if (result.applied) {
+        if (stationary(wanted)) {
+          // Fluffy mode is stationary & toy-free: clear any active physical toy cleanly.
+          if (engine.toy && engine.toy.kind !== 'pet') {
+            engine.clearToy();
+            void emit('play-mode', { kind: null });
+          }
+          engine.setAvoidRadius(0);
+        }
+        syncMargins();
+        publishCapabilities();
+      }
     });
   }
+  let lastVoicedClip: string | undefined;
   const engineRecorder = createActivityRecorder();
   const stage = document.getElementById('stage');
   if (!stage) throw new Error('index.html must contain #stage');
   renderer.mount(stage);
   // Effects layer goes on AFTER the renderer, so it sits above the canvas. Both are
   // pointer-events:none - hit-testing is done in world space by frame() below, never by the DOM.
-  const fx = createStageFx();
+  // 声音 (voice.ts): every bubble is read aloud when 设置 / 声音 says so, and the cat meows and purrs
+  const voice = createVoice({
+    synthesize: (text, name, rate, pitch) => invoke<string>('voice_synthesize', { text, voice: name, rate, pitch }),
+    warm: () => invoke<void>('voice_warm'),
+    log: dlog,
+  });
+  const fx = createStageFx({ onSay: (text) => voice.speak(text) });
+  // what it says over and over and the pack does not have (another voice, a line added since): fetched ahead
+  voice.prewarm(FIXED_LINES);
   fx.mount(stage);
   dlog('renderer + fx layer mounted');
 
   let workArea: WorkArea = await host.ready();
   dlog(`workArea ready: ${JSON.stringify(workArea)}`);
+  const workLogical = logicalSize(workArea);
+  const startPos = tryKitten || launchStyle === 'fluffy'
+    ? { x: Math.max(180, workLogical.width - (tryKitten ? 455 : 170)), y: Math.max(200, workLogical.height - 28) }
+    : { x: workLogical.width / 2, y: workLogical.height / 2 };
   const engine = createLifeEngine({
-    bounds: logicalSize(workArea),
-    position: { x: logicalSize(workArea).width / 2, y: logicalSize(workArea).height / 2 },
+    bounds: workLogical,
+    position: startPos,
     toyInteraction: renderer.toyInteraction,
   });
   renderer.resize(logicalSize(workArea).width, logicalSize(workArea).height);
@@ -212,10 +296,33 @@ async function main() {
   // The user's own chosen camera angle. Performances borrow the camera and must put it back,
   // so the value they restore to has to be tracked here rather than read back off the renderer.
   let userCamera = 'game';
-  let currentSkinId = 'honey-mittens';
+  let currentSkinId = 'lingxi-tabby';
+  let currentAccessoryId: AccessoryId = DEFAULT_ACCESSORY_ID;
+  let currentVoiceSettings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS };
+  let companionStats = loadCompanionStats();
+  saveCompanionStats(companionStats);
+  let lastTreatLine: string | null = null;
+  let lastCuteLine: string | null = null;
   let inputAvoidanceEnabled = true;
   let autoEffectsEnabled = false;
   let syncAutoEffects: ((enabled: boolean) => void) | null = null;
+
+  function bumpCompanionStats(delta: { treats?: number; pets?: number; minutes?: number }) {
+    companionStats = rolloverCompanionStats(companionStats);
+    if (delta.treats) {
+      companionStats.todayTreats += delta.treats;
+      companionStats.totalTreats += delta.treats;
+    }
+    if (delta.pets) {
+      companionStats.todayPets += delta.pets;
+      companionStats.totalPets += delta.pets;
+    }
+    if (delta.minutes) {
+      companionStats.todayMinutes += delta.minutes;
+    }
+    saveCompanionStats(companionStats);
+    void emit('companion-stats', companionStats);
+  }
 
   interface HostStatus {
     scale: number;
@@ -225,12 +332,14 @@ async function main() {
     activeAgent: string;
     avoidRadius: number;
     skin: string;
+    accessory?: string;
     camera: string;
     renderStyle?: string;
     inputAvoidance?: boolean;
     autoEffects?: { enabled: boolean };
     /** The five sliders from 主界面. The engine reads these - see applyStatus. */
     personalityTraits?: Partial<Personality>;
+    voice?: VoiceSettings;
   }
 
   /**
@@ -248,15 +357,25 @@ async function main() {
     renderer.setScale(status.scale);
     currentSkinId = status.skin;
     renderer.setSkin?.(status.skin);
+    if (status.accessory) {
+      currentAccessoryId = normalizeAccessoryId(status.accessory);
+      renderer.setAccessory?.(currentAccessoryId);
+    }
     userCamera = status.camera;
     renderer.setCameraPreset?.(status.camera);
     applyRenderStyle(status.renderStyle);
     inputAvoidanceEnabled = status.inputAvoidance !== false;
     autoEffectsEnabled = status.autoEffects?.enabled === true;
     syncAutoEffects?.(autoEffectsEnabled);
+    if (status.voice) {
+      currentVoiceSettings = { ...status.voice };
+      voice.set(status.voice);
+    }
     // Both the skin (proportions) and the camera (foreshortening) change how tall the cat draws.
     syncMargins();
-    engine.setAvoidRadius(status.avoidRadius);
+    // In fluffy Live2D mode, let the user move their cursor right onto the kitten to pet it anytime
+    // instead of making the kitten flee from your hand!
+    engine.setAvoidRadius(stationary(renderer.requestedStyle) ? 0 : status.avoidRadius);
     // Reconciled here rather than only on the broadcast, for the same reason as everything
     // else in this function: an event can be dropped while the webview is suspended, and the
     // Rust side is the one that persists the truth.
@@ -345,6 +464,7 @@ async function main() {
   let pointerReactionUntil = 0;
   // A hand moving over the realistic cat's coat without pet mode: it leans into the hand until this time (see below)
   let hoverStrokeUntil = 0;
+  let lastPurrAt = -Infinity;
   let lastAffectionLine: string | null = null;
   let toyReactionUntil = 0;
   const petting = createPettingSession();
@@ -476,8 +596,17 @@ async function main() {
     renderer.setSkin?.(event.payload);
     syncMargins();
   });
+  void listen<string>('set-accessory', (event) => {
+    currentAccessoryId = normalizeAccessoryId(event.payload);
+    renderer.setAccessory?.(currentAccessoryId);
+    syncMargins();
+  });
   void listen<boolean>('input-avoidance-enabled', event => { inputAvoidanceEnabled = event.payload; });
   void listen<string>('set-render-style', (event) => applyRenderStyle(event.payload));
+  void listen<VoiceSettings>('set-voice', (event) => {
+    currentVoiceSettings = { ...event.payload };
+    voice.set(event.payload);
+  });
   void listen<string>('set-camera', (event) => {
     userCamera = event.payload;
     renderer.setCameraPreset?.(event.payload);
@@ -526,6 +655,7 @@ async function main() {
     petPosition: () => engine.position,
     restoreCamera: () => renderer.setCameraPreset?.(userCamera),
     now: () => performance.now(),
+    dub: { say: (text) => voice.speak(text), sound: (name, durationMs) => voice.sound(name, durationMs) },
   });
 
   const performanceGate = createPerformanceGate(performances, () => {
@@ -579,7 +709,7 @@ async function main() {
       engine.setPetting(true);
       petting.setEnabled(true);
       lastPettingRegion = null;
-      fx.say('按住左键，轻轻摸摸我～', 2600);
+      fx.say(PETTING_HINT, 2600);
       return;
     }
     // Validated here rather than trusted: this event can originate from an agent's HTTP POST,
@@ -587,6 +717,12 @@ async function main() {
     const kind = event.payload.kind as (typeof TOY_KINDS)[number];
     if (!TOY_KINDS.includes(kind)) {
       dlog(`set-toy: unknown toy ${event.payload.kind}`);
+      return;
+    }
+    if (stationary(renderer.requestedStyle)) {
+      engine.clearToy();
+      void emit('play-mode', { kind: null });
+      fx.say('毛绒奶猫专注安静陪伴，想玩玩具可以切回 3D 猫咪哦～', 2600, null);
       return;
     }
     petting.setEnabled(false);
@@ -612,7 +748,7 @@ async function main() {
     markInteresting();
     // An empty text is the hush signal (the debug console's 收起 button, and anything else
     // that wants to withdraw a line); fx.say no-ops on empty, so it is routed explicitly.
-    if (!event.payload.text.trim()) fx.hush();
+    if (!event.payload.text.trim()) { fx.hush(); voice.stop(); }
     else fx.say(
       event.payload.text,
       event.payload.durationMs,
@@ -650,6 +786,173 @@ async function main() {
     dlog(`ai-intent received: ${JSON.stringify(event.payload)}`);
     const { targetPoint, holdMs } = event.payload;
     if (targetPoint) engine.suggestMoveTo(targetPoint, performance.now(), holdMs);
+  });
+
+  // --- Healing rituals: treat feeding ("喂小鱼干"), cute moments, and desktop quick menu ---
+  function feedTreat() {
+    markInteresting();
+    performances.stop();
+    renderer.playAction?.('hop-catch') || renderer.playAction?.('head-bump');
+    renderer.playExpression?.('闪亮', 3200);
+    const head = renderer.headScreenPoint?.();
+    if (head) {
+      fx.treats(head.x, head.y, 8);
+      fx.hearts(head.x, head.y, 4);
+    }
+    voice.meow();
+    voice.sound('sparkle');
+    lastTreatLine = pickTreatLine(lastTreatLine);
+    fx.say(lastTreatLine, 2800, null);
+    bumpCompanionStats({ treats: 1 });
+  }
+
+  function doCuteMoment() {
+    markInteresting();
+    const moment = pickCuteMoment(lastCuteLine);
+    lastCuteLine = moment.line;
+    renderer.playAction?.(moment.clip);
+    renderer.playExpression?.(moment.expression, 3000);
+    const head = renderer.headScreenPoint?.();
+    if (head) fx.hearts(head.x, head.y, 6);
+    voice.meow();
+    fx.say(moment.line, 2600, null);
+    bumpCompanionStats({ pets: 1 });
+  }
+
+  function handleQuickAction(action: QuickAction) {
+    markInteresting();
+    if (action === 'kitten-coat') {
+      if (preview) void invoke('set_skin', { skin: preview.nextKittenSkin(currentSkinId) });
+      return;
+    }
+    if (action === 'kitten-exit') {
+      tryKitten = false;
+      void invoke('set_render_style',{style:'fluffy'});
+      return;
+    }
+    if (action === 'feed') { feedTreat(); return; }
+    if (action === 'cute') { doCuteMoment(); return; }
+    if (action === 'open-home') { void invoke('open_management', { route: 'home' }).catch(() => {}); return; }
+    if (action === 'pose-belly') {
+      performances.stop();
+      renderer.playAction?.('belly-up');
+      renderer.playExpression?.('开心', 4200);
+      const head = renderer.headScreenPoint?.();
+      if (head) fx.hearts(head.x, head.y, 5);
+      lastPurrAt = performance.now() + 1400;
+      fx.say('给你摸软软的小肚皮～', 2600, null);
+      bumpCompanionStats({ pets: 1 });
+      return;
+    }
+    if (action === 'pose-sleep') {
+      performances.stop();
+      renderer.playAction?.('curled-sleep');
+      renderer.playExpression?.('闭眼休息', 5000);
+      lastPurrAt = performance.now() + 1800;
+      if (renderer.activeStyle !== 'kitten') fx.say('蜷成一团小毛球打个盹…呼噜…', 2800, null);
+      return;
+    }
+    if (action === 'pose-groom') {
+      performances.stop();
+      const clip = Math.random() < 0.5 ? 'groom-paw' : 'wash-face';
+      renderer.playAction?.(clip);
+      renderer.playExpression?.('温柔', 3200);
+      fx.say(clip === 'groom-paw' ? '舔舔粉色小肉垫，香香的～' : '洗洗小脸，要做最精致的奶猫～', 2600, null);
+      return;
+    }
+    if (action === 'toggle-sfx') {
+      const next: VoiceSettings = { ...currentVoiceSettings, sfx: !currentVoiceSettings.sfx };
+      currentVoiceSettings = next;
+      voice.set(next);
+      void invoke('set_voice_settings', { settings: next }).catch(() => {});
+      if (next.sfx) {
+        voice.meow();
+        fx.say('呼噜声和奶猫叫声已开启～', 2400, null);
+      } else {
+        fx.say('已切回安静陪伴模式啦', 2200, null);
+      }
+      return;
+    }
+    if (action === 'cycle-accessory') {
+      const next = nextAccessoryId(currentAccessoryId);
+      currentAccessoryId = next;
+      renderer.setAccessory?.(next);
+      void invoke('set_accessory', { accessory: next }).catch(() => {});
+      const spec = ACCESSORIES.find((item) => item.id === next);
+      renderer.playExpression?.('开心', 2400);
+      const head = renderer.headScreenPoint?.();
+      if (head) fx.hearts(head.x, head.y, 4);
+      fx.say(next === 'none' ? '摘掉配饰啦，清爽毛茸茸～' : `换上${spec?.name ?? '新配饰'}啦，好看吗？`, 2400, null);
+      return;
+    }
+    if (action === 'clear-toy') {
+      petting.setEnabled(false);
+      engine.setPetting(false);
+      engine.clearToy();
+      void emit('play-mode', { kind: null });
+      return;
+    }
+    if (action === 'pet') {
+      performances.stop();
+      engine.clearIntent();
+      engine.setToy('pet');
+      engine.setPetting(true);
+      petting.setEnabled(true);
+      lastPettingRegion = null;
+      fx.say(PETTING_HINT, 2600, null);
+      void emit('play-mode', { kind: 'pet' });
+      return;
+    }
+    if (stationary(renderer.requestedStyle)) {
+      engine.clearToy();
+      void emit('play-mode', { kind: null });
+      fx.say('毛绒奶猫专注安静陪伴，想玩玩具可以切回 3D 猫咪哦～', 2600, null);
+      return;
+    }
+    petting.setEnabled(false);
+    engine.setPetting(false);
+    engine.setToy(action);
+    void emit('play-mode', { kind: action });
+  }
+
+  const quickMenu = createDesktopQuickMenu(handleQuickAction, (open) => {
+    if (open) {
+      isCaptured = true;
+      void host.setClickThrough(false);
+    }
+  });
+  quickMenu.mount(stage);
+
+  void listen('feed-treat', () => feedTreat());
+  void listen('do-cute', () => doCuteMoment());
+
+  // Gentle 1-minute companionship ticker while visible + warm time-of-day greeting once after startup
+  setInterval(() => {
+    if (tier !== 'dormant') bumpCompanionStats({ minutes: 1 });
+  }, 60_000);
+  setTimeout(() => {
+    if (tier !== 'dormant' && !fx.speaking && !performances.active) {
+      renderer.playExpression?.('温柔', 3200);
+      fx.say(pickTimeGreeting(new Date().getHours(), catName), 3400, null);
+    }
+  }, 3800);
+
+  // Right-click on the cat opens the warm frosted-glass desktop quick menu
+  window.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    const point = { x: event.clientX, y: event.clientY };
+    if (renderer.hitTest(point) || wasHit) {
+      quickMenu.open(point, {
+        petting: petting.enabled,
+        activeToy: engine.toy?.kind ?? null,
+        accessory: currentAccessoryId,
+        catName,
+        renderStyle: renderer.activeStyle,
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+    } else {
+      quickMenu.close();
+    }
   });
 
   window.addEventListener('mousedown', (event) => {
@@ -725,7 +1028,9 @@ async function main() {
     const head = renderer.headScreenPoint?.();
     if (head) fx.hearts(head.x, head.y, 7);
     lastAffectionLine = pickAffectionLine(lastAffectionLine);
+    voice.meow();
     fx.say(lastAffectionLine, 2200);
+    bumpCompanionStats({ pets: 1 });
     engineRecorder.record({ type: 'click_on_pet', at: performance.now(), position: cursor ?? { x: 0, y: 0 } });
   });
 
@@ -745,11 +1050,30 @@ async function main() {
     if (dragMoved && cursor) {
       engineRecorder.record({ type: 'drag_start', at: dragStartedAt, position: cursor });
       engineRecorder.record({ type: 'drag_end', at: now, position: cursor, durationMs: now - dragStartedAt });
+    } else if (!dragMoved && now - dragStartedAt < 260 && cursor) {
+      // Gentle single-tap: nose boop or paw high-five in fluffy mode!
+      const hitPart = renderer.boopAt?.(cursor);
+      if (hitPart === 'nose') {
+        const head = renderer.headScreenPoint?.();
+        if (head) fx.hearts(head.x, head.y, 4);
+        voice.meow();
+        fx.say('唔！不要点人家粉粉的小鼻子啦～', 2200, null);
+        bumpCompanionStats({ pets: 1 });
+      } else if (hitPart === 'paw') {
+        const head = renderer.headScreenPoint?.();
+        if (head) fx.hearts(head.x, head.y, 3);
+        voice.meow();
+        fx.say('击掌！今天也要开心哦～', 2200, null);
+        bumpCompanionStats({ pets: 1 });
+      }
     }
   });
-  window.addEventListener('blur', () => petting.release());
+  window.addEventListener('blur', () => { petting.release(); quickMenu.close(); });
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && petting.enabled) void emit('clear-toy');
+    if (event.key === 'Escape') {
+      if (quickMenu.isOpen) { quickMenu.close(); return; }
+      if (petting.enabled) void emit('clear-toy');
+    }
   });
 
   const canvas = stage.querySelector('canvas');
@@ -890,6 +1214,15 @@ async function main() {
       // the realistic cat's legs set its pace (a small one strolls, it does not skate); the voxel cat's legs follow any
       const pace = renderer.locomotionPace?.();
       engine.setPace(pace ? Math.min(1, pace / DEFAULT_WANDER_SPEED) : 1);
+      // Fluffy Live2D kitten stays cozy where you placed it (no walking, no toys) and lets you pet directly!
+      if (stationary(renderer.activeStyle)) {
+        engine.setAvoidRadius(0);
+        if (engine.toy && engine.toy.kind !== 'pet') {
+          engine.clearToy();
+          void emit('play-mode', { kind: null });
+        }
+        if (engine.state !== 'dragged') engine.hold(2000, now, false);
+      }
       const input = inputAvoidanceEnabled && now - focusedInputSeenAt < 2000 ? focusedInput : null;
       engine.setProtectedRegions(inputProtectedRegions(input, workArea,
         renderer.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 }));
@@ -898,9 +1231,13 @@ async function main() {
       const snapshot = engine.tick(now, cursor, pointerOnPet);
       const yieldingToInput = snapshot.inputAvoidance.overlapping;
       if (yieldingToInput) performances.stop();
-      // Clear the text immediately while the cat quietly walks out. With no free spot
-      // (a full-window editor without caret bounds), wait invisibly until focus changes.
-      document.documentElement.style.opacity = yieldingToInput ? '0' : '1';
+      // Clear the text immediately while the cat quietly walks out. In fluffy mode the kitten
+      // stays cozy in place rather than pacing off, so fade gently to translucent instead of
+      // vanishing completely (and pop back to 100% the moment your pointer visits it).
+      document.documentElement.style.transition = 'opacity 180ms ease';
+      document.documentElement.style.opacity = yieldingToInput
+        ? (stationary(renderer.activeStyle) ? (pointerOnPet ? '1' : '0.45') : '0')
+        : '1';
       if (yieldingToInput || !pointerOnPet) petting.release();
       // Kept for the reporting interval below. It must NOT call tick() itself: that would
       // advance the simulation a second time, off the animation clock, and every distance the
@@ -913,14 +1250,23 @@ async function main() {
       const touched = petting.enabled && petting.pressed && cursor && !yieldingToInput
         ? renderer.pettingHitTest?.(cursor, exposedBelly) ?? null : null;
       const strokedInPassing = now < hoverStrokeUntil && wasHit && !isMouseDown;
+
       renderer.render({ ...snapshot, pettingContact: (touched != null && touched !== 'belly') || strokedInPassing }, deltaSeconds, cursor);
+      const clip = renderer.playingAction?.id;
+      if (clip==='meow' && lastVoicedClip!==clip) voice.meow();
+      lastVoicedClip=clip;
       const affection = petting.tick(cursor, touched, now);
+      // purring while a hand is on it, and a little after
+      if (affection || strokedInPassing) lastPurrAt = now;
+      voice.purr(now - lastPurrAt < 1200);
+      // the paw lands on the toy a beat after the swat starts (life-engine toySwatWindupMs)
+      if ((snapshot as { batted?: boolean }).batted) setTimeout(() => voice.tap(), 200);
       if (affection) {
         // Keep the belly pose while stroking it; do not interrupt the roll with a standing clip.
         if (affection.clip && renderer.playingAction?.id !== 'belly-up') renderer.playAction?.(affection.clip);
         renderer.playExpression?.(affection.expression, 2000);
         if (affection.region !== lastPettingRegion) {
-          fx.say({ head: '呼噜…再摸摸头～', body: '顺毛好舒服…', belly: '轻一点点，喵～' }[affection.region], 2000);
+          fx.say(PETTING_LINES[affection.region], 2000);
           lastPettingRegion = affection.region;
         }
         const head = renderer.headScreenPoint?.();
@@ -980,16 +1326,20 @@ async function main() {
             hoverMs: now - hoverSince,
             strokeDistance,
           });
-          if (reaction?.kind === 'stroke' && renderer.activeStyle === 'realistic' && moved > 0.5) {
-            // A hand moving back and forth over the coat: the coat already parts under it, and the cat leans into it,
-            // eyes half shut - before, only the fur moved and the cat itself did nothing ("现在摸猫他没有动作了")
-            hoverStrokeUntil = now + 900;
-            renderer.playExpression?.(reaction.expression, 1800);
+          if (reaction?.kind === 'stroke' && (renderer.activeStyle === 'realistic' || renderer.activeStyle === 'kitten' || stationary(renderer.activeStyle)) && moved > 0.5) {
+            // Direct effortless petting: moving the pointer back and forth across the kitten makes it lean in,
+            // squint in pure bliss, and purr - no separate "pet mode" toggle required!
+            hoverStrokeUntil = now + 950;
+            renderer.playExpression?.(reaction.expression, 2200);
+            if (stationary(renderer.activeStyle) && now >= pointerReactionUntil + 1400) {
+              const head = renderer.headScreenPoint?.();
+              if (head) fx.hearts(head.x, head.y, 2);
+              bumpCompanionStats({ pets: 1 });
+            }
             pointerReactionUntil = now + 250;
           } else if (reaction?.kind === 'notice') {
-            // Ordinary attention can acknowledge an approaching pointer. Stroking is handled only by the explicit
-            // pressed, anatomically checked petting session above.
-            const movingHand = renderer.activeStyle === 'realistic' && strokeDistance > 24;
+            // Ordinary attention can acknowledge an approaching pointer.
+            const movingHand = (renderer.activeStyle === 'realistic' || renderer.activeStyle === 'kitten' || stationary(renderer.activeStyle)) && strokeDistance > 24;
             if (!movingHand) {
               renderer.playAction?.(reaction.clip);
               renderer.playExpression?.(reaction.expression, 1800);
@@ -1015,7 +1365,11 @@ async function main() {
           playingClip: renderer.playingAction?.id,
         });
         if (reaction) {
-          renderer.playAction?.(reaction.clip);
+          if (reaction.clip) renderer.playAction?.(reaction.clip);
+          // the rush of air as it leaves the floor (realistic-play POUNCE.windup; the voxel clips' own take-off)
+          const takeOff = reaction.clip === 'pounce' ? (renderer.activeStyle === 'realistic' ? 1350 : 1200)
+            : reaction.clip === 'hop-catch' ? 450 : null;
+          if (takeOff != null) setTimeout(() => voice.whoosh(), takeOff);
           toyReactionUntil = now + reaction.cooldownMs;
         }
       }
@@ -1027,6 +1381,10 @@ async function main() {
         const head = renderer.headScreenPoint?.();
         if (head) fx.anchorBubble(head.x, head.y - 18);
       }
+
+      // a pounce that has landed: the cat goes on from where it came down
+      const lunge = renderer.takeLunge?.();
+      if (lunge) engine.lunge(lunge.x, lunge.y);
 
       const playing = renderer.playingAction ?? null;
       if (playing && playing.id !== heldForAction) {
@@ -1053,7 +1411,8 @@ async function main() {
         // reaches this webview at all.
         const toy = snapshot.toy;
         overToy = toy?.kind === 'yarn' && Math.hypot(toy.position.x - cursor.x, toy.position.y - cursor.y) < TOY_GRAB_RADIUS_PX;
-        const shouldCapture = !yieldingToInput && (hit || overToy || isMouseDown || isChargingToy || petting.pressed);
+        const overQuickMenu = quickMenu.containsPoint(cursor);
+        const shouldCapture = quickMenu.isOpen || (!yieldingToInput && (hit || overToy || isMouseDown || isChargingToy || petting.pressed || overQuickMenu));
         if (shouldCapture !== isCaptured) {
           isCaptured = shouldCapture;
           void host.setClickThrough(!isCaptured);
@@ -1110,7 +1469,7 @@ async function main() {
         updateSuspension();
         // Compare before applying: setSkin rebuilds the rig and repaints both atlases, so
         // calling it every 1.5s because nothing changed would be genuinely expensive.
-        const json = JSON.stringify([status.scale, status.skin, status.camera, status.avoidRadius, status.renderStyle, status.inputAvoidance]);
+        const json = JSON.stringify([status.scale, status.skin, status.accessory, status.camera, status.avoidRadius, status.renderStyle, status.inputAvoidance]);
         if (json === lastStatusJson) return;
         const missed = lastStatusJson !== '';
         lastStatusJson = json;
@@ -1277,6 +1636,7 @@ async function main() {
 
   function updateSuspension() {
     const suspended = suspendedBy.user || suspendedBy.page || suspendedBy.system;
+    voice.setMuted(suspended);
     if (suspended && tier !== 'dormant') suspend();
     else if (!suspended && tier === 'dormant') resume();
   }

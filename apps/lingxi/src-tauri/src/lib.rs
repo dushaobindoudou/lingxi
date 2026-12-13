@@ -33,6 +33,8 @@ use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod tray_badge;
 mod focused_input;
 mod auto_effects;
+mod voice;
+mod kitten;
 
 /// Read-only trust check, never prompting. Mouse tracking needs no permission;
 /// the optional focused-input avoidance does. Its dedicated UI button is the only
@@ -157,7 +159,8 @@ const DEFAULT_CAT_NAME: &str = "灵犀";
 /// persists which one is selected and rejects ids it has never heard of, so a hand-edited
 /// settings.json can't leave the companion window trying to mount a theme that doesn't
 /// exist. Adding a theme means adding it in both places.
-const KNOWN_SKINS: [&str; 9] = [
+const KNOWN_SKINS: [&str; 10] = [
+    "lingxi-tabby",
     "honey-mittens",
     "silver-brook",
     "calico-poem",
@@ -168,19 +171,21 @@ const KNOWN_SKINS: [&str; 9] = [
     "peach-cloud",
     "ink-sesame",
 ];
-const DEFAULT_SKIN: &str = "honey-mittens";
+const DEFAULT_SKIN: &str = "lingxi-tabby";
+
+/// Wearable accessories ("装扮 / 配饰"). Ids match src/rig/stylized-accessories.ts.
+const KNOWN_ACCESSORIES: [&str; 6] = ["bell-collar", "ribbon", "scarf", "sprout", "flower", "none"];
+const DEFAULT_ACCESSORY: &str = "bell-collar";
 
 /// Viewing angles ("视角"). Ids must match CAMERA_PRESETS in apps/lingxi/src/renderer.ts,
 /// which owns the actual elevation numbers - same split as KNOWN_SKINS above.
 const KNOWN_CAMERAS: [&str; 6] = ["look-up", "eye-level", "game", "shoulder", "overhead", "auto"];
 const DEFAULT_CAMERA: &str = "game";
 
-/// "外观 / 风格": which character renderer draws the cat - the voxel cat (renderer.ts) or the realistic, Blender-built
-/// one (realistic-renderer.ts). Separate from the theme on purpose: the voxel themes do not apply to the realistic cat,
-/// and switching back must find the user's theme where they left it.
-const KNOWN_RENDER_STYLES: [&str; 2] = ["voxel", "realistic"];
-// The realistic kitten is the companion now (the owner, 2026-10-22: 「默认切换到实体猫」); the voxel cat stays one click away.
-const DEFAULT_RENDER_STYLE: &str = "realistic";
+/// "外观 / 风格": which character renderer draws the cat - the 2.5D Live2D fluffy kitten (default),
+/// the stylized 3D cat, the voxel cat, or the realistic Blender-built one.
+const KNOWN_RENDER_STYLES: [&str; 5] = ["kitten", "fluffy", "stylized", "voxel", "realistic"];
+const DEFAULT_RENDER_STYLE: &str = "fluffy";
 
 /// Toys and affection ("玩具"). Physical ids match life-engine's TOY_KINDS; petting
 /// is handled by the host interaction director. The engine owns the
@@ -279,6 +284,8 @@ struct PersistedSettings {
     behavior_preset: String,
     #[serde(default = "default_skin")]
     skin: String,
+    #[serde(default = "default_accessory")]
+    accessory: String,
     #[serde(default = "default_camera")]
     camera: String,
     #[serde(default = "default_render_style")]
@@ -287,11 +294,19 @@ struct PersistedSettings {
     input_avoidance: bool,
     #[serde(default)]
     auto_effects: bool,
-    /// Whether this settings file has been moved onto the realistic default once. Every save writes the style, so a
-    /// file from before the default changed says "voxel" whether or not anyone chose it; on first load it is switched
-    /// over, and after that a choice of the voxel cat is kept like any other.
+    /// Legacy one-time migration flag from when realistic became default.
     #[serde(default)]
     realistic_default_applied: bool,
+    /// One-time migration flag moving prior builds onto the lightweight stylized plush cat default.
+    /// After this is applied once, choosing voxel or realistic sticks across restarts.
+    #[serde(default)]
+    stylized_default_applied: bool,
+    /// One-time migration flag moving prior builds onto the 2.5D Live2D fluffy kitten default.
+    #[serde(default)]
+    fluffy_default_applied: bool,
+    /// 设置 / 声音 (voice.rs): off until asked for.
+    #[serde(default)]
+    voice: voice::VoiceSettings,
 }
 
 fn default_cat_name() -> String {
@@ -308,6 +323,10 @@ fn default_behavior_preset() -> String {
 
 fn default_skin() -> String {
     DEFAULT_SKIN.to_string()
+}
+
+fn default_accessory() -> String {
+    DEFAULT_ACCESSORY.to_string()
 }
 
 fn default_camera() -> String {
@@ -333,11 +352,15 @@ impl PersistedSettings {
             personality_traits: PersonalityTraits::defaults(),
             behavior_preset: default_behavior_preset(),
             skin: default_skin(),
+            accessory: default_accessory(),
             camera: default_camera(),
             render_style: default_render_style(),
             input_avoidance: true,
             auto_effects: false,
             realistic_default_applied: true,
+            stylized_default_applied: true,
+            fluffy_default_applied: true,
+            voice: voice::VoiceSettings::default(),
         }
     }
 }
@@ -370,8 +393,13 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
     // the user's choice on every single launch. An id the renderer turns out not to have is
     // ignored by setSkin, which leaves the built-in default showing anyway.
     let skin = if settings.skin.trim().is_empty() { default_skin() } else { settings.skin };
+    let accessory = if KNOWN_ACCESSORIES.contains(&settings.accessory.as_str()) {
+        settings.accessory
+    } else {
+        default_accessory()
+    };
     let camera = if KNOWN_CAMERAS.contains(&settings.camera.as_str()) { settings.camera } else { default_camera() };
-    let render_style = if !settings.realistic_default_applied || !KNOWN_RENDER_STYLES.contains(&settings.render_style.as_str()) {
+    let render_style = if !settings.fluffy_default_applied || !KNOWN_RENDER_STYLES.contains(&settings.render_style.as_str()) {
         default_render_style()
     } else {
         settings.render_style
@@ -387,11 +415,15 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         personality_traits: settings.personality_traits.clamped(),
         behavior_preset,
         skin,
+        accessory,
         camera,
         render_style,
         input_avoidance: settings.input_avoidance,
         auto_effects: settings.auto_effects,
         realistic_default_applied: true,
+        stylized_default_applied: true,
+        fluffy_default_applied: true,
+        voice: settings.voice.sanitized(),
     }
 }
 
@@ -426,10 +458,12 @@ struct TrayState {
     personality_traits: Mutex<PersonalityTraits>,
     behavior_preset: Mutex<String>,
     skin: Mutex<String>,
+    accessory: Mutex<String>,
     camera: Mutex<String>,
     render_style: Mutex<String>,
     input_avoidance: AtomicBool,
     auto_effects: auto_effects::AutoEffects,
+    voice: Mutex<voice::VoiceSettings>,
     /// Where PersistedSettings is written; None only if the OS config dir is
     /// unavailable, in which case settings simply don't persist (app still works).
     settings_path: Option<PathBuf>,
@@ -578,6 +612,23 @@ impl TrayState {
         self.persist();
     }
 
+    fn apply_accessory(&self, app: &tauri::AppHandle, accessory: &str) {
+        let accessory = if KNOWN_ACCESSORIES.contains(&accessory) { accessory } else { DEFAULT_ACCESSORY };
+        *self.accessory.lock().unwrap() = accessory.to_string();
+        let _ = app.emit("set-accessory", accessory);
+        self.persist();
+    }
+
+    /// "设置 / 声音": read aloud, the sounds, volume and voice. Live - the companion follows set-voice.
+    fn apply_voice(&self, app: &tauri::AppHandle, settings: voice::VoiceSettings) {
+        let settings = settings.sanitized();
+        // the edge-tts worker is only kept while there is something to read
+        if !settings.enabled { std::thread::spawn(voice::shutdown); }
+        *self.voice.lock().unwrap() = settings.clone();
+        let _ = app.emit("set-voice", &settings);
+        self.persist();
+    }
+
     /// Snapshot the current state to disk. tmp-file + rename so a crash mid-write
     /// can never leave a half-written settings.json behind.
     fn persist(&self) {
@@ -593,11 +644,15 @@ impl TrayState {
             personality_traits: self.personality_traits.lock().unwrap().clone(),
             behavior_preset: self.behavior_preset.lock().unwrap().clone(),
             skin: self.skin.lock().unwrap().clone(),
+            accessory: self.accessory.lock().unwrap().clone(),
             camera: self.camera.lock().unwrap().clone(),
             render_style: self.render_style.lock().unwrap().clone(),
             input_avoidance: self.input_avoidance.load(Ordering::Relaxed),
             auto_effects: self.auto_effects.enabled(),
             realistic_default_applied: true,
+            stylized_default_applied: true,
+            fluffy_default_applied: true,
+            voice: self.voice.lock().unwrap().clone(),
         };
         let Ok(body) = serde_json::to_string_pretty(&settings) else { return };
         if let Some(parent) = path.parent() {
@@ -610,12 +665,38 @@ impl TrayState {
     }
 }
 
-// Temporary bridge so frontend checkpoints show up in the same terminal as the
-// Rust logs while debugging the transparent-window pipeline. Remove once the
-// app has a real diagnostics/telemetry story.
+// Frontend checkpoints. They used to go to stderr only, which a release build launched from Finder, a
+// login item or `open -a` never has - so "the cat did not appear" could not be diagnosed on the machine
+// it happened on, only reproduced by hand from a terminal. They now also land in
+// `<app config>/logs/frontend.log`, rotated to `.1` past the cap, next to the task-event trail.
+// These are checkpoints the frontend chose to write (style switches, model load results), not user
+// content - but newlines are folded so one checkpoint can never forge a second line.
+const FRONTEND_LOG_CAP_BYTES: u64 = 512 * 1024;
+static FRONTEND_LOG_LOCK: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
-fn debug_log(message: String) {
+fn debug_log(app: tauri::AppHandle, message: String) {
     eprintln!("[frontend] {message}");
+    let Some(dir) = app.path().app_config_dir().ok().map(|d| d.join("logs")) else { return };
+    append_frontend_log(&dir, &message);
+}
+
+fn append_frontend_log(dir: &std::path::Path, message: &str) {
+    use std::io::Write;
+    let _guard = FRONTEND_LOG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let path = dir.join("frontend.log");
+    if std::fs::metadata(&path).map(|m| m.len() > FRONTEND_LOG_CAP_BYTES).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("frontend.log.1"));
+    }
+    let line = format!("{} {}\n", now_millis(), message.lines().collect::<Vec<_>>().join(" "));
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(line.as_bytes()));
 }
 
 #[tauri::command]
@@ -689,6 +770,16 @@ fn set_render_style(app: tauri::AppHandle, state: State<TrayState>, style: Strin
     state.apply_render_style(&app, &style);
 }
 
+#[tauri::command]
+fn set_accessory(app: tauri::AppHandle, state: State<TrayState>, accessory: String) {
+    state.apply_accessory(&app, &accessory);
+}
+
+#[tauri::command]
+fn open_management(app: tauri::AppHandle, route: Option<String>) {
+    open_management_at(&app, route);
+}
+
 /// "重置位置": recenter the cat and drop whatever it was doing. A recovery action, not
 /// persisted state - just forwarded to the frontend's LifeEngine.resetPosition().
 #[tauri::command]
@@ -697,7 +788,7 @@ fn reset_position(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn get_status(state: State<TrayState>, power: State<PowerState>) -> serde_json::Value {
+fn get_status(app: tauri::AppHandle, state: State<TrayState>, power: State<PowerState>) -> serde_json::Value {
     let behavior_preset = state.behavior_preset.lock().unwrap().clone();
     serde_json::json!({
         // Whether anyone can see the screen (see PowerState). The companion reads it on its
@@ -718,13 +809,47 @@ fn get_status(state: State<TrayState>, power: State<PowerState>) -> serde_json::
         "knownBehaviorPresets": KNOWN_BEHAVIOR_PRESETS,
         "skin": *state.skin.lock().unwrap(),
         "knownSkins": KNOWN_SKINS,
+        "accessory": *state.accessory.lock().unwrap(),
+        "knownAccessories": KNOWN_ACCESSORIES,
         "camera": *state.camera.lock().unwrap(),
         "knownCameras": KNOWN_CAMERAS,
         "renderStyle": *state.render_style.lock().unwrap(),
         "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
         "knownRenderStyles": KNOWN_RENDER_STYLES,
+        "kittenAvailability": kitten::availability(&app),
+        "voice": *state.voice.lock().unwrap(),
     })
+}
+
+#[tauri::command]
+fn set_voice_settings(app: tauri::AppHandle, state: State<TrayState>, settings: voice::VoiceSettings) {
+    state.apply_voice(&app, settings);
+}
+
+/// 设置 / 声音: whether edge-tts was found (and where), and the voices on offer.
+#[tauri::command]
+async fn voice_status() -> serde_json::Value {
+    let found = tauri::async_runtime::spawn_blocking(voice::edge_tts).await.ok().flatten();
+    serde_json::json!({
+        "edgeTts": found.map(|p| p.to_string_lossy().into_owned()),
+        "voices": voice::KNOWN_VOICES,
+    })
+}
+
+/// Start the edge-tts worker before the first line needs it (voice.rs warm).
+#[tauri::command]
+async fn voice_warm() {
+    let _ = tauri::async_runtime::spawn_blocking(voice::warm).await;
+}
+
+/// One line as MP3 (base64), cached by its text (voice.rs). Off the main thread: edge-tts goes online.
+#[tauri::command]
+async fn voice_synthesize(app: tauri::AppHandle, text: String, voice: String, rate: i32, pitch: i32) -> Result<String, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("voice");
+    tauri::async_runtime::spawn_blocking(move || voice::synthesize(&dir, &text, &voice, rate, pitch))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Latest PerceptionSnapshot (see packages/perception-contract), pushed by the frontend
@@ -6729,10 +6854,12 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
         visible: AtomicBool::new(true),
         current_scale: Mutex::new(SCALE_LARGE),
         skin: Mutex::new(DEFAULT_SKIN.to_string()),
+        accessory: Mutex::new(DEFAULT_ACCESSORY.to_string()),
         camera: Mutex::new(DEFAULT_CAMERA.to_string()),
         render_style: Mutex::new(DEFAULT_RENDER_STYLE.to_string()),
         input_avoidance: AtomicBool::new(true),
         auto_effects: auto_effects::AutoEffects::default(),
+        voice: Mutex::new(voice::VoiceSettings::default()),
         cat_name: Mutex::new(DEFAULT_CAT_NAME.to_string()),
         cat_personality: Mutex::new(String::new()),
         active_agent: Mutex::new(default_active_agent()),
@@ -7055,7 +7182,10 @@ fn build_management_window(app: &tauri::AppHandle, route: Option<String>) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(kitten::Runtime::default())
         .invoke_handler(tauri::generate_handler![
+            kitten::kitten_frame,
+            kitten::stop_kitten,
             get_reminders,
             delete_reminder,
             add_reminder,
@@ -7069,8 +7199,14 @@ pub fn run() {
             set_personality_traits,
             set_behavior_preset,
             set_skin,
+            set_accessory,
             set_camera,
             set_render_style,
+            open_management,
+            set_voice_settings,
+            voice_status,
+            voice_synthesize,
+            voice_warm,
             set_input_avoidance,
             set_auto_effects,
             claim_auto_effect,
@@ -7215,8 +7351,10 @@ pub fn run() {
                 state.apply_personality_traits(handle, saved.personality_traits.clone());
                 state.apply_behavior_preset(handle, &saved.behavior_preset);
                 state.apply_skin(handle, &saved.skin);
+                state.apply_accessory(handle, &saved.accessory);
                 state.apply_camera(handle, &saved.camera);
                 state.apply_render_style(handle, &saved.render_style);
+                state.apply_voice(handle, saved.voice.clone());
                 if !saved.visible {
                     // Same code path as the runtime tray toggle. The companion window
                     // must still be created visible (see the compositing note above);
@@ -7245,15 +7383,21 @@ pub fn run() {
             app.manage(TaskProgressState::default());
             app.manage(BridgeBindState::default());
             app.manage(BridgeToken::load_or_create(app.handle()));
-            match install_cli(app.handle()) {
-                Some(path) => eprintln!("[lingxi-desktop] shell client written to {}", path.display()),
-                None => eprintln!("[lingxi-desktop] could not write the shell client; the MCP path still works"),
-            }
-            let generation_file = app.path().app_config_dir().ok().map(|dir| dir.join("claude-hooks-generation"));
-            match upgrade_installed_claude_hooks(generation_file.as_deref()) {
-                Ok(0) => {}
-                Ok(n) => eprintln!("[lingxi-desktop] upgraded {n} Claude Code hook command(s) to the current form"),
-                Err(error) => eprintln!("[lingxi-desktop] left Claude Code hooks as they were: {error}"),
+            // The isolated kitten preview can run alongside the installed companion.
+            // Do not compete for the agent port or migrate the user's hooks there.
+            let kitten_preview = cfg!(debug_assertions)
+                && app.config().identifier == "com.dushaobin.lingxi-kitten-preview";
+            if !kitten_preview {
+                match install_cli(app.handle()) {
+                    Some(path) => eprintln!("[lingxi-desktop] shell client written to {}", path.display()),
+                    None => eprintln!("[lingxi-desktop] could not write the shell client; the MCP path still works"),
+                }
+                let generation_file = app.path().app_config_dir().ok().map(|dir| dir.join("claude-hooks-generation"));
+                match upgrade_installed_claude_hooks(generation_file.as_deref()) {
+                    Ok(0) => {}
+                    Ok(n) => eprintln!("[lingxi-desktop] upgraded {n} Claude Code hook command(s) to the current form"),
+                    Err(error) => eprintln!("[lingxi-desktop] left Claude Code hooks as they were: {error}"),
+                }
             }
             {
                 let (map, errors) = load_reaction_map(app.handle());
@@ -7265,13 +7409,18 @@ pub fn run() {
             app.manage(MemoryState::load(app.path().app_config_dir().ok()));
             spawn_reminder_ticker(app.handle().clone());
             app.manage(ClaudeHooksState { events: Mutex::new(Vec::new()), sequence: Mutex::new(0) });
-            spawn_perception_server(app.handle().clone());
+            if !kitten_preview {
+                spawn_perception_server(app.handle().clone());
+            }
 
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if let tauri::RunEvent::Exit = &event {
+                app.state::<kitten::Runtime>().close();
+            }
             // macOS Dock icon click (LaunchServices "reopen"): the pet is the app's only
             // visible surface, so a reopen means "make the pet visible again" - either it
             // was hidden via the tray, or it is already on screen and a focus attempt is
@@ -8823,18 +8972,19 @@ command = "node"
     }
 
     #[test]
-    fn an_older_voxel_setting_moves_to_the_realistic_cat_once_and_a_later_choice_sticks() {
+    fn an_older_setting_moves_to_the_fluffy_cat_once_and_a_later_choice_sticks() {
         let path = temp_settings_path("style-default");
-        // written before the default changed: every save carried the style, chosen or not
+        // written before fluffy became the default: moves onto fluffy once
         let body = serde_json::json!({
-            "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "voxel"
+            "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "stylized",
+            "realistic_default_applied": true, "stylized_default_applied": true
         });
         std::fs::write(&path, body.to_string()).unwrap();
-        assert_eq!(load_persisted_settings(Some(&path)).render_style, "realistic");
-        // after the move, choosing the voxel cat is kept
+        assert_eq!(load_persisted_settings(Some(&path)).render_style, "fluffy");
+        // after the move, choosing voxel or stylized is kept
         let body = serde_json::json!({
             "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "voxel",
-            "realistic_default_applied": true
+            "fluffy_default_applied": true
         });
         std::fs::write(&path, body.to_string()).unwrap();
         assert_eq!(load_persisted_settings(Some(&path)).render_style, "voxel");
@@ -8914,11 +9064,15 @@ command = "node"
             },
             behavior_preset: "quiet".to_string(),
             skin: "silver-brook".to_string(),
+            accessory: "sprout".to_string(),
             camera: "eye-level".to_string(),
-            render_style: "realistic".to_string(),
+            render_style: "fluffy".to_string(),
             input_avoidance: false,
             auto_effects: true,
             realistic_default_applied: true,
+            stylized_default_applied: true,
+            fluffy_default_applied: true,
+            voice: voice::VoiceSettings { enabled: true, sfx: true, volume: 0.4, voice: "zh-CN-XiaoyiNeural".to_string() },
         };
         // Serialize the same way TrayState::persist does (tmp file + rename) and load
         // it back through the same loader the app startup uses.

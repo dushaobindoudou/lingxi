@@ -1245,3 +1245,24 @@ test('the cat mostly taps the yarn about between its paws, and now and then send
   assert.ok(tap > 50 && tap < 200, `tap ${tap}`);
   assert.ok(swat > tap * 2.5, `swat ${swat} vs tap ${tap}`);
 });
+
+test('a landed pounce moves the cat on to where it came down, within the edges and never across an input field', () => {
+  const engine = createLifeEngine({ bounds: { width: 1000, height: 700 }, position: { x: 400, y: 400 } });
+  assert.equal(engine.lunge(60, -20), true);
+  assert.deepEqual(engine.position, { x: 460, y: 380 });
+  assert.equal(engine.lunge(Number.NaN, 0), false);
+  assert.deepEqual(engine.position, { x: 460, y: 380 });
+  // the edge clamps it like any other move
+  engine.lunge(5000, 0);
+  assert.ok(engine.position.x < 1000 && engine.position.x > 460);
+  // an input field between the take-off and the landing: refused, the cat stays put
+  const blocked = createLifeEngine({ bounds: { width: 1000, height: 700 }, position: { x: 300, y: 400 },
+    protectedRegions: [{ x: 340, y: 300, width: 40, height: 200 }] });
+  assert.equal(blocked.lunge(150, 0), false);
+  assert.deepEqual(blocked.position, { x: 300, y: 400 });
+  // held in the hand, it goes nowhere
+  const dragged = createLifeEngine({ bounds: { width: 1000, height: 700 }, position: { x: 400, y: 400 } });
+  dragged.beginDrag({ x: 400, y: 400 });
+  dragged.tick(0, { x: 400, y: 400 });
+  assert.equal(dragged.lunge(50, 0), false);
+});

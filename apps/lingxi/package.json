@@ -1,10 +1,12 @@
 {
   "name": "lingxi",
   "private": true,
-  "version": "1.2.1",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "kitten": "PATH=\"$HOME/.cargo/bin:$PATH\" VITE_LINGXI_KITTEN=1 npm run tauri -- dev --config src-tauri/kitten.conf.json",
+    "kitten:preview": "VITE_LINGXI_KITTEN=1 vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "node ../../scripts/preflight-rust.mjs && tauri"
@@ -17,6 +19,7 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/three": "^0.186.0",
+    "playwright-core": "1.62.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

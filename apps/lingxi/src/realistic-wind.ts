@@ -14,7 +14,7 @@ export interface FurWindSample {
   /** 0..1: how much of the bend travels through the coat as waves (a gust's front) rather than leaning it evenly */
   gust: number;
   /** stroke under the pointer: where (CSS px), which way on screen (unit vector, y down), how hard (bend share) */
-  stroke: { x: number; y: number; dx: number; dy: number; amount: number };
+  stroke: { x: number; y: number; dx: number; dy: number; amount: number; active: boolean };
 }
 
 export const FUR_WIND = {
@@ -107,7 +107,7 @@ export function createFurWind(config = FUR_WIND) {
           air.dir.z * air.strength + lag.z * lagScale,
         ],
         gust: air.gust,
-        stroke: { x: stroke.x, y: stroke.y, dx: stroke.dx, dy: stroke.dy, amount: stroke.amount },
+        stroke: { x: stroke.x, y: stroke.y, dx: stroke.dx, dy: stroke.dy, amount: stroke.amount, active: stroking },
       };
     },
   };

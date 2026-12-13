@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { loadGroom, createGroom, shutLidLift, type GroomAsset } from './realistic-groom.ts';
+import { loadGroom, createGroom, createCoatMotion, shutLidLift, type GroomAsset } from './realistic-groom.ts';
 import { createFurWind } from './realistic-wind.ts';
 import { WHISKER, stepWhiskerSpring, whiskerMood, type WhiskerSpring, type WhiskerVec } from './realistic-whiskers.ts';
 import { PET, petWeights, type PetWeights } from './realistic-pet.ts';
@@ -26,11 +26,12 @@ import { APP_PUPIL, calmLoafFace, createFaceRig, expressionValues, eyesOwnLids, 
 import { createLocomotion, KITTEN_WALK, placePaw, steeringStrideScale } from './realistic-locomotion.ts';
 import { digHead, digPaw, POTTY_DIG, POTTY_SQUAT, smooth01 } from './realistic-potty.ts';
 import { comfortableWalkPace, GAIT_PHASE_OFFSET, locomotionClip, locomotionRate, locomotionTransitionPhase, matchedWalkStride, sprintPace, walkCadence } from './realistic-motion.ts';
-import { stationaryJump, holdBellyPose } from './realistic-play.ts';
+import { stationaryJump, holdBellyPose, PLAY_ACTIONS, POUNCE, HUNT_PUPIL, AIM, playPose, pounceTravel, type PlayKind, type PlayPose } from './realistic-play.ts';
 import { createSkinnedPettingProbe } from './rig/petting.ts';
 import { createToyProp, type ToyKind, type ToyProp } from './rig/toys.ts';
 import { createRealisticYarn } from './realistic-yarn.ts';
 import { createNeckBlend, neckShellScale } from './realistic-neck.ts';
+import { createLookdev, type Lookdev, type LookdevPreset } from './realistic-lookdev.ts';
 import { CONTACT_SHADOW, bodyContactShadow, pawContactShadow } from './realistic-shadow.ts';
 
 export interface RealisticRendererOptions {
@@ -44,6 +45,8 @@ export interface RealisticRendererOptions {
   autonomous?: boolean;
   /** Keep the clips' own blinks (false: face sheets show the expression alone, as Blender's mute the clips). Default true. */
   clipBlinks?: boolean;
+  /** Look-dev preset id (realistic-lookdev.ts): which room the cat stands in. Default: the first preset. `'off'` keeps the pre-look-dev synthetic room and hand-placed lights. */
+  lookdev?: string | null;
   /** Look-dev comparison only: draw the legacy shell approximation. */
   originalGroom?: boolean;
 }
@@ -145,7 +148,8 @@ const ACTION_CLIPS: Record<string, string> = {
   // The potty overlay supplies the suspended rump and four deliberate scraping strokes. Idle keeps Knead's
   // upward tread out of the scratch; Sit still supplies the natural descent and stand-up transitions.
   'potty-squat': 'Sit', 'potty-dig': 'Idle', 'potty-poop': 'Sit', 'potty-pee': 'Idle',
-  pounce: 'WandJump', 'hop-catch': 'WandJump', 'play-bow': 'LieDown', 'stalk-crouch': 'LieDown',
+  // toy play: the base clip under realistic-play's pose (PLAY_ACTIONS; playAction starts them, overlayPlay poses them)
+  pounce: 'Idle', 'hop-catch': 'WandJump', 'play-bow': 'Idle', 'stalk-crouch': 'Idle', 'rear-up': 'Idle',
   'curious-tilt': 'Curious', 'ear-listen': 'Curious', 'sniff-air': 'Curious', 'look-at-you': 'Curious', 'notice-you': 'Curious',
   'pet-head': 'Happy', 'pet-back': 'Happy', greeting: 'Happy', affection: 'Happy', 'head-bump': 'Happy', 'purr-settle': 'Happy',
   hiss: 'Bite', sit: 'Sit', loaf: 'Loaf', 'belly-up': 'PetBelly', 'scratch-ear': 'ScratchEar',
@@ -153,7 +157,7 @@ const ACTION_CLIPS: Record<string, string> = {
   // the rest of the voxel library (and the WorkBuddy pack in it): the nearest clip, so a reaction written for the voxel
   // cat still moves this one instead of being rejected outright
   startle: 'Jump', 'play-peek': 'LieDown', 'roll-left': 'BellyUp', 'roll-right': 'BellyUp', 'sniff-floor': 'Curious',
-  meow: 'Happy', 'shake-head': 'Curious', 'shake-fur': 'GroomSide', 'rear-up': 'Stretch', 'kiss-nuzzle': 'Happy',
+  meow: 'Happy', 'shake-head': 'Curious', 'shake-fur': 'GroomSide', 'kiss-nuzzle': 'Happy',
   'slow-blink': 'Loaf', 'tail-greeting': 'Happy', 'tail-sweep': 'Sit', 'tail-tip': 'Curious', 'tail-wrap': 'Loaf',
   'tail-alert': 'Curious', 'wb-deploy': 'Stretch', 'wb-review': 'Curious', 'wb-suspend': 'Loaf', 'wb-wave-flag': 'PawPlay',
 };
@@ -237,7 +241,18 @@ const TAIL_ACTION_CARRIAGE: Record<string, { lift: number[]; sway: number[]; per
   'potty-poop': { lift: [135, 15, 0, -12, -18], sway: [1.5, 2, 2.5, 3, 3.5], period: 0.32 },
   // standing, the pelvis level: up and over the back, quivering
   'potty-pee': { lift: [70, 25, 5, -10, -15], sway: [1.5, 2, 3, 4, 5], period: 0.28 },
+  // toy play. Crouched, the tail lies low along the floor behind and only its tip flicks - faster as the pounce gathers;
+  // the play bow holds it up high, waving; reared up it is held out level behind for balance, swinging.
+  'stalk-crouch': { lift: [17, 0, -12, -21, -10], sway: [0.5, 1, 2, 6, 16], period: 0.5 },
+  pounce: { lift: [17, 0, -12, -21, -10], sway: [0.5, 1, 2, 7, 18], period: 0.32 },
+  'play-bow': { lift: [77, 22, -4, -31, -40], sway: [5, 7, 9, 11, 13], period: 0.55 },
+  'rear-up': { lift: [22, 2, -9, -21, -20], sway: [5, 7, 9, 11, 13], period: 0.8 },
+  'hop-catch': TAIL_RUN,
 };
+// Watching a toy, standing: the tail hangs as it does standing, the tip twitching.
+const TAIL_WATCH = { lift: TAIL_STAND.lift, sway: [0.5, 1, 2, 6, 14], period: 0.6 };
+// The face while a toy is out and no play action says otherwise.
+const PLAY_FACE = '期待';
 const TAIL_CARRIAGE: Record<string, { lift: number[]; sway: number[]; period: number }> = {
   Walk: TAIL_WALK, Happy: TAIL_WALK, Curious: TAIL_WALK,
   Run: TAIL_RUN, Jump: TAIL_RUN,
@@ -359,7 +374,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   const fill = new THREE.DirectionalLight(0xfff8f0, 0.55);
   fill.position.set(0.2, 0.9, 3.0);
   scene.add(fill);
-  scene.add(new THREE.HemisphereLight(0xfff7ee, 0xe9d8c6, 1.1));
+  const hemi = new THREE.HemisphereLight(0xfff7ee, 0xe9d8c6, 1.1);
+  scene.add(hemi);
   const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.055 }));
   shadowCatcher.rotation.x = -Math.PI / 2;
   shadowCatcher.receiveShadow = true;
@@ -482,6 +498,9 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   let current: THREE.AnimationAction | null = null;
   let currentName = '';
   let oneShot: { id: string; clip: string; startedAt: number; endsAt: number; rising?: boolean } | null = null;
+  // the engine's state last frame, and where it says the toy is (logical px)
+  let stateName = '';
+  let lastToy: { x: number; y: number } | null = null;
   let idleSince = 0;
   let nextIdlePick = 6 + Math.random() * 6;
   const bones: THREE.Bone[] = [];
@@ -576,6 +595,15 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   let walkStrideScale = 1;
   let groom: ReturnType<typeof createGroom> | null = null;
   const furWind = createFurWind();
+  const coatMotion = createCoatMotion();
+  const coatContact = { anchor: null as THREE.Object3D | null, localPoint: new THREE.Vector3() };
+  const coatTrail = { anchor: null as THREE.Object3D | null, localPoint: new THREE.Vector3(),
+    direction: new THREE.Vector3(), time: -Infinity, strength: 0 };
+  const coatContactRay = new THREE.Raycaster();
+  const coatContactNdc = new THREE.Vector2();
+  const coatTrailPoint = new THREE.Vector3();
+  const coatTrailDirection = new THREE.Vector3();
+  const coatAnchorInverse = new THREE.Matrix4();
   let lastAir: ReturnType<typeof furWind.update> | null = null;
   let textureAudit: { material: string; texture: string | null }[] = [];
   let groundSpeed = 0;
@@ -626,7 +654,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   let clipLidsTarget = 1;
   function wantedExpression() {
     if (heldExpression && elapsed < heldExpression.until && faceSpec?.expressions[heldExpression.name]) return { name: heldExpression.name, held: true };
-    const implied = CLIP_EXPRESSION[currentName];
+    const playFace = oneShot ? PLAY_ACTIONS[oneShot.id]?.expression : undefined;
+    const implied = playFace ?? (stateName === 'play_toy' ? PLAY_FACE : CLIP_EXPRESSION[currentName]);
     return { name: implied && faceSpec?.expressions[implied] ? implied : DEFAULT_EXPRESSION, held: false };
   }
   let disposed = false;
@@ -1255,6 +1284,27 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   // face.json (the face controls and expressions). Either missing leaves a cat with a resting face, and says why.
   const assetDir = options.assetUrl.replace(/[^/]*$/, '');
   const loader = new GLTFLoader();
+  // The room the cat stands in: a real HDRI measured into a light rig (realistic-lookdev.ts).
+  //
+  // Deliberately NOT part of `ready`. A 1.7 MB environment map must never be the thing standing between
+  // the user and a cat: while it was inside the Promise.all, a slow or hanging HDR fetch left `ready`
+  // pending forever - and `ready` pending is invisible, because the fallback in main.ts only fires on a
+  // rejection. The rig instead writes straight into the shared coat uniforms the moment it lands: three
+  // reads `uniforms[name].value` every frame, so the fur picks the room's ambient up whether or not the
+  // groom material exists yet. A failure leaves the synthetic room above in place and says why.
+  let lookdev: Lookdev | null = null;
+  // `lookdev: 'off'` keeps the synthetic grey box and the hand-placed four lights exactly as they were before
+  // look-dev existed, down to the fur's constant ambient (createCoatMotion still holds GROOM.ambient). It is how the
+  // two looks are compared side by side, and the way back if the room turns out worse than what it replaced.
+  if (options.lookdev !== 'off') {
+    void createLookdev(renderer, scene, { key, rim, fill, hemi }, options.lookdev)
+      .then((l) => {
+        if (disposed) { l.dispose(); return; }
+        lookdev = l;
+        // The fur's own ambient follows the room the look-dev rig measured (it cannot sample the environment map).
+        coatMotion.uGroomAmbient.value.setRGB(...l.rig.groomAmbient);
+      }, (e: unknown) => { faceProblems.push(`environment: ${String(e)}`); });
+  }
   const ready = Promise.all([
     loader.loadAsync(options.assetUrl),
     loader.loadAsync(`${assetDir}lids.glb`).catch((e: unknown) => { faceProblems.push(`lids.glb: ${String(e)}`); return null; }),
@@ -1464,6 +1514,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     if (groomAsset) {
       if (!coat.length) throw new Error('Groom needs a skinned coat mesh');
       groom = createGroom(groomAsset, coat[0], root, {
+        motion: coatMotion,
         breath: breathLookup(coat[0]),
         eyes: eyes?.map((e) => ({ centre: e.centre.toArray(), axis: e.axis.toArray() })),
         neckBlend,
@@ -1508,7 +1559,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     for (const lid of lidFur) {
       const frames = eyeFrames(root, lid);
       const side = /\.L$/.test((lid.userData.name as string | undefined) ?? '') ? 0 : 1;
-      const fuzz = createLidFuzz(lid, LID_FUZZ_COUNT, frames?.[side].centre, LID_HAIR_LIFT);
+      const fuzz = createLidFuzz(lid, LID_FUZZ_COUNT, frames?.[side].centre, LID_HAIR_LIFT, coatMotion);
       ownedMaterials.push(fuzz.material as THREE.Material);
       lid.parent!.add(fuzz);
     }
@@ -1570,7 +1621,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     const tailCoat = coat.find((m) => m.name.startsWith('LX_Tail'));
     if (groom && tailCoat) fuzzRegions.push([tailCoat, tailFuzzRegion(tailCoat, UNDERCOAT_REACH * FUR.LX_Tail.len)]);
     for (const [mesh, region] of fuzzRegions) {
-      const fuzz = region && createCoatFuzz(mesh, region);
+      const fuzz = region && createCoatFuzz(mesh, region, coatMotion);
       if (fuzz) { ownedMaterials.push(fuzz.material as THREE.Material); mesh.parent!.add(fuzz); coatFuzz.push(fuzz); }
     }
     const lidLayers = groom ? LID_UNDERCOAT_LAYERS : Math.ceil(shellCount / 2);
@@ -1626,14 +1677,18 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     else play(clip, !LOOPING.has(clip));
     // a held pose is held 4 s once reached (getting down to it, and curling up by way of lying down, take their own time)
     oneShot = { id, clip, startedAt: elapsed, endsAt: elapsed + seconds };
+    const toyPlay = PLAY_ACTIONS[id];
+    if (toyPlay) playState = { id, kind: toyPlay.kind, startedAt: elapsed, jumped: false, travel: null, handed: false };
   }
   // a set piece's staging (ACTION_STAGING, LYING_YAW): turning to its mark, then (started) playing
   let staged: { id: string; clip: string; yaw: number; started: boolean; seconds?: number } | null = null;
   /** Play `id` (as `clip`), turning to its mark first if it has one. */
-  function stageOrStart(id: string, clip: string, seconds?: number) {
+  function stageOrStart(id: string, clip: string, seconds?: number, face?: number | null) {
     const stage = ACTION_STAGING[id];
     const mark = stage?.yaw ?? LYING_YAW[clip];
-    const yaw = clip === 'Sleep' && !stage ? SLEEP_YAW : mark == null ? null : (Math.sign(bodyYaw) || 1) * mark;
+    let yaw = clip === 'Sleep' && !stage ? SLEEP_YAW : mark == null ? null : (Math.sign(bodyYaw) || 1) * mark;
+    // `face`: square up to it first (a toy) - unless near enough already that the head can make up the rest
+    if (face != null && Math.abs(Math.atan2(Math.sin(face - bodyYaw), Math.cos(face - bodyYaw))) > AIM.squareUp) yaw = face;
     if (yaw == null || Math.abs(Math.atan2(Math.sin(yaw - bodyYaw), Math.cos(yaw - bodyYaw))) < 0.06) {
       staged = stage ? { id, clip, yaw: bodyYaw, started: true, seconds } : null;
       startAction(id, clip, seconds);
@@ -1800,7 +1855,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   // leaves, and comes back down; the head drops to watch it and the chest rises with the reach. Laid over whatever clip
   // is playing - the run up to the ball included - and undone with the pet overlay each frame. Angles in radians, times
   // in seconds from the moment the paw starts up (the strike at SWAT.strike, when the ball is launched).
-  const SWAT = { seconds: 0.5, strike: 0.2, lift: 1.25, bend: 1.1, flick: 0.7, across: 0.4, chest: 0.16, head: 0.22 };
+  // `twist`: the shoulders turn into the strike, toward the toy's side (the voxel cat's spine1 0.14).
+  const SWAT = { seconds: 0.65, strike: 0.2, lift: 1.25, bend: 1.1, flick: 0.7, across: 0.4, chest: 0.16, head: 0.22, twist: 0.14 };
   let swatAt = -Infinity, swatSide = 1, swatStruck = true;
   function overlaySwat(state: Parameters<Renderer['render']>[0]) {
     const t = elapsed - swatAt;
@@ -1811,6 +1867,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     const up = THREE.MathUtils.smoothstep(t, 0, SWAT.strike * 0.9) * (1 - THREE.MathUtils.smoothstep(t, SWAT.strike, SWAT.strike + 0.12));
     const strike = Math.exp(-(((t - SWAT.strike) / 0.05) ** 2));
     const settle = 1 - THREE.MathUtils.smoothstep(t, SWAT.strike, SWAT.seconds);
+    // turned in as the paw goes up, held through the strike, and eased back with the paw
+    const twist = Math.max(up, strike, t >= SWAT.strike ? 0.8 * settle : 0);
     catRoot.getWorldQuaternion(petRootQ);
     const side = new THREE.Vector3(1, 0, 0).applyQuaternion(petRootQ), forward = new THREE.Vector3(0, 0, 1).applyQuaternion(petRootQ);
     const paw = swatSide > 0 ? 'L' : 'R';
@@ -1819,6 +1877,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     turnPetBone(`FrontLower${paw}`, side, up * SWAT.bend - strike * 0.5);
     turnPetBone(`FrontPaw${paw}`, side, up * SWAT.flick);
     turnPetBone('Chest', side, -SWAT.chest * Math.max(up, strike));
+    turnPetBone('Spine', new THREE.Vector3(0, 1, 0), swatSide * SWAT.twist * twist);
     turnPetBone('Head', side, SWAT.head * settle);
   }
   // The curled sleep's head. The Sleep clip turns the head square to the camera, upright on the curl: a face set on a
@@ -1856,7 +1915,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
   const tailTurn = new THREE.Quaternion();
   function carryTail(deltaSeconds: number) {
     if (!tailFrame) return;
-    const own = oneShot ? TAIL_ACTION_CARRIAGE[oneShot.id] : undefined;
+    const own = (oneShot ? TAIL_ACTION_CARRIAGE[oneShot.id] : undefined)
+      ?? (stateName === 'play_toy' && !oneShot && currentName === 'Idle' ? TAIL_WATCH : undefined);
     const pose = own ?? TAIL_CARRIAGE[currentName];
     // in small steps: a long frame must not throw the spring
     const steps = Math.max(1, Math.ceil(deltaSeconds / (1 / 120)));
@@ -2101,6 +2161,161 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     }
     if (!active && stageWeight < 2e-3) stagePose = null;
   }
+  // Toy play (realistic-play.ts): the crouch, the play bow, the rear-up and the jumps laid over their base clip - the
+  // body sunk or pitched, the rump swaying, and the paws held where they stood (placePaw) so the legs fold under it rather
+  // than the cat sinking through the floor. Eased out from its last pose if the action is cut short. Undone before the
+  // mixer, as the potty overlay: the mixer skips tracks Idle does not animate, and an overlay left on would accumulate.
+  let playState: { id: string; kind: PlayKind; startedAt: number; jumped: boolean; travel: THREE.Vector3 | null; handed: boolean } | null = null;
+  let playWeight = 0;
+  let playLast: PlayPose | null = null;
+  const playRot = new Map<THREE.Object3D, THREE.Quaternion>();
+  const playPos = new Map<THREE.Object3D, THREE.Vector3>();
+  const playAxis = new THREE.Vector3(), playQ = new THREE.Quaternion(), playParentQ = new THREE.Quaternion(), playRootQ = new THREE.Quaternion();
+  function unoverlayPlay() {
+    for (const [bone, q] of playRot) bone.quaternion.copy(q);
+    for (const [bone, p] of playPos) bone.position.copy(p);
+    playRot.clear(); playPos.clear();
+  }
+  function turnPlayBone(bone: THREE.Object3D | undefined, axis: THREE.Vector3, angle: number) {
+    if (!bone?.parent || Math.abs(angle) < 1e-5) return;
+    if (!playRot.has(bone)) playRot.set(bone, bone.quaternion.clone());
+    bone.parent.getWorldQuaternion(playParentQ).invert();
+    playAxis.copy(axis).applyQuaternion(playParentQ).normalize();
+    bone.quaternion.premultiply(playQ.setFromAxisAngle(playAxis, angle));
+    bone.updateWorldMatrix(false, true);
+  }
+  function movePlayBone(bone: THREE.Object3D) {
+    if (!playPos.has(bone)) playPos.set(bone, bone.position.clone());
+    return bone.position;
+  }
+  /** Seconds into the play action, while it is still the one playing. */
+  function playTime() {
+    return playState && oneShot?.id === playState.id ? elapsed - playState.startedAt : null;
+  }
+  function overlayPlay(dt: number) {
+    const t = playTime();
+    if (t != null && playState) playLast = playPose(playState.kind, t);
+    playWeight += ((t != null ? 1 : 0) - playWeight) * (1 - Math.exp(-Math.max(0, dt) / 0.12));
+    if (t == null && playWeight < 1e-3) { playLast = null; if (playState && oneShot?.id !== playState.id && !lungeLand) playState = null; }
+    if (!model || !playLast || playWeight < 1e-3) return;
+    const p = playLast, w = playWeight;
+    const scale = catRoot.getWorldScale(new THREE.Vector3()).x;
+    model.updateWorldMatrix(true, true);
+    catRoot.getWorldQuaternion(playRootQ);
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(playRootQ), side = new THREE.Vector3(1, 0, 0).applyQuaternion(playRootQ);
+    const legs = (['Front', 'Rear'] as const).flatMap(part => (['L', 'R'] as const).map((flank, i) => ({ part, i, leg: pottyLeg(part, flank) })));
+    // where each paw stood on the clip, before the body moves
+    const planted = legs.map(({ leg }) => leg?.paw.getWorldPosition(new THREE.Vector3()) ?? null);
+    const root = model.getObjectByName('Root'), pelvis = model.getObjectByName('Pelvis'), chest = model.getObjectByName('Chest');
+    if (root && (p.drop || p.back)) {
+      const at = movePlayBone(root);
+      at.y -= p.drop * w; at.z -= p.back * w;
+      root.updateWorldMatrix(false, true);
+    }
+    if (pelvis) {
+      turnPlayBone(pelvis, side, p.pitch * w);
+      if (p.wiggle || p.roll) {
+        // the rump sways under a still chest: the back bends between them, and the hind legs shift its weight
+        const chestPoint = chest?.getWorldPosition(new THREE.Vector3());
+        turnPlayBone(pelvis, forward, p.roll * w);
+        movePlayBone(pelvis).x += p.wiggle * w;
+        pelvis.updateWorldMatrix(false, true);
+        if (chest?.parent && chestPoint) { movePlayBone(chest).copy(chest.parent.worldToLocal(chestPoint)); chest.updateWorldMatrix(false, true); }
+      }
+    }
+    turnPlayBone(model.getObjectByName('Neck'), side, p.neck * w);
+    turnPlayBone(model.getObjectByName('Head'), side, p.head * w);
+    model.updateWorldMatrix(true, true);
+    legs.forEach(({ part, i, leg }, n) => {
+      const stood = planted[n];
+      if (!leg || !stood) return;
+      if (part === 'Front') {
+        turnPlayBone(leg.upper, side, -p.reach[i] * w);
+        turnPlayBone(leg.lower, side, p.bend[i] * w);
+      }
+      const hold = (part === 'Front' ? p.plantFront : p.plantRear) * w;
+      if (hold < 1e-3) return;
+      if (part === 'Front') stood.addScaledVector(forward, p.frontForward * w * scale);
+      for (const bone of [leg.upper, leg.lower, leg.paw]) if (!playRot.has(bone)) playRot.set(bone, bone.quaternion.clone());
+      placePaw(leg.upper, leg.lower, leg.paw, leg.paw.getWorldPosition(new THREE.Vector3()).lerp(stood, hold));
+    });
+  }
+  // The pounce's travel along the ground (world), as far as the toy less the forepaws' reach, never past the clip's own.
+  function pounceReach() {
+    const forward = new THREE.Vector3(Math.sin(bodyYaw), 0, Math.cos(bodyYaw));
+    const full = (strides.Jump ?? 0) * effectiveScale();
+    if (!lastToy || full <= 0) return forward.multiplyScalar(0);
+    const cat = screenToWorld(lastAnchor.x, lastAnchor.y, 0).clone();
+    const ahead = screenToWorld(lastToy.x, lastToy.y, 0).clone().sub(cat).dot(forward) - POUNCE.pawReach * effectiveScale();
+    return forward.multiplyScalar(Math.max(0, Math.min(full, ahead)));
+  }
+  // The pounce in flight is drawn ahead of the engine's point; on landing that ground is handed to the host (takeLunge)
+  // and the engine moved on by it, so the cat goes on from where it came down. `lungeLand`: the screen point it landed
+  // on, held until the engine's point is there - eased back if the host would not take it (an input field in between).
+  let lungeHand: { x: number; y: number } | null = null;
+  let lungeTaken = false;
+  let lungeLand: { x: number; y: number; frames: number } | null = null;
+  function lungeOffset(at: { x: number; y: number }, dt: number): THREE.Vector3 {
+    const out = new THREE.Vector3();
+    const jump = actions.Jump;
+    if (playState?.kind === 'pounce' && playState.jumped && playState.travel && !playState.handed && oneShot?.id === playState.id && jump) {
+      out.copy(playState.travel).multiplyScalar(pounceTravel(jump.time));
+      if (jump.time >= POUNCE.landed) {
+        playState.handed = true;
+        const to = worldToScreen(screenToWorld(at.x, at.y, 0).clone().add(playState.travel));
+        lungeHand = { x: to.x - at.x, y: to.y - at.y };
+        lungeLand = { x: to.x, y: to.y, frames: 0 };
+      }
+      return out;
+    }
+    if (!lungeLand) return out;
+    // the host has had its frame to take it (main.ts asks after each render): from here on, ease onto the engine's point
+    if (++lungeLand.frames > 1) {
+      lungeHand = null;
+      const k = 1 - Math.exp(-dt / 0.15);
+      lungeLand.x += (at.x - lungeLand.x) * k; lungeLand.y += (at.y - lungeLand.y) * k;
+    }
+    if (Math.hypot(lungeLand.x - at.x, lungeLand.y - at.y) < 0.5) { lungeLand = null; return out; }
+    out.copy(screenToWorld(lungeLand.x, lungeLand.y, 0)).sub(screenToWorld(at.x, at.y, 0).clone());
+    return out;
+  }
+  // The head held on the toy: a playing cat never takes its eyes off it. Turned from wherever the clip and the play pose
+  // have it pointing (head to nose) to the toy, the neck sharing the turn; half as far on the run, eased like a gaze.
+  let aimWeight = 0;
+  const aimNow = { yaw: 0, pitch: 0 };
+  const aimSphere = new THREE.Sphere();
+  function overlayAim(dt: number, moving: boolean) {
+    const want = stateName === 'play_toy' && toyProp && toyKind !== 'pet' ? (moving ? 0.5 : 1) : 0;
+    aimWeight += (want - aimWeight) * (1 - Math.exp(-Math.max(0, dt) / 0.25));
+    if (aimWeight < 1e-3) { aimNow.yaw = aimNow.pitch = 0; return; }
+    const nose = model?.getObjectByName('Nose');
+    if (!model || !headBone || !nose || !toyProp) return;
+    model.updateWorldMatrix(true, true);
+    const head = headBone.getWorldPosition(new THREE.Vector3());
+    const facing = nose.getWorldPosition(new THREE.Vector3()).sub(head);
+    const toward = toyProp.contactSphere(aimSphere).center.clone().sub(head);
+    const elevation = (v: THREE.Vector3) => Math.atan2(v.y, Math.hypot(v.x, v.z));
+    const turn = Math.atan2(toward.x, toward.z) - Math.atan2(facing.x, facing.z);
+    const yaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -AIM.yaw, AIM.yaw);
+    const pitch = THREE.MathUtils.clamp(elevation(facing) - elevation(toward), -AIM.up, AIM.down);
+    const k = 1 - Math.exp(-Math.max(0, dt) / 0.07);
+    aimNow.yaw += (yaw - aimNow.yaw) * k;
+    aimNow.pitch += (pitch - aimNow.pitch) * k;
+    const up = new THREE.Vector3(0, 1, 0);
+    const across = new THREE.Vector3().crossVectors(up, new THREE.Vector3(facing.x, 0, facing.z)).normalize();
+    for (const [name, share] of [['Neck', AIM.neckShare], ['Head', 1 - AIM.neckShare]] as const) {
+      turnPetBone(name, up, aimNow.yaw * share * aimWeight);
+      turnPetBone(name, across, aimNow.pitch * share * aimWeight);
+    }
+  }
+  // A hunting cat's pupils go wide (HUNT_PUPIL), over whatever the face asks for, opening over half a second.
+  let huntPupil = 1;
+  function withHunt(values: Record<string, number>): Record<string, number> {
+    if (Math.abs(huntPupil - 1) < 1e-3) return values;
+    const out = { ...values };
+    for (const c of ['PupilW.L', 'PupilH.L', 'PupilW.R', 'PupilH.R']) out[c] = (values[c] ?? restValue(c)) * huntPupil;
+    return out;
+  }
   // Petting follows the projected bones, so the same overlay works over Sit, Idle, Loaf and the lying clips. Keep its
   // saved clip pose separate from staging: each layer removes only the rotations it added, in reverse overlay order.
   const petSaved = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -2221,6 +2436,46 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
     body.morphTargetInfluences[breathIndex] = Math.max(breathRaw * breathGain, purrBreath);
     groom?.setBreath(body.morphTargetInfluences[breathIndex]);
   }
+  function updateCoatMotion(air: ReturnType<typeof furWind.update>, petMode: boolean) {
+    const { stroke } = air;
+    const view = fitCanvas && canvasRect.width ? canvasRect : { x: 0, y: 0, width, height };
+    const radius = STROKE_RADIUS_PX * (petMode ? 1.45 : 1) * unitsPerPixel;
+    const amount = Math.max(0, stroke.amount) * (petMode ? 1.35 : 1);
+    coatMotion.uGroomWind.value.fromArray(air.wind);
+    coatMotion.uGroomGust.value = air.gust;
+    coatMotion.uGroomStroke.value.w = 0;
+    if (stroke.active && amount > 0.001 && pettingProbe) {
+      coatContactNdc.set((stroke.x - view.x) / view.width * 2 - 1, 1 - (stroke.y - view.y) / view.height * 2);
+      coatContactRay.setFromCamera(coatContactNdc, camera);
+      pettingProbe(coatContactRay, false, coatContact);
+      if (coatContact.anchor) {
+        coatMotion.uGroomStroke.value.set(coatContactNdc.x, coatContactNdc.y, radius, amount);
+        coatMotion.uGroomStrokeDir.value.set(stroke.dx, -stroke.dy);
+        // Reproject the recent contact from its bone after animation and canvas fitting.
+        if (elapsed - coatTrail.time >= 0.065) {
+          coatTrail.anchor = coatContact.anchor;
+          coatTrail.localPoint.copy(coatContact.localPoint);
+          coatAnchorInverse.copy(coatTrail.anchor.matrixWorld).invert();
+          coatTrail.direction.set(stroke.dx, -stroke.dy, 0)
+            .transformDirection(camera.matrixWorld).transformDirection(coatAnchorInverse);
+          coatTrail.time = elapsed;
+          coatTrail.strength = amount;
+        }
+      }
+    }
+
+    const age = elapsed - coatTrail.time;
+    coatMotion.uGroomStrokeTrail.value.w = 0;
+    if (coatTrail.anchor && age < 0.9) {
+      coatTrailPoint.copy(coatTrail.localPoint).applyMatrix4(coatTrail.anchor.matrixWorld).project(camera);
+      coatTrailDirection.copy(coatTrail.direction).transformDirection(coatTrail.anchor.matrixWorld)
+        .transformDirection(camera.matrixWorldInverse);
+      coatContactNdc.set(coatTrailDirection.x, coatTrailDirection.y).normalize();
+      coatMotion.uGroomStrokeTrail.value.set(coatTrailPoint.x, coatTrailPoint.y, radius, coatTrail.strength);
+      coatMotion.uGroomTrailDirectionAge.value.set(coatContactNdc.x, coatContactNdc.y, age);
+    }
+  }
+
   function fitCanvasToFrame() {
     const drawn = measureDrawnRect();
     catRect = drawn;
@@ -2306,7 +2561,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
 
   const capabilities: RendererCapabilities = { locomotion: true, facing: true, idleAnimation: true, preciseHitTest: true };
 
-  const api: ReadyRenderer = {
+  const api: ReadyRenderer & { tuneLookdev(patch: Partial<LookdevPreset>): void } = {
     ready,
     capabilities,
     mount(target: HTMLElement) {
@@ -2347,6 +2602,18 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       performanceReleasing = false;
     },
     playAction(id: string) {
+      const toyPlay = PLAY_ACTIONS[id];
+      if (toyPlay) {
+        // toy play: its base clip, posed by overlayPlay, squared up to the toy first
+        const jump = actions.Jump;
+        if (!actions[toyPlay.base] || (toyPlay.kind === 'pounce' && !jump)) return false;
+        const seconds = toyPlay.kind === 'pounce' ? POUNCE.windup + jump.getClip().duration - POUNCE.jumpFrom
+          : toyPlay.seconds || actions[toyPlay.base].getClip().duration;
+        const toward = lastToy && Math.hypot(lastToy.x - lastAnchor.x, lastToy.y - lastAnchor.y) > 20
+          ? Math.atan2((lastToy.x - lastAnchor.x) * worldPerPixelX, (lastToy.y - lastAnchor.y) * worldPerPixelZ) : null;
+        stageOrStart(id, toyPlay.base, seconds, toward);
+        return true;
+      }
       const clip = ACTION_CLIPS[id] ?? (actions[id] ? id : undefined);
       if (!clip || !actions[clip]) return false;
       stageOrStart(id, clip);
@@ -2359,11 +2626,17 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       return true;
     },
     get needsRebuild() { return contextRestored; },
+    takeLunge() {
+      const hand = lungeHand;
+      lungeHand = null;
+      if (hand) lungeTaken = true;
+      return hand;
+    },
     get playingAction() {
       if (staged && !staged.started) {
         // still turning to its mark: the turn, then the whole action
         const turn = Math.abs(Math.atan2(Math.sin(staged.yaw - bodyYaw), Math.cos(staged.yaw - bodyYaw))) / PIVOT_TURN_RATE;
-        return { id: staged.id, remainingMs: 1000 * (turn + actionSeconds(staged.id, staged.clip) + riseSeconds(staged.clip)), legFree: false };
+        return { id: staged.id, remainingMs: 1000 * (turn + (staged.seconds ?? actionSeconds(staged.id, staged.clip)) + riseSeconds(staged.clip)), legFree: false };
       }
       if (!oneShot) return null;
       const remainingMs = Math.max(0, (oneShot.endsAt - elapsed) * 1000);
@@ -2404,6 +2677,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
         halfWidth: Math.max(lastAnchor.x - catRect.x0, catRect.x1 - lastAnchor.x, 0),
       };
     },
+    /** Look-dev sweeps (the harness and the probes): override preset fields and re-light without reloading the room. */
+    tuneLookdev(patch: Partial<LookdevPreset>) { lookdev?.tune(patch); },
     describeCapabilities() {
       const torso = model?.getObjectByName('Spine')?.getWorldPosition(new THREE.Vector3());
       return {
@@ -2431,6 +2706,13 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
           ? [...Object.keys(faceSpec.expressions), ...Object.keys(EXPRESSION_ALIASES).filter((n) => !faceSpec!.expressions[n] && faceSpec!.expressions[EXPRESSION_ALIASES[n]])]
           : [],
         faceProblems,
+        // What the room measured and the lights it produced (realistic-lookdev.ts), so a look can be reviewed as numbers.
+        lookdev: lookdev && {
+          preset: lookdev.preset.id,
+          roomRotation: +lookdev.roomRotation.toFixed(4),
+          probe: Object.fromEntries(Object.entries(lookdev.probe).map(([k, v]) => [k, Array.isArray(v) ? v.map((n) => +n.toFixed(4)) : +v.toFixed(3)])),
+          rig: JSON.parse(JSON.stringify(lookdev.rig)) as unknown,
+        },
         cameras: CAMERA_PRESETS.map((p) => ({ id: p.id, name: p.name })),
       };
     },
@@ -2453,6 +2735,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
         fuzz.geometry.setDrawRange(0, Math.floor(total * Math.min(1, coatDensity) / 6) * 6);
       }
       lastAnchor = { x: state.position.x, y: state.position.y };
+      stateName = state.state;
+      lastToy = (state as { toy?: { position: { x: number; y: number } } | null }).toy?.position ?? null;
 
       if (performanceScale != null) {
         const target = performanceReleasing ? modelScale : performanceTarget;
@@ -2470,6 +2754,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       }
       cameraHeadPitch += ((CAMERA_HEAD_PITCH[wanted.id] ?? 0) - cameraHeadPitch) * cameraEase;
 
+      // the engine was just moved on by a landed pounce (takeLunge): not a step the legs took
+      if (lungeTaken) { lungeTaken = false; lastPosition = { x: state.position.x, y: state.position.y }; }
       const dx = lastPosition ? state.position.x - lastPosition.x : 0;
       const dy = lastPosition ? state.position.y - lastPosition.y : 0;
       lastPosition = { x: state.position.x, y: state.position.y };
@@ -2480,21 +2766,11 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       }
       const groundDistance = Math.hypot(dx * worldPerPixelX, dy * worldPerPixelZ);
       groundSpeed = deltaSeconds > 0 ? groundDistance / deltaSeconds : 0;
-      if (groom) {
-        const petMode = (state as { toy?: { kind: string } | null }).toy?.kind === 'pet';
-        // the coat in the air: its velocity in cat heights a second (a kitten's trot and a big cat's look the same)
-        const catHeight = TARGET_HEIGHT * effectiveScale();
-        const over = cursor != null && catRect != null && cursor.x >= catRect.x0 && cursor.x <= catRect.x1 && cursor.y >= catRect.y0 && cursor.y <= catRect.y1;
-        const air = lastAir = furWind.update(deltaSeconds, { x: velocityX * worldPerPixelX / catHeight, y: 0, z: velocityY * worldPerPixelZ / catHeight }, cursor ? { x: cursor.x, y: cursor.y, over } : null);
-        // the pointer in the canvas's own NDC (a canvas fitted to the cat is a window onto the full frame)
-        const view = fitCanvas && canvasRect.width ? canvasRect : { x: 0, y: 0, width, height };
-        groom.setWind(air.wind, air.gust, {
-          x: (air.stroke.x - view.x) / view.width * 2 - 1, y: 1 - (air.stroke.y - view.y) / view.height * 2,
-          radius: STROKE_RADIUS_PX * (petMode ? 1.45 : 1) * unitsPerPixel,
-          dx: air.stroke.dx, dy: -air.stroke.dy,
-          amount: air.stroke.amount * (petMode ? 1.35 : 1),
-        });
-      }
+      // The coat in the air: its velocity in cat heights a second.
+      const catHeight = TARGET_HEIGHT * effectiveScale();
+      const over = cursor != null && catRect != null && cursor.x >= catRect.x0 && cursor.x <= catRect.x1 && cursor.y >= catRect.y0 && cursor.y <= catRect.y1;
+      lastAir = furWind.update(deltaSeconds, { x: velocityX * worldPerPixelX / catHeight, y: 0, z: velocityY * worldPerPixelZ / catHeight },
+        cursor ? { x: cursor.x, y: cursor.y, over } : null);
       const moving = (state.state === 'wander' || state.state === 'ai_directed' || state.state === 'play_toy' || state.state === 'follow_cursor')
         && groundSpeed > 1e-4;
 
@@ -2557,6 +2833,15 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
 
       // --- which clip ---
       if (loaded) {
+        // the pounce, gathered and still: off it goes, on the shipped Jump from part-way into its crouch
+        if (playState?.kind === 'pounce' && !playState.jumped && oneShot?.id === playState.id && actions.Jump
+          && elapsed - playState.startedAt >= POUNCE.windup) {
+          playState.jumped = true;
+          playState.travel = pounceReach();
+          oneShot.clip = 'Jump';
+          play('Jump', true, 0.12);
+          actions.Jump.time = POUNCE.jumpFrom;
+        }
         const settle = oneShot ? SETTLE_CLIPS[oneShot.clip] : undefined;
         const settled = settle && current === actions[oneShot!.clip] ? current : null;
         if (oneShot && settled && settle) {
@@ -2633,6 +2918,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
         }
         unoverlayPet();
         unseatEars();
+        unoverlayPlay();
         unoverlayStage();
         unoverlayPotty();
         unoverlayHead();
@@ -2659,6 +2945,9 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
           }
           clipLids += (clipLidsTarget - clipLids) * k;
           watchForSlowBlink(cursor, !moving && (state.state === 'idle' || state.state === 'play_toy') && !staged);
+          const crouching = oneShot?.id === 'stalk-crouch' || (oneShot?.id === 'pounce' && playState?.jumped === false);
+          const pupil = crouching ? HUNT_PUPIL.stalk : state.state === 'play_toy' ? HUNT_PUPIL.play : 1;
+          huntPupil += (pupil - huntPupil) * (1 - Math.exp(-deltaSeconds / 0.4));
           const slow = slowBlinkWeight();
           const petEye = Math.min(0.88, PET.eyeClose * petPose.contact + PET.eyeRelax * petRelax);
           const eyelid = Math.max(slow, petEye);
@@ -2671,8 +2960,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
               blinking[`SmileArc.${side}`] = Math.max(blinking[`SmileArc.${side}`] ?? 0, 0.55 * eyelid);
               blinking[`Squint.${side}`] = (blinking[`Squint.${side}`] ?? 0) * (1 - eyelid);
             }
-            faceRig.apply(blinking, clipLids * (1 - eyelid));
-          } else faceRig.apply(faceNow, clipLids);
+            faceRig.apply(withHunt(blinking), clipLids * (1 - eyelid));
+          } else faceRig.apply(withHunt(faceNow), clipLids);
         }
       }
       // A fully closed eye occludes the globe and its reflection. They must not glint through the eyelid seam.
@@ -2687,7 +2976,8 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       }
 
       // --- placement and facing (as renderer.ts) ---
-      const stand = screenToWorld(state.position.x, state.position.y, 0);
+      const lunge = lungeOffset(state.position, deltaSeconds);
+      const stand = screenToWorld(state.position.x, state.position.y, 0).add(lunge);
       catRoot.position.set(stand.x, 0, stand.z);
       // the key light and its shadow frustum ride with the cat, sized to it
       const reach = TARGET_HEIGHT * (performanceScale ?? modelScale) * 1.4;
@@ -2714,7 +3004,9 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       overlayHead(deltaSeconds, moving);
       overlayPotty(deltaSeconds);
       overlayStage(deltaSeconds);
+      overlayPlay(deltaSeconds);
       overlayPet(deltaSeconds, moving || pivoting || (!!oneShot && !/^pet-(head|back)$/.test(oneShot.id)) || !!staged || currentName === 'Walk' || currentName === 'Run');
+      overlayAim(deltaSeconds, moving);
       overlaySwat(state);
       overlayCurl();
 
@@ -2759,19 +3051,18 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       scene.updateMatrixWorld();
       animateWhiskers(deltaSeconds, cursor);
       groom?.simulate(deltaSeconds);
-      if (fitCanvas) {
-        fitCanvasToFrame();
-        renderer.render(scene, camera);
-        camera.clearViewOffset();
-      } else {
-        catRect = measureDrawnRect();
-        renderer.render(scene, camera);
-      }
+      if (fitCanvas) fitCanvasToFrame();
+      else catRect = measureDrawnRect();
+      updateCoatMotion(lastAir, (state as { toy?: { kind: string } | null }).toy?.kind === 'pet');
+      renderer.render(scene, camera);
+      if (fitCanvas) camera.clearViewOffset();
     },
     toyInteraction(request) {
       if (request.kind !== 'feather' || !toyProp || toyKind !== 'feather') return null;
       const sphere = toyProp.contactSphere(new THREE.Sphere());
-      const paw = bones.find(b => b.name === 'FrontPaw.R');
+      // three.js drops the '.' from glTF node names (PropertyBinding.sanitizeNodeName): 'FrontPaw.R' is FrontPawR here.
+      // Looked up by its glTF name it was never found, so the wand never touched the cat and it was never swatted.
+      const paw = bones.find(b => b.name === 'FrontPawR');
       if (!paw) return null;
       const pawPoint = paw.getWorldPosition(new THREE.Vector3());
       const target = worldToScreen(new THREE.Vector3(
@@ -2827,6 +3118,7 @@ export function createRealisticRenderer(options: RealisticRendererOptions): Read
       removeToy();
       envTarget.dispose();
       pmrem.dispose();
+      lookdev?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

@@ -1,6 +1,6 @@
 [package]
 name = "lingxi"
-version = "1.2.1"
+version = "2.0.0"
 description = "灵犀桌面伴侣"
 authors = ["you"]
 edition = "2021"
@@ -29,6 +29,7 @@ base64 = "0.22"
 # this app has no other need for an async runtime, and pulling in tokio/axum just for a
 # handful of localhost-only JSON endpoints would be a large dependency for a small job.
 tiny_http = "0.12"
+sha2 = "0.10"
 # ~/.codex/config.toml belongs to the user, not to us: it holds their model settings, their
 # other MCP servers and their own comments. toml_edit is the one that edits in place and gives
 # all of that back byte-for-byte; a parse-and-reserialise round trip would silently strip every

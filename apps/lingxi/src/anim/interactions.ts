@@ -27,7 +27,8 @@ export interface ToySituation {
 }
 
 export interface Reaction {
-  clip: string;
+  /** null: decided against posing this time - just keep chasing (the cooldown still holds the decision). */
+  clip: string | null;
   /** Don't consider another toy reaction until this many ms have passed. */
   cooldownMs: number;
 }
@@ -38,6 +39,9 @@ const STRIKE_RANGE = 90;
 const STALK_RANGE = 300;
 /** Above this the toy is moving too fast to set up for; the cat just chases. */
 const FAST_TOY = 220;
+/** A ball or a dot slower than this has come to rest, and closer than this it is just batted. */
+const RESTING_TOY = 25;
+const GROUND_STALK_MIN = 120;
 
 /**
  * What should the cat do about the toy right now? `null` means "nothing special - keep
@@ -58,12 +62,24 @@ export function pickToyReaction(situation: ToySituation, random = Math.random): 
     return random() < 0.55 ? { clip: 'stalk-crouch', cooldownMs: 3200 } : { clip: 'pounce', cooldownMs: 2600 };
   }
 
+  // A ball or a dot that has come to rest a little way off: now and then the cat drops and wiggles at it, or pounces
+  // onto it (as 0.4.0 did for every toy). Only once it has stopped, and not every time - the rest it is run down and
+  // batted, so the chase never keeps stalling halfway (79db00d). The roll is held by its cooldown, so asking every
+  // frame is still one decision per stop.
+  if (kind !== 'feather' && !held && distance > GROUND_STALK_MIN && distance < STALK_RANGE && toySpeed < RESTING_TOY) {
+    const roll = random();
+    if (roll < 0.2) return { clip: 'stalk-crouch', cooldownMs: 3200 };
+    if (roll < 0.45) return { clip: 'pounce', cooldownMs: 4000 };
+    return { clip: null, cooldownMs: 2500 };
+  }
+
   // In range and the toy is dangling or being twitched about: rear up for it or jump at it.
   // The wand hangs from above, so reaching upward is the honest response; the laser is on the
   // floor, so the cat swats rather than rears.
   if (distance <= STRIKE_RANGE && toySpeed < FAST_TOY) {
     if (kind === 'feather') {
-      return { clip: 'hop-catch', cooldownMs: 2800 };
+      // half the time it jumps for it, half it rears up and bats at it with both paws (0.4.0's mix)
+      return random() < 0.5 ? { clip: 'hop-catch', cooldownMs: 2800 } : { clip: 'rear-up', cooldownMs: 3000 };
     }
     if (kind === 'yarn' && held) {
       // Held out of reach on the pointer - it stretches up for it rather than batting your hand.

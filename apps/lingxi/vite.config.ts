@@ -5,17 +5,22 @@ import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 // @ts-expect-error build-time Node module, kept outside the browser sources
 import { copyRealcatAssets } from "../../scripts/prepare-realcat-assets.mjs";
+// @ts-expect-error build-time Node module, kept outside the browser sources
+import { copyVoicePack } from "../../scripts/copy-voice-pack.mjs";
 const host = process.env.TAURI_DEV_HOST;
 const resolve = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => ({
+export default defineConfig(async ({ command }) => ({
   // Local look-dev files in public/ must never enter a release bundle.
   publicDir: command === "build" ? false : "public",
-  plugins: [{
+  plugins: [
+    // @ts-expect-error local Node-only preview plugin
+    command === 'serve' && process.env.VITE_LINGXI_KITTEN === '1' && (await import('./kitten-bridge.mjs')).kittenPlugin(),
+    {
     name: "production-cat-assets",
     apply: "build",
-    closeBundle() { copyRealcatAssets(resolve("dist")); },
+    closeBundle() { copyRealcatAssets(resolve("dist")); copyVoicePack(resolve("dist")); },
   }],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

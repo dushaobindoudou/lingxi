@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createShortCoatMaterial, type createCoatMotion } from './realistic-groom.ts';
 /** GLB lids carry position-only shape keys. Rebuild their normals after the closed dome is sculpted, once at load.
  * Keeping the open eye's normals made a shut lid look flat and sent its short fur in the open rim's direction. */
 export function rebuildLidMorphNormals(geometry: THREE.BufferGeometry): void {
@@ -34,7 +35,7 @@ export function rebuildLidMorphNormals(geometry: THREE.BufferGeometry): void {
 // how much a lid hair keeps of its old lie (down an upper lid, up a lower one) over its lie out from the eye
 const RING_LEAN = 0.35;
 /** Fine hairs with irregular triangle-sampled roots. Shares the lid's pose and shape-key weights. `colourLift`: the hairs against the lid's paint. */
-export function createLidFuzz(lid: THREE.SkinnedMesh, count = 1100, eyeCentre?: THREE.Vector3, colourLift = 1): THREE.SkinnedMesh {
+export function createLidFuzz(lid: THREE.SkinnedMesh, count = 1100, eyeCentre?: THREE.Vector3, colourLift = 1, motion?: ReturnType<typeof createCoatMotion>): THREE.SkinnedMesh {
     const g = lid.geometry, p = g.getAttribute('position'), col = g.getAttribute('color'), normals = g.getAttribute('normal');
     const joints = g.getAttribute('skinIndex'), weights = g.getAttribute('skinWeight'), ix = g.getIndex();
     const at = (i: number) => ix ? ix.getX(i) : i, areas: number[] = [];
@@ -130,7 +131,7 @@ export function createLidFuzz(lid: THREE.SkinnedMesh, count = 1100, eyeCentre?: 
     geometry.morphTargetsRelative = true;
     geometry.morphAttributes.position = morphs.map(values => new THREE.BufferAttribute(values, 3));
     rebuildLidMorphNormals(geometry);
-    const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, side: THREE.DoubleSide }));
+    const mesh = new THREE.SkinnedMesh(geometry, createShortCoatMaterial(geometry, motion));
     mesh.name = `${lid.name}_ShortFur`;
     mesh.bind(lid.skeleton, lid.bindMatrix);
     mesh.bindMode = lid.bindMode;

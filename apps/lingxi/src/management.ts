@@ -12,6 +12,8 @@ import { TaskStore } from '../../../packages/contracts/src/index.mjs';
 // importing both here rather than re-listing them keeps this window from drifting out of sync
 // with what the companion window can actually render.
 import { CAMERA_PRESETS } from './rig/cameras.ts';
+import { ACCESSORIES, DEFAULT_ACCESSORY_ID, normalizeAccessoryId, type AccessoryId } from './rig/stylized-accessories.ts';
+import { computeBondTier, loadCompanionStats, type CompanionStats } from './companion/healing.ts';
 import skinCatalogue from './data/skins.json';
 import actionCatalogue from './data/actions.json';
 import { BUILT_IN_EXPRESSIONS } from './rig/art.ts';
@@ -46,8 +48,35 @@ const BUILT_IN_SKINS = skinCatalogue as SkinCard[];
  * point at all - the user was told to reload, reloaded, and nothing visibly happened.
  */
 let SKINS: SkinCard[] = [...BUILT_IN_SKINS];
-/** The theme showing right now, so a rebuild of the card list keeps the right one marked. */
+/** The voxel theme in use, so a rebuild of the card list keeps the right one marked (and it is still marked after a
+ *  trip to the realistic cat and back). */
 let activeSkinId = BUILT_IN_SKINS[0]?.id ?? '';
+/** The cat the 风格 cards say is chosen: the theme cards are that cat's own. */
+let activeStyle = 'fluffy';
+let kittenAvailability = 'missing-pack';
+function kittenHint() {
+  if(kittenAvailability==='missing-chrome') return '需要安装 Google Chrome 并支持 WebGPU';
+  if(kittenAvailability!=='available') return '未安装独立模型包';
+  return '10 种花色 · 4 种玩法 · 需 Chrome，首次加载请稍候';
+}
+let activeAccessory: AccessoryId = DEFAULT_ACCESSORY_ID;
+const FLUFFY_SKINS: SkinCard[] = [{
+  id: 'fluffy-lingxi',
+  name: '灵犀毛绒奶猫',
+  description: '2.5D Live2D 原画级毛绒小奶猫 · 坐姿 / 趴姿 / 抬爪三态 · 随手摸头眯眼打呼噜',
+  materials: { fur: '#C49F82', pattern: '#6E4C37', cream: '#FFF8F0', iris: '#BFA054', nose: '#F3949D' },
+}];
+/**
+ * The realistic cat's coats. It has the one it was groomed and painted with (the Blender look-dev's caramel tabby);
+ * the voxel themes are colour tables for the voxel rig and do not apply to it, so they are not offered while it shows.
+ * Swatches sampled from the cat as the app draws it.
+ */
+const REALISTIC_SKINS: SkinCard[] = [{
+  id: 'realistic-caramel',
+  name: '焦糖虎斑',
+  description: '写实猫的原生毛色 · 奶油围嘴 · 深棕虎纹',
+  materials: { fur: '#B07A4A', pattern: '#5E3D26', cream: '#EFE6DA', iris: '#3A2A22', nose: '#D9989A' },
+}];
 
 /** Pull the live catalogue from the renderer and merge it over the built-ins. */
 async function refreshSkinCatalogue(): Promise<void> {
@@ -82,6 +111,7 @@ type PersonalityTraits = Record<Trait, number>;
 type BehaviorPreset = 'quiet' | 'balanced' | 'lively';
 
 interface Status {
+  voice?: VoiceSettings;
   scale: number;
   visible: boolean;
   mode: string;
@@ -95,8 +125,10 @@ interface Status {
   knownBehaviorPresets: BehaviorPreset[];
   avoidRadius: number;
   skin: string;
+  accessory?: string;
   camera: string;
   renderStyle?: string;
+  kittenAvailability?: string;
   autoEffects?: { enabled: boolean };
 }
 
@@ -170,7 +202,7 @@ const TASK_STATE_LABELS: Record<string, string> = {
 function setupNav() {
   const navButtons = document.querySelectorAll<HTMLButtonElement>('.nav-item');
   const titles: Record<string, string> = {
-    home: '此刻', agent: 'Agent 接入', personality: '性格行为', play: '玩法', appearance: '外观', settings: '设置',
+    home: '猫咪小窝', agent: '扩展联动', personality: '性格行为', play: '互动玩法', appearance: '装扮外观', settings: '设置',
   };
   function showPage(pageName: string) {
     navButtons.forEach((button) => {
@@ -216,20 +248,57 @@ function setupNav() {
   });
 }
 
+function renderCompanionStats(stats: CompanionStats) {
+  const tier = computeBondTier(stats);
+  const badge = document.getElementById('home-bond-badge');
+  if (badge) badge.textContent = `Lv.${tier.level} · ${tier.title}`;
+  const setText = (id: string, value: number) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(value);
+  };
+  setText('metric-days', stats.daysTogether);
+  setText('metric-minutes', stats.todayMinutes);
+  setText('metric-treats', stats.totalTreats);
+  setText('metric-pets', stats.totalPets);
+}
+
 function setupHomeHero() {
   const hero = document.getElementById('home-hero');
   const cat = document.getElementById('home-cat-image') as HTMLImageElement | null;
   if (hero) hero.style.backgroundImage = `url("${homeSceneUrl}")`;
   if (cat) cat.src = homeCatUrl;
+  const result = document.getElementById('home-play-result');
+  const showResult = (msg: string) => { if (result) result.textContent = msg; };
+
+  document.getElementById('home-feed')?.addEventListener('click', async () => {
+    await emit('feed-treat', {});
+    showResult('递了一条香脆小鱼干，小猫开心得直晃尾巴～');
+  });
   document.getElementById('home-play')?.addEventListener('click', async () => {
-    const result = document.getElementById('home-play-result');
     try {
       await invoke('set_toy', { kind: 'feather' });
-      if (result) result.textContent = '逗猫棒放好了，等你来逗。';
+      showResult('逗猫棒放好了，等你来逗。');
     } catch (error) {
-      if (result) result.textContent = `暂时没放好：${String(error)}`;
+      showResult(`暂时没放好：${String(error)}`);
     }
   });
+  document.getElementById('home-yarn')?.addEventListener('click', async () => {
+    try {
+      await invoke('set_toy', { kind: 'yarn' });
+      showResult('毛线球滚出去啦，看它扑过去！');
+    } catch (error) {
+      showResult(`暂时没放好：${String(error)}`);
+    }
+  });
+  document.getElementById('home-cute')?.addEventListener('click', async () => {
+    await emit('do-cute', {});
+    showResult('小猫正在朝你卖萌呢～');
+  });
+  document.getElementById('play-feed-treat')?.addEventListener('click', () => void emit('feed-treat', {}));
+  document.getElementById('play-do-cute')?.addEventListener('click', () => void emit('do-cute', {}));
+
+  renderCompanionStats(loadCompanionStats());
+  void listen<CompanionStats>('companion-stats', (event) => renderCompanionStats(event.payload));
 }
 
 function setupAccordion() {
@@ -324,13 +393,22 @@ function renderSkinCards(activeId: string) {
   activeSkinId = activeId;
   const container = document.getElementById('skin-options');
   if (!container) return;
+  const realistic = activeStyle === 'realistic';
+  const fluffy = activeStyle === 'fluffy';
+  const lockedCoat = realistic || fluffy;
+  const title = document.getElementById('skin-title');
+  if (title) {
+    title.textContent = activeStyle==='kitten' ? '毛色主题（绒毛 3D 奶猫）' : fluffy ? '毛色主题（毛绒奶猫）' : realistic ? '毛色主题（写实猫）' : activeStyle === 'voxel' ? '毛色主题（方块猫）' : '毛色主题（软萌3D猫）';
+  }
+  const cards = activeStyle==='kitten' ? BUILT_IN_SKINS : fluffy ? FLUFFY_SKINS : realistic ? REALISTIC_SKINS : SKINS;
+  const shownId = fluffy ? FLUFFY_SKINS[0].id : realistic ? REALISTIC_SKINS[0].id : activeId;
   container.replaceChildren(
-    ...SKINS.map((skin) => {
+    ...cards.map((skin) => {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'skin-card';
       card.dataset.skin = skin.id;
-      card.classList.toggle('active', skin.id === activeId);
+      card.classList.toggle('active', skin.id === shownId);
 
       const name = document.createElement('strong');
       name.textContent = skin.name;
@@ -344,20 +422,27 @@ function renderSkinCards(activeId: string) {
       }
 
       const note = document.createElement('span');
-      note.textContent = skin.id === activeId ? '使用中' : skin.description;
+      note.textContent = skin.id === shownId ? '使用中' : skin.description;
       if (skin.custom) {
         card.classList.add('skin-card-custom');
         card.title = '你自己定义的主题（assets/skins.json）';
       }
 
       card.append(name, swatches, note);
-      card.addEventListener('click', () => void invoke('set_skin', { skin: skin.id }));
+      if (!lockedCoat) card.addEventListener('click', () => void invoke('set_skin', { skin: skin.id }));
       return card;
     }),
   );
   const hint = document.getElementById('skin-hint');
   const active = SKINS.find((skin) => skin.id === activeId);
-  if (hint) {
+  if(hint && activeStyle==='kitten') {
+    hint.textContent='10 种内置配色映射到立体毛发，切换颜色保留当前动作。配饰与自定义贴图请在其他形态中使用。';
+  } else if (hint && fluffy) {
+    hint.textContent = '毛绒奶猫使用专属原画级毛绒形象，支持坐姿 / 趴姿打盹 / 抬爪贴贴三态，以及直接用鼠标摸头/摸下巴眯眼打呼噜。';
+  } else if (hint && realistic) {
+    hint.textContent = `写实猫目前只有这一套原生毛色。软萌猫和方块猫的 ${SKINS.length} 款毛色主题在切回后显示` +
+      (active ? `，你选的「${active.name}」会保留。` : '。');
+  } else if (hint) {
     hint.textContent =
       `共 ${SKINS.length} 款主题（内置 ${BUILT_IN_SKINS.length} 款` +
       `${SKINS.length > BUILT_IN_SKINS.length ? ` + 你自己的 ${SKINS.length - BUILT_IN_SKINS.length} 款` : ''}）。` +
@@ -388,11 +473,117 @@ function renderCameraOptions(activeId: string) {
 
 /** 风格: the voxel cat or the realistic (Blender-built) cat - see src/renderer-switcher.ts. Same card shape as the
  *  camera picker. The companion swaps once the realistic model has loaded, so the card reflects the request. */
-const RENDER_STYLES = [
-  { id: 'voxel', name: '方块猫', description: '原来的像素风格，主题和全部动作都在' },
-  { id: 'realistic', name: '写实猫', description: '长毛 3D 造型，写实毛发与柔和光照' },
+const RENDER_STYLES: ReadonlyArray<{
+  id: string;
+  icon: IconName;
+  short: string;
+  tag: string;
+  name: string;
+  description: string;
+}> = [
+  { id:'kitten', icon:'cat', short:'绒毛 3D', tag:'本地模型包', name:'绒毛 3D 奶猫', description:'WebGPU · 独立模型包' },
+  { id: 'fluffy', icon: 'paw-print', short: '毛绒奶猫', tag: '静态治愈 · 无玩具', name: '毛绒奶猫（推荐）', description: '2.5D 原画级毛绒小奶猫，安静桌边陪伴与随手摸头，不走路、不含玩具' },
+  { id: 'stylized', icon: 'sparkles', short: '软萌 3D', tag: '可散步 · 玩玩具', name: '软萌 3D 猫', description: '风格化卡通 3D 造型，可满屏散步、玩毛线球/逗猫棒，支持 10 款毛色与 6 款配饰' },
+  { id: 'voxel', icon: 'box', short: '方块猫', tag: '可散步 · 玩玩具', name: '方块猫', description: '经典像素方块风格，完整走动、玩具、主题和全部动作都在' },
+  { id: 'realistic', icon: 'cat', short: '写实猫', tag: '可散步 · 玩玩具', name: '写实猫', description: '高密长毛写实实验形态，支持散步与玩具互动（性能占用较高）' },
 ];
+let currentToyKind: string | null = null;
+function renderToyOptions() {
+  const toys = document.getElementById('toy-options');
+  const note = document.getElementById('toy-style-note');
+  const fluffy = activeStyle === 'fluffy';
+  if (note) {
+    note.textContent = fluffy
+      ? '当前为「毛绒奶猫」静态治愈形态，不走路也不支持毛线球/逗猫棒/激光笔；可以直接用鼠标划过桌面小猫撸猫，或在「小窝 / 装扮」切回 3D 猫咪玩玩具。'
+      : '放下玩具后，猫会专心陪你玩；输入区域避让仍然优先。选择「撸猫」后，按住左键轻轻来回摸，松手就停。毛线球有真实物理（会滚、减速、撞边反弹），猫够到就拍一爪把它打飞。';
+  }
+  if (!toys) return;
+  const toyIcons: Record<string, IconName> = { yarn: 'yarn', feather: 'feather', laser: 'target', pet: 'hand' };
+  const visibleToys = fluffy ? TOYS.filter((toy) => toy.kind === 'pet') : TOYS;
+  toys.replaceChildren(
+    ...visibleToys.map((toy) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.kind = toy.kind;
+      button.classList.toggle('active', toy.kind === currentToyKind);
+      const title = document.createElement('b');
+      title.className = 'with-icon';
+      title.innerHTML = `${uiIcon(toyIcons[toy.kind] ?? 'sparkles')}<span>${escapeHtml(toy.name)}</span>`;
+      button.append(
+        title,
+        Object.assign(document.createElement('span'), { textContent: toy.description }),
+      );
+      button.addEventListener('click', () => void invoke('set_toy', { kind: toy.kind }));
+      return button;
+    }),
+  );
+}
+function renderAccessoryOptions(activeId: string) {
+  activeAccessory = normalizeAccessoryId(activeId);
+  const section = document.getElementById('accessory-section');
+  if (section) section.hidden = activeStyle !== 'stylized';
+  const container = document.getElementById('accessory-options');
+  if (!container) return;
+  container.replaceChildren(
+    ...ACCESSORIES.map((item) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.accessory = item.id;
+      button.classList.toggle('active', item.id === activeAccessory);
+      const label = document.createElement('b');
+      label.className = 'with-icon';
+      label.innerHTML = `${uiIcon(item.icon)}<span>${escapeHtml(item.name)}</span>`;
+      const note = document.createElement('span');
+      note.textContent = item.description;
+      button.append(label, note);
+      button.addEventListener('click', () => void invoke('set_accessory', { accessory: item.id }));
+      return button;
+    }),
+  );
+}
 function renderStyleOptions(activeId: string) {
+  activeStyle = activeId;
+  const fluffy = activeId === 'fluffy';
+  // Sync theme cards, accessories, camera picker, home buttons, and toy availability with style!
+  renderSkinCards(activeSkinId);
+  renderAccessoryOptions(activeAccessory);
+  renderToyOptions();
+  const cameraSection = document.getElementById('camera-section');
+  if (cameraSection) cameraSection.hidden = fluffy;
+  const homePlay = document.getElementById('home-play');
+  if (homePlay) homePlay.hidden = fluffy;
+  const homeYarn = document.getElementById('home-yarn');
+  if (homeYarn) homeYarn.hidden = fluffy;
+  const homeStyleNote = document.getElementById('home-style-note');
+  if (homeStyleNote) {
+    homeStyleNote.textContent = activeId==='kitten' ? '绒毛 3D 奶猫在本机运行，可切换花色、摸头、玩玩具。首次加载期间原猫会继续陪伴。' : fluffy
+      ? '当前为「毛绒奶猫」：静态治愈陪伴，不走路、不含玩具；想看散步或玩毛线球/逗猫棒，点右侧即可切回 3D 形态。'
+      : '当前为 3D 形态：可以在桌面散步、追毛线球/逗猫棒/激光笔；点左侧「毛绒奶猫」即可切回静态原画奶猫。';
+  }
+  const homeSwitcher = document.getElementById('home-style-switcher');
+  if (homeSwitcher) {
+    homeSwitcher.replaceChildren(
+      ...RENDER_STYLES.map((style) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'home-style-pill';
+        button.dataset.style = style.id;
+      if(style.id==='kitten'){
+        button.disabled=kittenAvailability!=='available';
+        button.title=kittenHint();
+      }
+        button.classList.toggle('active', style.id === activeId);
+        const label = document.createElement('b');
+        label.className = 'home-style-pill-title';
+        label.innerHTML = `${uiIcon(style.icon)}<span>${escapeHtml(style.short)}</span>`;
+        const tag = document.createElement('span');
+        tag.textContent = style.id==='kitten' && button.disabled ? '暂不可用' : style.tag;
+        button.append(label, tag);
+        button.addEventListener('click', () => void invoke('set_render_style', { style: style.id }));
+        return button;
+      }),
+    );
+  }
   const container = document.getElementById('style-options');
   if (!container) return;
   container.replaceChildren(
@@ -400,11 +591,16 @@ function renderStyleOptions(activeId: string) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.style = style.id;
+      if(style.id==='kitten'){
+        button.disabled=kittenAvailability!=='available';
+        button.title=kittenHint();
+      }
       button.classList.toggle('active', style.id === activeId);
       const label = document.createElement('b');
-      label.textContent = style.name;
+      label.className = 'with-icon';
+      label.innerHTML = `${uiIcon(style.icon)}<span>${escapeHtml(style.name)}</span>`;
       const note = document.createElement('span');
-      note.textContent = style.description;
+      note.textContent = style.id==='kitten' ? kittenHint() : style.description;
       button.append(label, note);
       button.addEventListener('click', () => void invoke('set_render_style', { style: style.id }));
       return button;
@@ -412,11 +608,78 @@ function renderStyleOptions(activeId: string) {
   );
 }
 
+/** 设置 / 声音: read aloud, the sounds, volume and the voice (src-tauri voice.rs, src/voice.ts). */
+interface VoiceSettings { enabled: boolean; sfx: boolean; volume: number; voice: string }
+const VOICES = [
+  { id: 'zh-CN-YunxiaNeural', name: '云夏', description: '可爱童声（默认）' },
+  { id: 'zh-CN-XiaoyiNeural', name: '晓伊', description: '活泼女声' },
+];
+function setupVoiceSettings(initial: VoiceSettings | undefined) {
+  let current: VoiceSettings = { enabled: false, sfx: false, volume: 0.7, voice: VOICES[0].id, ...initial };
+  const enabled = document.getElementById('voice-enabled') as HTMLInputElement;
+  const sfx = document.getElementById('voice-sfx') as HTMLInputElement;
+  const volume = document.getElementById('voice-volume') as HTMLInputElement;
+  const volumeValue = document.getElementById('voice-volume-value') as HTMLElement;
+  const options = document.getElementById('voice-options') as HTMLElement;
+  const preview = document.getElementById('voice-preview') as HTMLButtonElement;
+  const statusLine = document.getElementById('voice-status') as HTMLElement;
+  const render = () => {
+    enabled.checked = current.enabled;
+    sfx.checked = current.sfx;
+    volume.value = String(Math.round(current.volume * 100));
+    volumeValue.textContent = `${volume.value}%`;
+    options.replaceChildren(...VOICES.map((v) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.classList.toggle('active', v.id === current.voice);
+      const label = document.createElement('b');
+      label.textContent = v.name;
+      const note = document.createElement('span');
+      note.textContent = v.description;
+      button.append(label, note);
+      button.addEventListener('click', () => save({ voice: v.id }));
+      return button;
+    }));
+  };
+  const save = (patch: Partial<VoiceSettings>) => {
+    current = { ...current, ...patch };
+    render();
+    void invoke('set_voice_settings', { settings: current });
+  };
+  enabled.addEventListener('change', () => save({ enabled: enabled.checked }));
+  sfx.addEventListener('change', () => save({ sfx: sfx.checked }));
+  volume.addEventListener('input', () => { volumeValue.textContent = `${volume.value}%`; });
+  volume.addEventListener('change', () => save({ volume: Number(volume.value) / 100 }));
+  const checkEdgeTts = async () => {
+    const found = await invoke<{ edgeTts: string | null }>('voice_status').catch(() => ({ edgeTts: null }));
+    statusLine.textContent = found.edgeTts
+      ? `已找到 edge-tts：${found.edgeTts}`
+      : '常用台词可离线播放，其他文字使用系统朗读。猫叫、呼噜和玩具音效可以单独开启。';
+    return found.edgeTts;
+  };
+  preview.addEventListener('click', async () => {
+    preview.disabled = true;
+    try {
+      const pack=(await import('./data/voice-pack.json')).default.voices;
+      const id=current.voice as keyof typeof pack;
+      const audio=new Audio('./voice/'+id+'/'+pack[id][0]+'.mp3');
+      audio.volume=current.volume;
+      await audio.play();
+    } catch (error) {
+      statusLine.textContent = `试听失败：${String(error)}`;
+    } finally { preview.disabled = false; }
+  });
+  void listen<VoiceSettings>('set-voice', (event) => { current = event.payload; render(); });
+  render();
+  void checkEdgeTts();
+}
+
 /** 玩法 page. Same shape as the camera picker - a labelled card per option. The toy that is out
  *  shows as active, whether it was put out here or from the tray menu (both emit set-toy). */
 function renderPlayPage() {
   const toys = document.getElementById('toy-options');
   const markToy = (kind: string | null) => {
+    currentToyKind = kind;
     const controls = document.getElementById('petting-controls');
     if (controls) controls.hidden = kind !== 'pet' && kind !== 'petting';
     toys?.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
@@ -427,21 +690,7 @@ function renderPlayPage() {
   void listen('clear-toy', () => markToy(null));
   void listen<{ kind: string | null }>('play-mode', event => markToy(event.payload.kind))
     .then(() => emit('request-play-mode'));
-  if (toys) {
-    toys.replaceChildren(
-      ...TOYS.map((toy) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.kind = toy.kind;
-        button.append(
-          Object.assign(document.createElement('b'), { textContent: toy.name }),
-          Object.assign(document.createElement('span'), { textContent: toy.description }),
-        );
-        button.addEventListener('click', () => void invoke('set_toy', { kind: toy.kind }));
-        return button;
-      }),
-    );
-  }
+  renderToyOptions();
   const performanceSection = document.getElementById('performance-section');
   // Manual performances remain on Play; the tray keeps only common entries.
   if (performanceSection) {
@@ -1395,9 +1644,14 @@ async function main() {
   setTraitSliders(status.personalityTraits);
   setActiveBehaviorPreset(status.behaviorPreset);
   renderPlayPage();
+  activeSkinId = status.skin;
+  activeAccessory = normalizeAccessoryId(status.accessory);
   void refreshSkinCatalogue().then(() => renderSkinCards(status.skin));
   renderCameraOptions(status.camera);
-  renderStyleOptions(status.renderStyle ?? 'realistic');
+  kittenAvailability=status.kittenAvailability ?? 'missing-pack';
+  void listen<string>('kitten-error', e=>{ const note=document.getElementById('style-hint'); if(note)note.textContent=e.payload; });
+  renderStyleOptions(status.renderStyle ?? 'fluffy');
+  renderAccessoryOptions(activeAccessory);
 
   for (const selector of SIZE_BUTTON_GROUPS) {
     document.querySelectorAll<HTMLButtonElement>(selector).forEach((btn) => {
@@ -1429,6 +1683,8 @@ async function main() {
     } finally { autoEffectsToggle.disabled = false; }
   });
   void listen<boolean>('auto-effects-enabled', event => syncAutoEffects(event.payload));
+
+  setupVoiceSettings(status.voice);
 
   const inputAvoidanceToggle = document.getElementById('input-avoidance-enabled') as HTMLInputElement;
   const inputAvoidancePermission = document.getElementById('input-avoidance-permission') as HTMLButtonElement;
@@ -1568,6 +1824,7 @@ async function main() {
   });
   void listen<PersonalityTraits>('set-personality-traits', (event) => setTraitSliders(event.payload));
   void listen<string>('set-skin', (event) => renderSkinCards(event.payload));
+  void listen<string>('set-accessory', (event) => renderAccessoryOptions(event.payload));
   // A reload can add themes, so the card list has to be rebuilt after one - otherwise the user
   // reloads, is told it worked, and still sees no new card.
   void listen('custom-assets-reloaded', () => {

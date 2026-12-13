@@ -25,9 +25,12 @@ import { createIdleAnimator } from './anim/idle.ts';
 import { createBodyFlex } from './anim/body-flex.ts';
 import { CAMERA_PRESETS, DEFAULT_CAMERA_ID, AUTO_CAMERA_FOR_STATE, CAMERA_HEAD_PITCH, cameraPreset } from './rig/cameras.ts';
 import { createToyProp, type ToyKind, type ToyProp } from './rig/toys.ts';
+import { createRealisticYarn } from './realistic-yarn.ts';
 import { createVoxelPettingProbe } from './rig/petting.ts';
 import { createToyInteractionProbe } from './rig/toy-contact.ts';
 import { mergeBody, type MergedBody } from './rig/merged-body.ts';
+import { mountStylizedCat, type StylizedCatMount } from './rig/stylized-cat.ts';
+import { ACCESSORIES, DEFAULT_ACCESSORY_ID, normalizeAccessoryId, type AccessoryId } from './rig/stylized-accessories.ts';
 
 export { CAMERA_PRESETS, DEFAULT_CAMERA_ID, type CameraPreset } from './rig/cameras.ts';
 
@@ -81,6 +84,9 @@ export function listSkins(): readonly ArtSkin[] {
 }
 
 export interface ThreeRendererOptions {
+  /** Retarget the director's sampled channels to an external coat. Keep the
+   * host skeleton for contacts, the toy simulation and staged performances. */
+  driveKitten?: (frame: import('./anim/director.ts').DirectorFrame, walking: boolean) => void;
   /**
    * Size the canvas to the cat instead of the whole frame, and move it with the cat. For the
    * desktop companion, whose frame is the entire screen - see fitCanvasToFrame. Off by default:
@@ -92,6 +98,12 @@ export interface ThreeRendererOptions {
    * probe-fit.html the old per-box picture to compare against.
    */
   mergeBody?: boolean;
+  /**
+   * Visual look mounted on the shared skeleton:
+   * - 'voxel' (default): classic Minecraft-style crisp block cat
+   * - 'stylized': sculpted plush 3D kitten with painterly soft-fur coat, luminous 512px eyes & wearable accessories
+   */
+  look?: 'voxel' | 'stylized';
 }
 
 export function createThreeRenderer(options: ThreeRendererOptions = {}): Renderer {
@@ -157,11 +169,23 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
     console.warn('[lingxi-desktop] WebGL context restored');
   });
 
-  scene.add(new THREE.HemisphereLight(0xfff3e0, 0x3a2e26, 1.1));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-  const key = new THREE.DirectionalLight(0xffffff, 1.0);
-  key.position.set(-1.2, 2, 1.5);
-  scene.add(key);
+  const isStylized = options.look === 'stylized';
+  if (isStylized) {
+    scene.add(new THREE.HemisphereLight(0xfff9f0, 0x9b8272, 1.38));
+    scene.add(new THREE.AmbientLight(0xfff5e8, 0.42));
+    const key = new THREE.DirectionalLight(0xfffaf2, 0.96);
+    key.position.set(-1.3, 2.2, 2.0);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xffe7cf, 0.56);
+    rim.position.set(1.8, 1.4, -1.6);
+    scene.add(rim);
+  } else {
+    scene.add(new THREE.HemisphereLight(0xfff3e0, 0x3a2e26, 1.1));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const key = new THREE.DirectionalLight(0xffffff, 1.0);
+    key.position.set(-1.2, 2, 1.5);
+    scene.add(key);
+  }
 
   // World units per voxel. The rig is authored at ~40 units nose-to-tail; the scene's
   // frustum is sized in the ~2.6-unit range, so it needs bringing down to scene scale.
@@ -179,9 +203,15 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
   {
     const ctx = shadowCanvas.getContext('2d')!;
     const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    gradient.addColorStop(0, 'rgba(0,0,0,0.42)');
-    gradient.addColorStop(0.55, 'rgba(0,0,0,0.20)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    if (isStylized) {
+      gradient.addColorStop(0, 'rgba(66,46,34,0.28)');
+      gradient.addColorStop(0.55, 'rgba(66,46,34,0.12)');
+      gradient.addColorStop(1, 'rgba(66,46,34,0)');
+    } else {
+      gradient.addColorStop(0, 'rgba(0,0,0,0.42)');
+      gradient.addColorStop(0.55, 'rgba(0,0,0,0.20)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    }
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 128, 128);
   }
@@ -201,7 +231,14 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
   faceTexture.generateMipmaps = false;
   faceTexture.minFilter = faceTexture.magFilter = THREE.LinearFilter;
 
-  let skin: CustomSkin = SKINS.find((s) => s.id === DEFAULT_SKIN_ID) ?? SKINS[0];
+  const defaultSkin = isStylized ? 'lingxi-tabby' : DEFAULT_SKIN_ID;
+  let skin: CustomSkin = SKINS.find((s) => s.id === defaultSkin) ?? SKINS[0];
+  let accessoryId: AccessoryId = DEFAULT_ACCESSORY_ID;
+  let stylizedCat: StylizedCatMount | null = null;
+  let faceLookX = 0;
+  let faceLookY = 0;
+  let faceWarmth = 0;
+  let lastStylizedLookKey = '';
   let lastFrame: ReturnType<ReturnType<typeof createDirector>['update']> | null = null;
   let rig!: Rig;
   let pettingProbe: ReturnType<typeof createVoxelPettingProbe> | null = null;
@@ -249,6 +286,8 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
   function mountSkin(next: CustomSkin) {
     const epoch = ++mountEpoch;
     if (rig) {
+      stylizedCat?.dispose();
+      stylizedCat = null;
       mergedBody?.dispose();
       mergedBody = null;
       scene.remove(rig.root);
@@ -317,6 +356,10 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
     faceMesh.position.set(headSpec.box.offset[0], headSpec.box.offset[1], headSpec.box.offset[2] + hz / 2 + 0.025);
     rig.node('head').add(faceMesh);
     faceDecal = faceMesh;
+    if (isStylized) {
+      faceDecal.visible = false;
+      stylizedCat = mountStylizedCat(scene, rig, SKELETON, skin, accessoryId);
+    }
 
     pettingProbe = createVoxelPettingProbe(rig.root);
     bodyController = createBodyController(rig, SKELETON);
@@ -354,7 +397,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
     rig.root.quaternion.copy(keepQuaternion);
     rig.root.updateMatrixWorld(true);
     // Last, once every box that is going to be hidden has been: only what is drawn is merged.
-    if (options.mergeBody !== false) {
+    if (!isStylized && options.mergeBody !== false) {
       mergedBody = mergeBody(rig.root, bodyMaterial);
       scene.add(mergedBody.mesh);
     }
@@ -365,6 +408,14 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
   /** Draw the face - either the procedural painter, or a cell of the theme's own face sheet. */
   function repaintFace() {
     if (!lastFrame) return;
+    if (stylizedCat) {
+      stylizedCat.paintFace(lastFrame.face, lastFrame.blink, {
+        lookX: faceLookX,
+        lookY: faceLookY,
+        warmth: faceWarmth,
+      });
+      return;
+    }
     if (faceSheet && faceSheetImage) {
       const ctx = faceCanvas.getContext('2d')!;
       const cell = faceSheet.cells[lastFrame.expressionName] ?? faceSheet.fallback;
@@ -734,9 +785,19 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
         if (y > rect.y1) rect.y1 = y;
       }
     };
-    if (mergedBody) for (const box of mergedBody.boxes) include(box);
-    else rig.root.traverse((object) => { if (object instanceof THREE.Mesh && object.visible && object !== faceDecal) include(object); });
-    include(faceDecal);
+    if (stylizedCat) {
+      for (const mesh of stylizedCat.visualMeshes) if (mesh.visible) include(mesh);
+      // Include proxy rig boxes (covers skinned torso/legs/tail) plus any mounted accessory meshes
+      rig.root.traverse((object) => {
+        if (object instanceof THREE.Mesh && object.visible && object !== faceDecal) include(object);
+      });
+    } else if (mergedBody) {
+      for (const box of mergedBody.boxes) include(box);
+      include(faceDecal);
+    } else {
+      rig.root.traverse((object) => { if (object instanceof THREE.Mesh && object.visible && object !== faceDecal) include(object); });
+      include(faceDecal);
+    }
     include(shadow);
     return rect;
   }
@@ -910,6 +971,11 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       mountSkin(next);
     },
 
+    setAccessory(id: string) {
+      accessoryId = normalizeAccessoryId(id);
+      stylizedCat?.setAccessory(accessoryId);
+    },
+
     /**
      * Ramp the model so its body fills `heightFraction` of the viewport, over `seconds`. Used by
      * performances to fake approach and retreat under an orthographic camera, which cannot dolly.
@@ -1067,6 +1133,11 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
           description: entry.description,
           source: BUILT_IN_SKIN_IDS.has(entry.id) ? 'builtin' : 'custom',
         })),
+        accessories: isStylized ? ACCESSORIES.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          description: entry.description,
+        })) : [],
         cameras: CAMERA_PRESETS.map((preset) => ({
           id: preset.id,
           name: preset.name,
@@ -1169,11 +1240,33 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       headTilt += (wantTilt - headTilt) * ease;
 
       // 4 + 5. the chosen clip, crossfaded, then applied with pose expansion / IK / contact
+      options.driveKitten?.(frame, walkAmount > .15);
       bodyController.apply(frame.offsets);
 
       if (frame.faceDirty) {
         lastFrame = frame;
         repaintFace();
+      }
+      if (stylizedCat) {
+        stylizedCat.update(elapsed, walkAmount);
+        // Subtle living pupil gaze + rosy blush warmth when petted/engaged
+        const wantWarmth = state.pettingContact ? 1 : state.pointer?.engaged ? 0.35 : 0;
+        const isPerforming = performanceScale != null;
+        const wantLookX = cursor && !isPerforming
+          ? Math.max(-1, Math.min(1, (cursor.x - state.position.x) / 260))
+          : 0;
+        const wantLookY = cursor && !isPerforming
+          ? Math.max(-1, Math.min(1, (cursor.y - state.position.y) / 260))
+          : 0;
+        const gazeEase = 1 - Math.exp(-deltaSeconds / 0.18);
+        faceLookX += (wantLookX - faceLookX) * gazeEase;
+        faceLookY += (wantLookY - faceLookY) * gazeEase;
+        faceWarmth += (wantWarmth - faceWarmth) * gazeEase;
+        const key = `${Math.round(faceLookX * 14)},${Math.round(faceLookY * 14)},${Math.round(faceWarmth * 10)}`;
+        if (key !== lastStylizedLookKey) {
+          lastStylizedLookKey = key;
+          repaintFace();
+        }
       }
 
       // 5b. the toy, if there is one. Mounted/unmounted here rather than through a setter so
@@ -1191,7 +1284,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
         }
         toyKind = (toyState?.kind as ToyKind | undefined) ?? null;
         if (toyKind) {
-          toyProp = createToyProp(toyKind);
+          toyProp = toyKind === 'yarn' ? createRealisticYarn() : createToyProp(toyKind);
           toyProp.object.scale.setScalar(VOXEL_TO_WORLD * modelScale);
           toyProp.setWorldScale?.(VOXEL_TO_WORLD * modelScale);
           scene.add(toyProp.object);
@@ -1218,7 +1311,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
 
       // 5c. contact shadow, sized to the cat and faded by how far off the ground it is.
       {
-        const spread = rig.boundingRadius * effectiveScale() * 2.1;
+        const spread = rig.boundingRadius * effectiveScale() * (isStylized ? 1.24 : 2.1);
         shadow.position.copy(screenToWorld(state.position.x, state.position.y, 0.004));
         // root.position.y is whatever the ground-contact rule computed. The lowest value it
         // ever settles at is "standing"; anything above that means the cat is genuinely off
@@ -1366,6 +1459,13 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       // context throws or silently no-ops depending on the browser, and neither is better
       // than skipping.
       if (contextLost) return;
+      if (options.driveKitten) {
+        renderer.domElement.hidden = !toyProp;
+        renderer.domElement.style.display = toyProp ? 'block' : 'none';
+        if (!toyProp) return;
+        rig.root.visible = false;
+        shadow.visible = false;
+      }
       if (fitCanvas) {
         fitCanvasToFrame();
         renderer.render(scene, camera);
@@ -1373,6 +1473,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       } else {
         renderer.render(scene, camera);
       }
+      if (options.driveKitten) rig.root.visible = true;
     },
 
     pettingHitTest(point, exposed) {
@@ -1421,6 +1522,8 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
         toyProp.dispose();
         toyProp = null;
       }
+      stylizedCat?.dispose();
+      stylizedCat = null;
       mergedBody?.dispose();
       mergedBody = null;
       rig.dispose();

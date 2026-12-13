@@ -149,6 +149,93 @@ export function shutLidLift(x: number, y: number, z: number, eye: EyeFrame): num
   return Math.max(0, dome - depth) * (1 - THREE.MathUtils.smoothstep(r, LID_DOME.rim, LID_DOME.fade));
 }
 
+const GROOM_VARYINGS = /* glsl */ `
+varying float vGroomEdge, vGroomCoverage, vGroomAlong, vGroomRandom, vGroomShadow, vGroomChildEnd;
+varying vec3 vGroomT, vGroomN, vGroomColor, vGroomRest;
+varying float vGroomPress;
+`;
+
+const GROOM_SHADOW_DECL = /* glsl */ `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  struct DirectionalLightShadow { float shadowIntensity; float shadowBias; float shadowNormalBias; float shadowRadius; vec2 shadowMapSize; };
+  uniform DirectionalLightShadow directionalLightShadows[ NUM_DIR_LIGHT_SHADOWS ];
+  uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
+  #ifdef SHADOWMAP_TYPE_PCF
+    uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+  #else
+    uniform sampler2D directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+  #endif
+#endif
+float groomShadow(vec3 transformed, vec3 N, vec3 shiftView) {
+  float shadow = 1.0;
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+    vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
+    worldPosition.xyz += (vec4(shiftView, 0.0) * viewMatrix).xyz;
+    vec3 worldNormal = inverseTransformDirection(N, viewMatrix);
+    vec4 shadowCoord = directionalShadowMatrix[0] * (worldPosition + vec4(worldNormal * directionalLightShadows[0].shadowNormalBias, 0.0));
+    shadowCoord.xyz /= shadowCoord.w;
+    shadowCoord.z += directionalLightShadows[0].shadowBias;
+    if (all(greaterThanEqual(shadowCoord.xyz, vec3(0.0))) && all(lessThanEqual(shadowCoord.xyz, vec3(1.0)))) {
+      vec2 texel = directionalLightShadows[0].shadowRadius / directionalLightShadows[0].shadowMapSize;
+      #ifdef SHADOWMAP_TYPE_PCF
+        float lit = (texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(-0.7, -0.3) * texel, shadowCoord.z))
+          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(0.3, -0.7) * texel, shadowCoord.z))
+          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(0.7, 0.3) * texel, shadowCoord.z))
+          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(-0.3, 0.7) * texel, shadowCoord.z))) * 0.25;
+      #else
+        float lit = step(shadowCoord.z, texture(directionalShadowMap[0], shadowCoord.xy).r);
+      #endif
+      shadow = mix(1.0, lit, directionalLightShadows[0].shadowIntensity);
+    }
+  #endif
+  return shadow;
+}
+`;
+
+export function createCoatMotion() {
+  return {
+    uGroomTime: { value: 0 }, uGroomGust: { value: 0 },
+    uGroomWind: { value: new THREE.Vector3() },
+    uGroomStroke: { value: new THREE.Vector4() },
+    uGroomStrokeDir: { value: new THREE.Vector2(1, 0) },
+    uGroomStrokeTrail: { value: new THREE.Vector4() },
+    uGroomTrailDirectionAge: { value: new THREE.Vector3(1, 0, 0) },
+    // What the room lights the coat with from every side at once. A strand cannot sample the environment map, so this
+    // stands in for it: the room's mean radiance, set by the look-dev rig (realistic-lookdev.ts). It used to be the
+    // constant below, which meant "three's RoomEnvironment at 0.5".
+    uGroomAmbient: { value: new THREE.Color(Number(GROOM.ambient), Number(GROOM.ambient), Number(GROOM.ambient)) },
+  };
+}
+
+const GROOM_MOTION = /* glsl */ `
+uniform float uGroomTime, uGroomGust;
+uniform vec3 uGroomWind, uGroomTrailDirectionAge;
+uniform vec4 uGroomStroke, uGroomStrokeTrail;
+uniform vec2 uGroomStrokeDir;
+
+float groomTouch(vec2 projected, vec4 stroke) {
+  vec2 offset = (projected - stroke.xy) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+  return stroke.w * exp(-dot(offset, offset) / max(1e-6, stroke.z * stroke.z));
+}
+
+vec3 groomHand(vec4 root, vec3 T, vec3 N, out float press) {
+  press = 0.0;
+  if (max(uGroomStroke.w, uGroomStrokeTrail.w) < 0.001) return vec3(0.0);
+  vec2 projected = (projectionMatrix * root).xy;
+  vec3 hand = vec3(uGroomStrokeDir, 0.0);
+  vec3 trailHand = vec3(uGroomTrailDirectionAge.xy, 0.0);
+  float against = max(0.0, -dot(T, hand));
+  float trailAgainst = max(0.0, -dot(T, trailHand));
+  float touch = 0.65 * groomTouch(projected, uGroomStroke);
+  // Recovery reaches roughly 5% of its initial bend after 0.15 s with the lay and 0.8 s against it.
+  float recovery = exp(-3.0 * uGroomTrailDirectionAge.z / mix(0.15, 0.8, trailAgainst));
+  float trail = 0.55 * groomTouch(projected, uGroomStrokeTrail) * recovery;
+  press = clamp(touch + trail, 0.0, 1.0);
+  vec3 sweep = hand * touch + trailHand * trail;
+  return sweep - N * dot(sweep, N) + N * (touch * against + trail * trailAgainst) * 0.45;
+}
+`;
+
 const GROOM_VERTEX = /* glsl */ `
 #include <common>
 #include <color_pars_vertex>
@@ -164,11 +251,8 @@ uniform vec2 uGroomShut;       // how closed each eye is (left, right)
 attribute vec4 groomData;   // across -1/1, radius, root 0 -> tip 1 (squared), phase
 attribute vec4 groomStrand; // length (model units), random 0..1, the part's root spacing, its clumping (CLUMP.tail)
 attribute float groomFlex;   // free-tip compliance, 0 for short/skin-close fibres
-uniform float uGroomTime, uGroomHeight, uGroomGust;
-uniform vec3 uGroomWind;    // tip bend, share of the strand's length, world axes
-uniform vec4 uGroomStroke;  // pointer (NDC xy), radius (view units), bend
-uniform vec2 uGroomStrokeDir;
-uniform vec4 uGroomStrokeTrail; // delayed hand position and force: adjacent strands recover in sequence
+${GROOM_MOTION}
+uniform float uGroomHeight;
 uniform vec2 uGroomImpact; // landing impulse and seconds since contact
 uniform float uGroomChild;  // 0 the strand itself, 1.. its child hairs
 uniform vec3 uGroomClump;   // CLUMP: strength, cell (in root spacings), guard share
@@ -183,18 +267,8 @@ mat4 groomLagMatrix(const in float i, const in bool soft) {
   return mat4(texelFetch(uGroomLagBones, ivec2(x, y), 0), texelFetch(uGroomLagBones, ivec2(x + 1, y), 0),
     texelFetch(uGroomLagBones, ivec2(x + 2, y), 0), texelFetch(uGroomLagBones, ivec2(x + 3, y), 0));
 }
-varying float vGroomEdge, vGroomCoverage, vGroomAlong, vGroomRandom, vGroomShadow, vGroomChildEnd;
-varying vec3 vGroomT, vGroomN, vGroomColor, vGroomRest;
-#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-  struct DirectionalLightShadow { float shadowIntensity; float shadowBias; float shadowNormalBias; float shadowRadius; vec2 shadowMapSize; };
-  uniform DirectionalLightShadow directionalLightShadows[ NUM_DIR_LIGHT_SHADOWS ];
-  uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
-  #ifdef SHADOWMAP_TYPE_PCF
-    uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-  #else
-    uniform sampler2D directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-  #endif
-#endif
+${GROOM_VARYINGS}
+${GROOM_SHADOW_DECL}
 void main() {
   #include <color_vertex>
   #include <morphinstance_vertex>
@@ -229,7 +303,8 @@ void main() {
     vec3 jitter = fract(sin(vec3(dot(cell, vec3(127.1, 311.7, 74.7)), dot(cell, vec3(269.5, 183.3, 246.1)), dot(cell, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
     vec3 toCentre = (cell + 0.2 + 0.6 * jitter) * cellSize - root;
     toCentre -= normal * dot(toCentre, normal);
-    float pull = uGroomClump.x * groomStrand.w * (0.55 + 0.45 * jitter.x);
+    float paleClump = smoothstep(0.45, 0.80, min(min(vColor.r, vColor.g), vColor.b));
+    float pull = (1.0 - 0.55 * paleClump) * uGroomClump.x * groomStrand.w * (0.55 + 0.45 * jitter.x);
     transformed += toCentre * pull * smoothstep(0.15, 1.0, tc);
     // a few long guard hairs over the down, standing a little further off the coat
     if (groomStrand.w > 0.99 && fract(random * 13.37) < uGroomClump.z) {
@@ -291,18 +366,8 @@ void main() {
   // Gravity is in world space, so the same free tip hangs down when the cat rolls over.
   vec3 down = normalize((viewMatrix * vec4(0.0, -1.0, 0.0, 0.0)).xyz);
   bend += down * (${GROOM_FLEX.gravity} * groomFlex * groomFlex);
-  // a hand through the coat: the strands under the pointer go along with it, lifting a little
-  vec2 fromPointer = (projectionMatrix * mvPosition).xy - uGroomStroke.xy;
-  fromPointer /= vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
-  vec2 fromTrail = (projectionMatrix * mvPosition).xy - uGroomStrokeTrail.xy;
-  fromTrail /= vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
-  float touch = 0.65 * uGroomStroke.w * exp(-dot(fromPointer, fromPointer) / max(1e-6, uGroomStroke.z * uGroomStroke.z));
-  touch += 0.45 * uGroomStrokeTrail.w * exp(-dot(fromTrail, fromTrail) / max(1e-6, uGroomStrokeTrail.z * uGroomStrokeTrail.z));
-  vec3 hand = normalize(vec3(uGroomStrokeDir, 0.0));
-  float against = max(0.0, -dot(T, hand));
-  // Along the lay: comb toward the skin. Against it: the free tips turn out before springing back.
-  bend += (hand - N * dot(hand, N)) * touch * (0.3 + 0.7 * groomFlex);
-  bend += N * touch * groomFlex * (0.05 + 0.45 * against);
+  vec4 rootView = mvPosition - vec4(T * strandLength * t, 0.0);
+  bend += groomHand(rootView, T, N, vGroomPress) * (0.3 + 0.7 * groomFlex);
   // the body's own motion: the tip trails where the sprung skeleton still has it, swings past when it stops
   vec3 lagView = mat3(modelViewMatrix) * lagDelta * ${GROOM.lagGain} * groomFlex;
   float lagLength = length(lagView), lagMost = ${GROOM.lagMax} * strandLength;
@@ -345,72 +410,65 @@ void main() {
 
   // The key light's shadow, looked up once per strand point rather than for every pixel of every strand: a hair is
   // far thinner than a shadow-map texel, and per pixel this lookup was half the coat's cost.
-  vGroomShadow = 1.0;
-  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-    vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
-    worldPosition.xyz += (vec4(shiftView, 0.0) * viewMatrix).xyz;
-    vec3 worldNormal = inverseTransformDirection(N, viewMatrix);
-    vec4 shadowCoord = directionalShadowMatrix[0] * (worldPosition + vec4(worldNormal * directionalLightShadows[0].shadowNormalBias, 0.0));
-    shadowCoord.xyz /= shadowCoord.w;
-    shadowCoord.z += directionalLightShadows[0].shadowBias;
-    if (all(greaterThanEqual(shadowCoord.xyz, vec3(0.0))) && all(lessThanEqual(shadowCoord.xyz, vec3(1.0)))) {
-      vec2 texel = directionalLightShadows[0].shadowRadius / directionalLightShadows[0].shadowMapSize;
-      #ifdef SHADOWMAP_TYPE_PCF
-        float lit = (texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(-0.7, -0.3) * texel, shadowCoord.z))
-          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(0.3, -0.7) * texel, shadowCoord.z))
-          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(0.7, 0.3) * texel, shadowCoord.z))
-          + texture(directionalShadowMap[0], vec3(shadowCoord.xy + vec2(-0.3, 0.7) * texel, shadowCoord.z))) * 0.25;
-      #else
-        float lit = step(shadowCoord.z, texture(directionalShadowMap[0], shadowCoord.xy).r);
-      #endif
-      vGroomShadow = mix(1.0, lit, directionalLightShadows[0].shadowIntensity);
-    }
-  #endif
+  vGroomShadow = groomShadow(transformed, N, shiftView);
 }`;
 
-const groomFragment = (part: string) => /* glsl */ `
+const groomFragment = (part: string, short = false) => /* glsl */ `
 #include <common>
 #include <lights_pars_begin>
 uniform float uGroomStack;
-varying float vGroomEdge, vGroomCoverage, vGroomAlong, vGroomRandom, vGroomShadow, vGroomChildEnd;
-varying vec3 vGroomT, vGroomN, vGroomColor, vGroomRest;
+uniform vec3 uGroomAmbient;
+${GROOM_VARYINGS}
 ${part}
 float hairLobe(vec3 T, vec3 H, float e) { float d = dot(T, H); return pow(sqrt(max(0.0, 1.0 - d * d)), e); }
 void main() {
+  ${short ? "float alpha = 1.0;" : `
   float alpha = vGroomCoverage * (1.0 - smoothstep(0.65, 1.0, abs(vGroomEdge)));
   // a child hair ends at its own length
   alpha *= 1.0 - smoothstep(vGroomChildEnd - 0.12, vGroomChildEnd, sqrt(vGroomAlong));
   // each strand drawn stands for uGroomStack of them (see setDensity): the opacity of that many overlapping
   alpha = 1.0 - pow(1.0 - min(alpha, 0.999), uGroomStack);
+  `}
   vec3 base = pow(max(vGroomColor, vec3(1e-4)), vec3(${GROOM.absorption}));
   base *= 1.0 + ${GROOM.melanin} * (vGroomRandom - 0.5);
   // the coat grade the undercoat and skin get (COAT_GRADE), so strands do not veil them in another shade
   float lumC = dot(base, vec3(0.2126, 0.7152, 0.0722));
+  float pale = smoothstep(0.35, 0.72, lumC) * (1.0 - smoothstep(0.10, 0.30, max(max(base.r, base.g), base.b) - min(min(base.r, base.g), base.b)));
   base = max(mix(vec3(lumC), base, 1.25) * vec3(1.06, 1.0, 0.90), 0.0);
   // along the strand, root to tip - the lids' coat too (held even from root to tip, as it once was against rings round a
   // closed eye, it was a flat felt pad: see LID_STRAND_WIDTH)
   float t = sqrt(vGroomAlong);
   // the root rises out of the undercoat: drawn from inside it, a strand's dark root showed as a speck (most of all
   // at desktop size, where each drawn strand stands for several)
+  ${short ? "" : `
   alpha *= smoothstep(0.0, 0.3, t);
   alpha *= 1.0 - ${GROOM.tipFade} * smoothstep(0.5, 1.0, t);
+  `}
   base = mix(base, min(base * 1.22 + 0.03, vec3(1.0)), ${GROOM.tipLight} * t * t);
+  float bandStrength = smoothstep(0.025, 0.16, lumC) * (1.0 - smoothstep(0.36, 0.70, lumC));
+  float bandEnd = mix(0.74, 0.88, vGroomRandom);
+  float band = smoothstep(0.34, 0.57, t) * (1.0 - smoothstep(bandEnd - 0.09, bandEnd, t));
+  base *= mix(vec3(1.0), vec3(1.23, 1.14, 1.04), band * bandStrength);
+  base *= 1.0 - 0.28 * bandStrength * smoothstep(bandEnd, 1.0, t);
   // where the face wants its coat parted (createGroom's options.part): the closed mouth's line
   alpha *= groomPart(vGroomRest);
-  float occlusion = mix(${GROOM.rootShade}, 1.0, t);
+  float occlusion = mix(mix(${GROOM.rootShade}, 0.90, pale), 1.0, t) * (1.0 - 0.25 * vGroomPress);
 
   vec3 N = normalize(vGroomN), T = normalize(vGroomT);
   vec3 V = vec3(0.0, 0.0, 1.0); // the desktop camera is orthographic
-  vec3 tR = normalize(T + N * ${GROOM.r.shift}), tTRT = normalize(T + N * ${GROOM.trt.shift});
+  vec3 diffuseNormal = normalize(N + vec3(0.0, 0.17, 0.05) * pale);
+  float rShift = ${GROOM.r.shift} + 0.14 * (vGroomRandom - 0.5);
+  vec3 tR = normalize(T + N * rShift), tTRT = normalize(T + N * ${GROOM.trt.shift});
   vec3 coatTint = sqrt(base);
+  float keyShadow = mix(vGroomShadow, 0.58 + 0.42 * vGroomShadow, pale);
   vec3 diffuse = vec3(0.0), shine = vec3(0.0);
   #if NUM_DIR_LIGHTS > 0
     #pragma unroll_loop_start
     for (int i = 0; i < NUM_DIR_LIGHTS; i++) { {
       vec3 L = directionalLights[ i ].direction;
-      vec3 C = directionalLights[ i ].color * (UNROLLED_LOOP_INDEX == 0 ? vGroomShadow : 1.0);
+      vec3 C = directionalLights[ i ].color * (UNROLLED_LOOP_INDEX == 0 ? keyShadow : 1.0);
       float nl = dot(N, L);
-      float lit = clamp((nl + ${GROOM.wrap}) / (1.0 + ${GROOM.wrap}), 0.0, 1.0);
+      float lit = clamp((dot(diffuseNormal, L) + ${GROOM.wrap}) / (1.0 + ${GROOM.wrap}), 0.0, 1.0);
       float tl = dot(T, L);
       diffuse += C * lit * mix(1.0, sqrt(max(0.0, 1.0 - tl * tl)), 0.3);
       vec3 H = normalize(L + V);
@@ -426,15 +484,82 @@ void main() {
     } }
     #pragma unroll_loop_end
   #endif
-  vec3 ambient = vec3(${GROOM.ambient}) * PI;
+  vec3 ambient = uGroomAmbient * PI;
   #if NUM_HEMI_LIGHTS > 0
-    ambient += getHemisphereLightIrradiance(hemisphereLights[0], N);
+    ambient += getHemisphereLightIrradiance(hemisphereLights[0], diffuseNormal);
   #endif
   vec3 color = base * (diffuse + ambient) * RECIPROCAL_PI * occlusion + shine * RECIPROCAL_PI * t;
   gl_FragColor = vec4(color, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+
+// The short coat keeps its four-vertex ribbons and opaque depth pass. Only the tangent and
+// along-strand coordinate are added to the geometry; skinning and morphs use the existing buffers.
+const SHORT_COAT_VERTEX = /* glsl */ `
+#include <common>
+#include <color_pars_vertex>
+#include <morphtarget_pars_vertex>
+#include <skinning_pars_vertex>
+attribute vec4 coatFibre;
+${GROOM_MOTION}
+${GROOM_VARYINGS}
+${GROOM_SHADOW_DECL}
+void main() {
+  #include <color_vertex>
+  #include <morphinstance_vertex>
+  #include <morphcolor_vertex>
+  #include <beginnormal_vertex>
+  #include <morphnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <morphtarget_vertex>
+  #include <skinning_vertex>
+  vec3 fibre = coatFibre.xyz;
+  #ifdef USE_SKINNING
+    fibre = (skinMatrix * vec4(fibre, 0.0)).xyz;
+  #endif
+  vec3 axis = mat3(modelViewMatrix) * fibre;
+  vec3 N = normalize(transformedNormal);
+  vec3 T = axis / max(length(axis), 1e-6);
+  vec4 point = modelViewMatrix * vec4(transformed, 1.0);
+  vec4 root = point - vec4(axis * coatFibre.w, 0.0);
+  vec3 bend = groomHand(root, T, N, vGroomPress);
+  bend += (viewMatrix * vec4(uGroomWind, 0.0)).xyz * (0.35 + 0.18 * uGroomGust);
+  bend -= N * min(0.0, dot(bend, N));
+  vec3 shift = bend * length(axis) * coatFibre.w * 0.55;
+  vGroomT = normalize(axis + shift);
+  vGroomN = N;
+  vGroomColor = vColor.rgb;
+  vGroomAlong = coatFibre.w;
+  vGroomRandom = fract(float(gl_VertexID / 4) * 0.61803398875);
+  vGroomRest = position;
+  vGroomShadow = groomShadow(transformed, N, shift);
+  gl_Position = projectionMatrix * (point + vec4(shift, 0.0));
+}
+`;
+
+export function createShortCoatMaterial(geometry: THREE.BufferGeometry, motion = createCoatMotion()) {
+  const position = geometry.getAttribute('position');
+  const fibre = new Float32Array(position.count * 4);
+  for (let root = 0; root < position.count; root += 4) {
+    for (let axis = 0; axis < 3; axis++) {
+      const delta = (position.getComponent(root + 2, axis) + position.getComponent(root + 3, axis)
+        - position.getComponent(root, axis) - position.getComponent(root + 1, axis)) * 0.5;
+      for (let corner = 0; corner < 4; corner++) fibre[(root + corner) * 4 + axis] = delta;
+    }
+    fibre[(root + 2) * 4 + 3] = fibre[(root + 3) * 4 + 3] = 1;
+  }
+  geometry.setAttribute('coatFibre', new THREE.BufferAttribute(fibre, 4));
+  return new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...motion },
+    vertexShader: SHORT_COAT_VERTEX,
+    fragmentShader: groomFragment('float groomPart(vec3 rest) { return 1.0; }', true),
+    lights: true, vertexColors: true, side: THREE.DoubleSide,
+  });
+}
 
 export async function loadGroom(directory: string): Promise<GroomAsset | null> {
   const response = await fetch(`${directory}groom.json`);
@@ -461,13 +586,14 @@ export function createGroom(asset: GroomAsset, base: THREE.SkinnedMesh, root: TH
   /** The eyes in the rest pose, left then right: their centres and the way they look (see EYE_LEAN). */
   eyes?: readonly EyeFrame[];
   /** Rest-pose proximity to the shoulder, shared with the head's solid undercoat. */
+  motion?: ReturnType<typeof createCoatMotion>;
   neckBlend?: (x: number, y: number, z: number) => number;
 } = {}) {
+  const motion = options.motion ?? createCoatMotion();
   const uniforms = {
+    ...motion,
     uGroomClump: { value: new THREE.Vector3(CLUMP.strength, CLUMP.cell, CLUMP.guard) },
-    uGroomTime: { value: 0 }, uGroomHeight: { value: 1 }, uGroomStack: { value: 1 }, uGroomGust: { value: 0 },
-    uGroomWind: { value: new THREE.Vector3() }, uGroomStroke: { value: new THREE.Vector4() }, uGroomStrokeDir: { value: new THREE.Vector2(1, 0) },
-    uGroomStrokeTrail: { value: new THREE.Vector4() }, uGroomImpact: { value: new THREE.Vector2() },
+    uGroomHeight: { value: 1 }, uGroomStack: { value: 1 }, uGroomImpact: { value: new THREE.Vector2() },
     uGroomChild: { value: 0 },
     uGroomLagBones: { value: null as THREE.DataTexture | null },
     uGroomSlowBones: { value: null as THREE.DataTexture | null },
@@ -503,6 +629,7 @@ export function createGroom(asset: GroomAsset, base: THREE.SkinnedMesh, root: TH
     blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
   Object.assign(material.defaultAttributeValues, { groomPawOffset: [0, 0, 0], groomBreath: [0, 0, 0], groomLean: [0, 0] });
+  Object.assign(material.uniforms, motion);
   // merge() cloned the values: keep the material's own uniform objects as the ones update() writes
   Object.assign(uniforms, Object.fromEntries(Object.keys(uniforms).map((k) => [k, material.uniforms[k]])));
   const boneIndex = new Map(base.skeleton.bones.map((b, i) => [(b.userData.name as string | undefined) ?? b.name, i]));
@@ -730,7 +857,6 @@ export function createGroom(asset: GroomAsset, base: THREE.SkinnedMesh, root: TH
   const target = new Float32Array(16);
   let lagPrimed = false;
   let impactStrength = 0, impactAge = 0;
-  let trailTime = 0, trailStrength = 0;
   const springs = [[GROOM_LAG.shortHz, GROOM_LAG.shortDamping], [GROOM_LAG.longHz, GROOM_LAG.longDamping]];
   function simulate(seconds: number) {
     if (warming > 0 && --warming === 0) applyDensity();
@@ -811,26 +937,6 @@ export function createGroom(asset: GroomAsset, base: THREE.SkinnedMesh, root: TH
     update(seconds: number, viewportHeight: number) {
       uniforms.uGroomTime.value = seconds;
       uniforms.uGroomHeight.value = viewportHeight;
-    },
-    /** The air (see realistic-wind.ts); the stroke already in NDC, its radius in view units. */
-    setWind(wind: readonly [number, number, number], gust: number, stroke?: { x: number; y: number; radius: number; dx: number; dy: number; amount: number }) {
-      uniforms.uGroomWind.value.set(wind[0], wind[1], wind[2]);
-      uniforms.uGroomGust.value = gust;
-      if (stroke) {
-        const amount = Math.max(0, stroke.amount);
-        const trail = uniforms.uGroomStrokeTrail.value;
-        const dt = Math.min(0.05, Math.max(0, uniforms.uGroomTime.value - trailTime));
-        if (trailStrength < 0.01) trail.set(stroke.x, stroke.y, stroke.radius, 0);
-        const follow = 1 - Math.exp(-dt / 0.085);
-        trail.x += (stroke.x - trail.x) * follow;
-        trail.y += (stroke.y - trail.y) * follow;
-        trail.z = stroke.radius;
-        trailStrength += (amount - trailStrength) * (1 - Math.exp(-dt / 0.11));
-        trail.w = trailStrength;
-        trailTime = uniforms.uGroomTime.value;
-        uniforms.uGroomStroke.value.set(stroke.x, stroke.y, stroke.radius, amount);
-        uniforms.uGroomStrokeDir.value.set(stroke.dx, stroke.dy);
-      } else { uniforms.uGroomStroke.value.w = 0; uniforms.uGroomStrokeTrail.value.w = trailStrength = 0; }
     },
     /**
      * Draw only this share of every part's strands, each standing for 1/share of them. Small on the desktop a cat is a

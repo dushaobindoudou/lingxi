@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "lingxi"
-version = "1.2.1"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2048,6 +2048,7 @@ dependencies = [
  "objc2-foundation",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",

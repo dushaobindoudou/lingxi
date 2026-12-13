@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>灵犀 · 软萌猫视觉预览</title>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #F7EFE5; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+      #stage { position: relative; width: 100vw; height: 100vh; }
+      #hud {
+        position: fixed; left: 16px; bottom: 16px; padding: 8px 14px; border-radius: 999px;
+        background: rgba(255, 250, 244, 0.88); color: #563E32; font-size: 13px; font-weight: 600;
+        box-shadow: 0 4px 18px rgba(86, 62, 50, 0.12); pointer-events: none;
+      }
+      body.clean #hud { display: none; }
+      body.transparent { background: transparent; }
+    </style>
+    <script type="module" src="/src/stylized-preview.ts"></script>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="hud">灵犀 · 软萌猫</div>
+  </body>
+</html>

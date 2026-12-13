@@ -29,6 +29,8 @@ export interface StageFx {
   clawSlash(x: number, y: number, options?: { scale?: number; rotation?: number }): void;
   /** A burst of hearts drifting up from a point. */
   hearts(x: number, y: number, count?: number): void;
+  /** A joyful burst of dried fish snacks and sparkles drifting up when fed a treat. */
+  treats(x: number, y: number, count?: number): void;
   /** A small, clean cartoon puddle / poop mark on the floor under the cat (drawn beneath it, so the cat stands over
    *  it), `scale` times its 120 x 70 px. */
   pottyMark(kind: 'pee' | 'poop', x: number, y: number, durationMs: number, scale?: number): void;
@@ -432,7 +434,8 @@ const HEART_GLYPHS = ['💗', '💖', '❤️', '💕', '💞'];
 /** How long a set attribution waits for its bubble before it is dropped unused. */
 const ATTRIBUTION_TTL_MS = 3000;
 
-export function createStageFx(): StageFx {
+/** `onSay`: every line that goes up in a bubble, as shown (the voice reads it - voice.ts). */
+export function createStageFx(options: { onSay?: (text: string) => void } = {}): StageFx {
   let layer: HTMLDivElement | null = null;
   // what lies on the floor rather than on the glass: under the (transparent) canvas, so the cat covers it where it
   // stands on it
@@ -560,6 +563,26 @@ export function createStageFx(): StageFx {
         heart.style.animationDelay = `${i * 55}ms`;
         layer.append(heart);
         autoRemove(heart, 3200);
+      }
+    },
+
+    treats(x, y, count = 8) {
+      if (!layer) return;
+      const glyphs = ['🐟', '✨', '💛', '🐾', '🐟'];
+      for (let i = 0; i < count; i += 1) {
+        const piece = document.createElement('div');
+        piece.className = 'lingxi-fx-heart';
+        piece.textContent = glyphs[i % glyphs.length];
+        piece.style.left = `${x + (Math.random() - 0.5) * 96}px`;
+        piece.style.top = `${y + (Math.random() - 0.5) * 34}px`;
+        piece.style.fontSize = `${19 + Math.random() * 14}px`;
+        piece.style.setProperty('--rise', `${-125 - Math.random() * 145}px`);
+        piece.style.setProperty('--drift', `${(Math.random() - 0.5) * 115}px`);
+        piece.style.setProperty('--tilt', `${(Math.random() - 0.5) * 32}deg`);
+        piece.style.setProperty('--dur', `${1450 + Math.random() * 750}ms`);
+        piece.style.animationDelay = `${i * 65}ms`;
+        layer.append(piece);
+        autoRemove(piece, 3000);
       }
     },
 
@@ -745,6 +768,7 @@ export function createStageFx(): StageFx {
       const trimmed = text.trim().slice(0, 140);
       if (!trimmed) return;
       this.hush();
+      options.onSay?.(trimmed);
       // Long lines need longer on screen; short ones should not linger.
       const hold = durationMs ?? Math.min(9000, 1800 + trimmed.length * 130);
       const node = document.createElement('div');
