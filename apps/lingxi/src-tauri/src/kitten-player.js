@@ -69,76 +69,55 @@ function blendLeg(a, b, u) {
   };
 }
 
-// Anatomical 3-stage sit <-> stand transition:
-// - Standing up (rising = true, u: 0 -> 1):
-//     1) Weight shifts forward onto front paws + head levels slightly (u: 0.00..0.58)
-//     2) Hips & hind legs rise smoothly from haunches (u: 0.14..0.92)
-//     3) Tail uncurls gracefully behind (u: 0.25..1.00)
-// - Sitting down (rising = false, u: 1 -> 0, s = 1 - u):
-//     1) Hips lower gently onto haunches & hind legs fold first (s: 0.00..0.76)
-//     2) Chest lifts & front paws gather neatly together (s: 0.16..0.88)
-//     3) Tail sweeps lazily around the paws last (s: 0.38..1.00)
+// Synchronized, anatomically coherent sit <-> stand transition:
+// Keeps torso, hips, and all 4 paws on one unified S-curve (matching main.js's lift blend)
+// so legs never hyper-extend or clip through the floor/chest, while head leads slightly
+// and tail trails naturally.
 function blendSitStand(restPose, standPose, u, rising) {
   if (u <= 0.0005) return clonePose(restPose);
   if (u >= 0.9995) return clonePose(standPose);
 
-  let bodyU, frontU, hindU, tailU, headU;
-  if (rising) {
-    frontU = span(u, 0.00, 0.58);
-    hindU = span(u, 0.12, 0.90);
-    bodyU = span(u, 0.14, 0.92);
-    headU = span(u, 0.04, 0.68);
-    tailU = span(u, 0.24, 1.00);
-  } else {
-    const s = 1 - u;
-    bodyU = 1 - span(s, 0.00, 0.76);
-    hindU = 1 - span(s, 0.04, 0.80);
-    frontU = 1 - span(s, 0.16, 0.88);
-    headU = 1 - span(s, 0.12, 0.82);
-    tailU = 1 - span(s, 0.38, 1.00);
-  }
+  const bodyU = smooth(u);
+  const headU = rising ? span(u, 0.00, 0.86) : 1 - span(1 - u, 0.08, 0.94);
+  const tailU = rising ? span(u, 0.14, 1.00) : 1 - span(1 - u, 0.22, 1.00);
 
   const out = blend(clonePose(restPose), standPose, bodyU);
   out.head = lerp(restPose.head, standPose.head, headU);
   out.crane = lerp(restPose.crane || 0, standPose.crane || 0, headU);
-  out.legs[0] = blendLeg(restPose.legs[0], standPose.legs[0], frontU);
-  out.legs[1] = blendLeg(restPose.legs[1], standPose.legs[1], frontU);
-  out.legs[2] = blendLeg(restPose.legs[2], standPose.legs[2], hindU);
-  out.legs[3] = blendLeg(restPose.legs[3], standPose.legs[3], hindU);
   out.tail = restPose.tail.map((t, k) => [
     lerp(t[0], standPose.tail[k][0], tailU),
     lerp(t[1], standPose.tail[k][1], tailU),
     lerp(t[2] || 0, standPose.tail[k][2] || 0, tailU),
   ]);
 
-  // Gentle organic weight-shift anticipation when rising (chest leans forward slightly)
-  // and soft cushion settling when sitting down.
-  const midArc = Math.sin(Math.PI * u);
+  // Subtle organic weight shift during rise/settle without lifting planted paws off floor.
+  const midArc = Math.sin(Math.PI * bodyU);
   if (rising) {
-    out.z += 0.022 * midArc;
-    out.y -= 0.012 * midArc * (1 - u);
-    out.pitch += 0.05 * midArc;
+    out.z += 0.010 * midArc;
+    out.pitch += 0.025 * midArc;
   } else {
-    out.z -= 0.014 * midArc;
-    out.y -= 0.010 * midArc;
+    out.z -= 0.008 * midArc;
+    out.y -= 0.006 * midArc;
   }
   return out;
 }
 
-// Cozy grounded belly-rub posture: all 4 paws tucked into soft bunny paws, gentle C-curve.
+// Cozy grounded belly-expose posture: compact curled torso resting on the floor with soft tucked bunny paws.
 function makeBellyPose() {
-  const p = clonePose(TIDY.stand);
-  p.y = -0.18;
-  p.z = 0;
-  p.pitch = -0.06;
-  p.spine = [0.16, 0.22, 0.18, 0.08];
-  p.bend = [0.14, 0.22, 0.16, -0.18];
-  p.head = -0.22;
-  p.legs[0] = { ...p.legs[0], air: 1, a: [0.05, -0.15, 0.17], foot: -0.78, toe: -0.82, sc: -0.10 };
-  p.legs[1] = { ...p.legs[1], air: 1, a: [-0.04, -0.18, 0.14], foot: -0.72, toe: -0.78, sc: -0.06 };
-  p.legs[2] = { ...p.legs[2], air: 1, a: [-0.03, -0.10, 0.16], foot: -0.78, toe: -0.82, sc: 0.0 };
-  p.legs[3] = { ...p.legs[3], air: 1, a: [0.03, -0.10, 0.18], foot: -0.78, toe: -0.82, sc: 0.0 };
-  p.tail = [[-0.95, 0.55, 0.35], [0.22, 0.48, 0.20], [0.35, 0.42, 0.12]];
+  const p = clonePose(TIDY.crouch);
+  p.y = -0.34;
+  p.z = 0.0;
+  p.pitch = -0.04;
+  p.loaf = 0.65;
+  p.crane = 0.025;
+  p.spine = [0.10, 0.14, 0.12, 0.06];
+  p.bend = [0.12, 0.18, 0.14, 0.06];
+  p.head = -0.26;
+  p.legs[0] = { ...p.legs[0], air: 1, a: [0.038, -0.065, 0.15], foot: -0.95, toe: -0.95, sc: 0.10 };
+  p.legs[1] = { ...p.legs[1], air: 1, a: [-0.032, -0.085, 0.13], foot: -0.92, toe: -0.90, sc: 0.12 };
+  p.legs[2] = { ...p.legs[2], air: 1, a: [-0.028, -0.045, 0.09], foot: -0.90, toe: -0.85, sc: 0.0 };
+  p.legs[3] = { ...p.legs[3], air: 1, a: [0.028, -0.045, 0.10], foot: -0.90, toe: -0.85, sc: 0.0 };
+  p.tail = [[-1.35, 0.42, 0.28], [-0.12, 0.52, 0.18], [0.28, 0.48, 0.10]];
   return p;
 }
 const BELLY_POSE = makeBellyPose();
@@ -172,18 +151,23 @@ function makeStretchFrontPose() {
 }
 const STRETCH_FRONT_POSE = makeStretchFrontPose();
 
+// Anatomically floor-grounded cat loaf calibrated directly to kitten-v2's native kittenPose(TIDY.crouch):
+// chest & haunches rest solidly on the floor (y = -0.365), front paws tucked neatly under chest,
+// hind thighs folded flush, and tail wrapped cozily around the side.
 function makeLoafPose() {
   const p = clonePose(TIDY.crouch);
-  p.y = -0.14;
-  p.pitch = 0.04;
+  p.y = -0.365;
+  p.z = 0;
+  p.pitch = -0.015;
   p.loaf = 1.0;
-  p.spine = [0.14, 0.18, 0.14, 0.04];
-  p.head = -0.06;
-  p.legs[0] = { ...p.legs[0], g: [-0.03, 0, -0.06], foot: 1.25, toe: 0.1, sc: -0.12 };
-  p.legs[1] = { ...p.legs[1], g: [0.03, 0, -0.06], foot: 1.25, toe: 0.1, sc: -0.12 };
-  p.legs[2] = { ...p.legs[2], g: [0.01, -0.05, 0.08], foot: 1.05, toe: 0 };
-  p.legs[3] = { ...p.legs[3], g: [-0.01, -0.05, 0.08], foot: 1.05, toe: 0 };
-  p.tail = [[-0.65, -1.05, 0.95], [0.22, -1.25, 0.25], [0.35, -0.75, 0.08]];
+  p.crane = 0.032;
+  p.spine = [0.06, 0.045, 0.04, 0.10];
+  p.head = -0.38;
+  p.legs[0] = { ...p.legs[0], g: [0.013, -0.010, 0.245], foot: 0.82, toe: 0.12, sc: 0.25 };
+  p.legs[1] = { ...p.legs[1], g: [-0.013, -0.010, 0.245], foot: 0.82, toe: 0.12, sc: 0.25 };
+  p.legs[2] = { ...p.legs[2], g: [-0.012, -0.093, 0.132], foot: 1.0, toe: 0.0, sc: 0 };
+  p.legs[3] = { ...p.legs[3], g: [0.012, -0.093, 0.132], foot: 1.0, toe: 0.0, sc: 0 };
+  p.tail = [[-1.84, -0.45, 0], [-0.37, -1.05, 0], [0.32, -1.02, 0]];
   return p;
 }
 const LOAF_POSE = makeLoafPose();
@@ -295,23 +279,51 @@ function blendRigidMatrices(a, b, u, out) {
   return out;
 }
 
-function shiftRigBranch(rig, name, d) {
-  const top = rig.index.get(name);
-  if (top == null) return;
-  const t = applyDir(rig.alignInv, d);
-  const visit = i => {
-    const m = rig.world[i];
-    m[12] += t[0]; m[13] += t[1]; m[14] += t[2];
-    for (const c of rig.info.nodes[i].children) visit(c);
-  };
-  visit(top);
+// Left-multiply every 4x4 column-major joint matrix in `arr` by Y-rotation around `pivot`.
+// Rotates the cat itself in world space while keeping the studio camera and lighting fixed!
+function rotateMatricesY(arr, yaw, pivot) {
+  if (!arr || Math.abs(yaw) < 1e-6) return;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const px = pivot[0];
+  const pz = pivot[2];
+  for (let off = 0; off < arr.length; off += 16) {
+    for (let col = 0; col < 3; col++) {
+      const i = off + col * 4;
+      const x = arr[i];
+      const z = arr[i + 2];
+      arr[i] = c * x + s * z;
+      arr[i + 2] = -s * x + c * z;
+    }
+    const rx = arr[off + 12] - px;
+    const rz = arr[off + 14] - pz;
+    arr[off + 12] = px + c * rx + s * rz;
+    arr[off + 14] = pz - s * rx + c * rz;
+  }
+}
+
+function inverseRotateRayY(ray, yaw, pivot) {
+  if (!ray || Math.abs(yaw) < 1e-6) return ray;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const px = pivot[0];
+  const pz = pivot[2];
+  const rx = ray.origin[0] - px;
+  const rz = ray.origin[2] - pz;
+  const origin = [px + c * rx - s * rz, ray.origin[1], pz + s * rx + c * rz];
+  const dir = [c * ray.dir[0] - s * ray.dir[2], ray.dir[1], s * ray.dir[0] + c * ray.dir[2]];
+  const forward = ray.forward
+    ? [c * ray.forward[0] - s * ray.forward[2], ray.forward[1], s * ray.forward[0] + c * ray.forward[2]]
+    : undefined;
+  return { origin, dir, forward };
 }
 
 const STAND_ACTIONS = new Set([
   'stand-alert', 'spin', 'stretch-front', 'stretch-back', 'bow', 'play-bow',
-  'stalk-crouch', 'pounce', 'hop-catch', 'hiss', 'startle', 'shake-fur',
-  'tail-greeting', 'tail-alert', 'potty-pee', 'pet-back', 'sniff-floor',
+  'stalk-crouch', 'pounce', 'hop-catch', 'toy-swat', 'paw-reach', 'hiss',
+  'startle', 'shake-fur', 'tail-greeting', 'tail-alert', 'potty-pee', 'pet-back', 'sniff-floor',
 ]);
+const STRIKE_ACTIONS = new Set(['toy-swat', 'pounce', 'hop-catch', 'paw-reach', 'stalk-crouch']);
 
 export function drive(cat) {
   const pet = cat.pet;
@@ -319,26 +331,41 @@ export function drive(cat) {
   const base = { ...cat.cam };
   const isKitten = Boolean(pet.info.kitten);
 
-  const walkRig = new Rig(pet.info);
-  const restSpineSpan = sub(walkRig.position('Spine_3'), walkRig.position('Spine_0'));
-  const kittenLumbarOffset = [0, 0, restSpineSpan[2] * 0.49];
-  const walkBlendOut = new Float32Array(pet.info.joints.length * 16);
+  // Neutralize initial off-axis watch bias so world-space bodyYaw controls facing cleanly.
+  if (isKitten && typeof pet.watch === 'number') {
+    pet.watch = 0;
+  }
 
-  const baseStride = isKitten ? 0.36 : GAIT.stride;
-  const baseLift = isKitten ? 0.060 : GAIT.lift;
-  const idleCamDist = base.dist * FRAME_PAD;
-  const walkCamDist = (base.dist + (isKitten ? 0.88 : 0.55)) * FRAME_PAD;
-  const pxPerUnitOverWidth = (2 / 3) / (2 * walkCamDist * TAN_HALF_FOV);
+  const walkRig = new Rig(pet.info);
+  const walkBlendOut = new Float32Array(pet.info.joints.length * 16);
+  const rotPivot = [0, 0, isKitten ? 0.04 : 0.0];
+
+  // Calibrated stride & lift on the intact anatomical skeleton (no post-IK spine telescoping!).
+  const baseStride = isKitten ? 0.42 : GAIT.stride;
+  const baseLift = isKitten ? 0.064 : GAIT.lift;
+
+  // Constant studio camera distance & pitch across sit/stand/walk:
+  // eliminates jarring zoom-in/zoom-out pumping and keeps paws glued to the same floor pixel.
+  const fixedCamDist = isKitten ? 2.46 * FRAME_PAD : (base.dist + 0.22) * FRAME_PAD;
+  const fixedCamPitch = isKitten ? 0.14 : Math.max(0.12, base.pitch);
+  const fixedPanY = isKitten ? 0.08 : 0.05;
+  const fixedPanZ = isKitten ? 0.00 : -0.04;
+  cat.cam.yaw = 0;
+  cat.cam.pitch = fixedCamPitch;
+  cat.cam.dist = fixedCamDist;
+  cat.cam.pan = [0, fixedPanY, fixedPanZ];
 
   const smoothOffsets = Object.create(null);
 
   let input = {};
   let gaitCycles = 0;
   let lastTravel = null;
+  let lastTravelX = null;
+  let lastTravelY = null;
   let lastOdometer = null;
 
   // Critically damped S-curve stance (0 = seated/resting, 1 = standing):
-  // Zero jerk at takeoff & landing! Rises smoothly in ~0.72s, sits gently in ~1.05s.
+  // Responsive rise (~0.40s) and soft cozy sit-down (~0.68s).
   let stance = 0;
   let stanceVel = 0;
   let stanceRising = true;
@@ -346,8 +373,12 @@ export function drive(cat) {
 
   let runBlend = 0;
   let turnBend = 0;
+  // World-space body rotation (0 = facing viewer/+Z, +PI/2 = screen right/+X, -PI/2 = screen left/-X).
+  let bodyYaw = -0.38;
   let yawVel = 0;
   let dragged = 0;
+  let swatSide = 0;
+  let lastActionKey = '';
   let open = 0;
   let actLidOverride = 0;
   let camMoving = false;
@@ -365,16 +396,35 @@ export function drive(cat) {
 
   cat.meows.update = () => open;
 
-  function solveWalkRig(cycle, stride, duty, lift, run, turn, face, offsets) {
+  // Leg phase coupling: smoothly morphs from 4-beat walk -> energetic feline rotary gallop/bound as `run` -> 1!
+  // LEGS order in math.js: [0: FL, 1: FR, 2: HR, 3: HL]
+  const RUN_PHASES = [0.00, 0.14, 0.50, 0.64];
+  function legPhaseFor(i, run) {
+    const walkP = LEGS[i].phase;
+    const runP = RUN_PHASES[i];
+    // Shortest modular phase interpolation on [0, 1)
+    let diff = runP - walkP;
+    if (diff > 0.5) diff -= 1;
+    if (diff < -0.5) diff += 1;
+    return (((walkP + diff * run) % 1) + 1) % 1;
+  }
+
+  function solveWalkRig(cycle, stride, duty, lift, run, turn, face, offsets, walkAmp = 1) {
+    const amp = clamp(walkAmp);
     const all = new Map();
     const push = (name, list) => all.set(name, [...(all.get(name) ?? []), ...list]);
     const ph = cycle * Math.PI * 2;
     const w = Math.sin(ph);
 
-    const support = LEGS.slice(0, 2).map(leg => scapulaLift((((cycle - leg.phase) % 1) + 1) % 1, duty));
-    const shoulderRoll = support[0] - support[1];
-    const shoulderRise = support[0] + support[1] - 0.014;
-    const frontStep = 2 * (ph - LEGS[0].phase * Math.PI * 2);
+    const pFL = legPhaseFor(0, run);
+    const pFR = legPhaseFor(1, run);
+    const support = [
+      scapulaLift((((cycle - pFL) % 1) + 1) % 1, duty),
+      scapulaLift((((cycle - pFR) % 1) + 1) % 1, duty),
+    ];
+    const shoulderRoll = amp * (support[0] - support[1]);
+    const shoulderRise = amp * (support[0] + support[1] - 0.014);
+    const frontStep = 2 * (ph - pFL * Math.PI * 2);
 
     if (NEUTRAL.headYaw) {
       push('Spine_4', [[[0, 1, 0], NEUTRAL.headYaw * 0.55]]);
@@ -382,81 +432,91 @@ export function drive(cat) {
     }
     if (NEUTRAL.tail) push('bone_48', [[[0, 0, 1], NEUTRAL.tail]]);
 
-    const swayX = (isKitten ? 0.010 : 0.013) * Math.sin(ph - 0.55);
-    const hipRoll = 0.036 * Math.sin(ph - 0.25) - turn * 0.14;
-    const chestRoll = shoulderRoll * 1.85 - hipRoll * 0.45;
-    const spinePitch1 = 0.018 * Math.sin(2 * ph - 0.6) - 0.020 * run * Math.cos(ph);
-    const spinePitch3 = 0.065 + 0.022 * run - shoulderRise * 1.3 - spinePitch1 * 0.5;
+    // Feline gallop/bound spine wave: gathers legs under belly then extends full-out!
+    const boundWave = Math.sin(ph - 0.35);
+    const bobScale = isKitten ? 0.86 : 1.0;
+    const swayX = amp * bobScale * (isKitten ? 0.010 : 0.013) * Math.sin(ph - 0.55) * (1 - 0.35 * run);
+    const hipRoll = amp * bobScale * 0.034 * Math.sin(ph - 0.25) * (1 - 0.3 * run) - turn * 0.14;
+    const chestRoll = shoulderRoll * 1.75 - hipRoll * 0.45;
+    const spinePitch1 = amp * bobScale * (0.016 * Math.sin(2 * ph - 0.6) * (1 - 0.5 * run) + 0.135 * run * boundWave);
+    const spinePitch2 = amp * bobScale * (0.115 * run * Math.sin(ph - 0.65));
+    const spinePitch3 = amp * (0.058 + 0.045 * run - 0.085 * run * boundWave) - shoulderRise * 1.25 - spinePitch1 * 0.45;
 
-    push('Spine_0', [[[0, 0, 1], hipRoll]]);
-    push('Spine_1', [[[0, 1, 0], 0.042 * w + turn * 0.22], [[1, 0, 0], spinePitch1]]);
-    push('Spine_2', [[[0, 1, 0], turn * 0.28]]);
-    push('Spine_3', [[[0, 1, 0], -0.056 * w + turn * 0.30], [[0, 0, 1], chestRoll], [[1, 0, 0], spinePitch3]]);
+    push('Spine_0', [[[0, 0, 1], hipRoll], [[1, 0, 0], amp * -0.09 * run * boundWave]]);
+    push('Spine_1', [[[0, 1, 0], amp * 0.038 * w * (1 - 0.4 * run) + turn * 0.20], [[1, 0, 0], spinePitch1]]);
+    push('Spine_2', [[[0, 1, 0], turn * 0.26], [[1, 0, 0], spinePitch2]]);
+    push('Spine_3', [[[0, 1, 0], amp * -0.050 * w * (1 - 0.4 * run) + turn * 0.28], [[0, 0, 1], chestRoll], [[1, 0, 0], spinePitch3]]);
 
     const netRoll = hipRoll + chestRoll;
-    const netPitch = spinePitch1 + spinePitch3;
-    const headPitch = -0.016 * Math.cos(frontStep - 0.72) + (isKitten ? -0.10 : 0);
+    const netPitch = spinePitch1 + spinePitch2 + spinePitch3;
+    const headPitch = amp * (-0.014 * Math.cos(frontStep - 0.72) - 0.05 * run) + (isKitten ? -0.07 : 0);
     push('Spine_4', [
-      [[0, 1, 0], 0.018 * w + turn * 0.34],
+      [[0, 1, 0], amp * 0.016 * w + turn * 0.34],
       [[0, 0, 1], -netRoll * 0.55],
       [[1, 0, 0], -netPitch * 0.55 + shoulderRise * 0.6],
     ]);
     push('Head_0', [
-      [[0, 1, 0], turn * 0.40],
+      [[0, 1, 0], turn * 0.42],
       [[0, 0, 1], -netRoll * 0.45 + (face.symbol === 'question' ? 0.14 : 0)],
       [[1, 0, 0], -netPitch * 0.45 - shoulderRise * 0.6 + headPitch],
     ]);
 
     pet.ears.forEach((ear, i) => {
-      const runFlatten = run * 0.15 * (i ? 1 : -1);
+      const runFlatten = run * 0.20 * (i ? 1 : -1);
       const angle = (offsets[i ? 'earR.rotation.z' : 'earL.rotation.z'] || 0)
         + ({ forward: 0.09, airplane: 0.42, back: 0.55 }[face.ear] || 0) * (i ? 1 : -1)
         + runFlatten;
       if (Math.abs(angle) > 1e-4) push(ear.bones[0], [[[0, 0, 1], angle]]);
     });
 
-    const liftRoot = -0.44 + 0.18 * run;
-    const tipPitch = 0.14 - 0.04 * run;
+    // Tail streams back dynamically for balance during a run!
+    const liftRoot = (-0.42 + 0.34 * run) * (0.4 + 0.6 * amp);
+    const tipPitch = (0.14 - 0.08 * run) * (0.4 + 0.6 * amp);
     push('bone_48', [
-      [[0, 0, 1], 0.080 * Math.sin(ph - 0.20)],
-      [[0, 1, 0], 0.070 * Math.sin(ph - 0.25) - turn * 0.40],
-      [[1, 0, 0], liftRoot + 0.022 * Math.sin(2 * ph - 0.5)],
+      [[0, 0, 1], amp * 0.075 * Math.sin(ph - 0.20)],
+      [[0, 1, 0], amp * 0.065 * Math.sin(ph - 0.25) - turn * 0.38],
+      [[1, 0, 0], liftRoot + amp * (0.020 * Math.sin(2 * ph - 0.5) + 0.12 * run * Math.sin(ph - 0.9))],
     ]);
     push('Tail_0', [
-      [[0, 0, 1], 0.100 * Math.sin(ph - 1.10)],
-      [[0, 1, 0], 0.095 * Math.sin(ph - 1.15) - turn * 0.34],
-      [[1, 0, 0], -0.06 + 0.020 * Math.sin(2 * ph - 1.25)],
+      [[0, 0, 1], amp * 0.095 * Math.sin(ph - 1.10)],
+      [[0, 1, 0], amp * 0.085 * Math.sin(ph - 1.15) - turn * 0.32],
+      [[1, 0, 0], -0.05 * amp + amp * (0.018 * Math.sin(2 * ph - 1.25) + 0.10 * run * Math.sin(ph - 1.5))],
     ]);
     push('bone_50', [
-      [[0, 0, 1], 0.135 * Math.sin(ph - 2.00)],
-      [[0, 1, 0], 0.125 * Math.sin(ph - 2.05) - turn * 0.26],
-      [[1, 0, 0], tipPitch + 0.028 * Math.sin(2 * ph - 1.85)],
+      [[0, 0, 1], amp * 0.125 * Math.sin(ph - 2.00)],
+      [[0, 1, 0], amp * 0.115 * Math.sin(ph - 2.05) - turn * 0.24],
+      [[1, 0, 0], tipPitch + amp * 0.024 * Math.sin(2 * ph - 1.85)],
     ]);
 
     const loadPhase = 2 * ph - 0.6;
-    const hipHeight = -0.018 * Math.cos(loadPhase);
-    walkRig.solve(all, hipHeight + shoulderRise * 0.5 - (CROUCH + 0.012), null, swayX);
+    // Clear vertical suspension bound when running (cat pushes off and floats mid-stride!)
+    const runFlight = run * (0.028 + 0.036 * Math.sin(ph - 1.1));
+    const hipHeight = amp * bobScale * (-0.016 * Math.cos(loadPhase) * (1 - 0.5 * run) + runFlight);
+    walkRig.solve(all, hipHeight + shoulderRise * 0.5 - amp * (CROUCH + 0.010 + 0.018 * run), null, swayX);
 
-    const midHeight = 0.009 - 0.014 * Math.cos(loadPhase - 1.95);
-    const shoulderHeight = -0.031 * Math.cos(loadPhase - 2.90);
-    walkRig.slide('Spine_1', 0, (midHeight - hipHeight) * 0.5);
-    walkRig.slide('Spine_2', 0, (midHeight - hipHeight) * 0.5);
-    walkRig.slide('Spine_3', 0, shoulderHeight - midHeight);
-    const headHeight = 0.0205 * Math.cos(frontStep - 4.95) + 0.0044 * Math.cos(2 * frontStep + 0.35);
-    const headFwd = 0.043 + 0.0062 * Math.cos(frontStep - 1.82) + 0.0032 * Math.cos(2 * frontStep + 2.58);
-    walkRig.slide('Spine_4', headFwd, -0.023 + headHeight - shoulderHeight - shoulderRise * 0.5);
+    if (amp > 1e-4) {
+      const midHeight = amp * bobScale * ((0.008 - 0.012 * Math.cos(loadPhase - 1.95)) * (1 - 0.5 * run) + run * 0.030 * Math.sin(ph - 0.6));
+      const shoulderHeight = amp * bobScale * (-0.026 * Math.cos(loadPhase - 2.90) * (1 - 0.5 * run) + run * 0.040 * Math.sin(ph + 0.3));
+      walkRig.slide('Spine_1', 0, (midHeight - hipHeight) * 0.5);
+      walkRig.slide('Spine_2', 0, (midHeight - hipHeight) * 0.5);
+      walkRig.slide('Spine_3', 0, shoulderHeight - midHeight);
+      const headHeight = amp * bobScale * (0.018 * Math.cos(frontStep - 4.95) + 0.004 * Math.cos(2 * frontStep + 0.35));
+      const headFwd = amp * (0.036 + 0.024 * run + 0.0055 * Math.cos(frontStep - 1.82) + 0.0028 * Math.cos(2 * frontStep + 2.58));
+      walkRig.slide('Spine_4', headFwd, -amp * 0.018 + headHeight - shoulderHeight - shoulderRise * 0.5);
+    }
 
-    const inward = isKitten ? [-0.013, 0.013, 0.011, -0.011] : [-0.018, 0.018, 0.015, -0.015];
+    const inward = isKitten ? [-0.011, 0.011, 0.009, -0.009] : [-0.018, 0.018, 0.015, -0.015];
     LEGS.forEach((leg, i) => {
       const rest = walkRig.restPaw.get(leg.end);
       const other = walkRig.restPaw.get(leg.pair);
-      const u = (((cycle - leg.phase) % 1) + 1) % 1;
+      const phase = legPhaseFor(i, run);
+      const u = (((cycle - phase) % 1) + 1) % 1;
       const f = footPath(u, !!leg.glide, stride, duty, lift);
-      const roll = rollOff(u, duty, leg.glide ? ROLL_FRONT : ROLL_HIND);
-      const baseX = rest[0] + ((NEUTRAL.paw ? NEUTRAL.paw[i] : rest[0]) - rest[0]) + inward[i];
-      const goal = [baseX, rest[1] + f.y, (rest[2] + other[2]) / 2 + f.z];
-      if (!leg.glide) goal[1] += 0.009 * smooth(clamp(f.z / (stride * 0.5), 0, 1));
-      if (roll) {
+      const roll = rollOff(u, duty, leg.glide ? ROLL_FRONT : ROLL_HIND) * amp;
+      const baseX = rest[0] + ((NEUTRAL.paw ? NEUTRAL.paw[i] : rest[0]) - rest[0]) + amp * inward[i];
+      const goal = [baseX, rest[1] + f.y * amp, (rest[2] + other[2]) / 2 + f.z * amp];
+      if (!leg.glide) goal[1] += amp * 0.008 * smooth(clamp(f.z / (stride * 0.5), 0, 1));
+      if (roll > 1e-4) {
         const tip = walkRig.restTip.get(leg.end);
         const ry = rest[1] - tip[1];
         const rz = rest[2] - tip[2];
@@ -465,21 +525,14 @@ export function drive(cat) {
       }
       if (leg.glide) {
         const [back, down] = walkRig.level.get(leg.end);
-        walkRig.slide(leg.root, leg.glide * (goal[2] - rest[2]) + back, down + scapulaLift(u, duty));
+        walkRig.slide(leg.root, leg.glide * (goal[2] - rest[2]) + back, down + amp * scapulaLift(u, duty));
       }
-      const curl = 0.72 * f.curl + roll;
+      const curl = amp * (0.72 + 0.25 * run) * f.curl + roll;
       walkRig.reach(leg, goal, curl);
       walkRig.aside(leg, goal[0]);
       walkRig.reach(leg, goal, curl);
-      if (roll) walkRig.bend(leg.tip, -roll);
+      if (roll > 1e-4) walkRig.bend(leg.tip, -roll);
     });
-
-    if (isKitten) {
-      shiftRigBranch(walkRig, 'Root', kittenLumbarOffset);
-      for (let j = 1; j <= 3; j++) {
-        shiftRigBranch(walkRig, 'Spine_' + j, scale(kittenLumbarOffset, -1 / 3));
-      }
-    }
 
     walkRig.info.joints.forEach((node, k) => {
       walkRig.matrices.set(
@@ -524,26 +577,50 @@ export function drive(cat) {
       p = blend(p, TIDY.sit, sit * clipFade * (1 - standFactor) * (1 - bellyU) * (1 - loafU));
     }
     if (tuck > 1e-4) p = blend(p, TIDY.tuck, tuck * 0.55 * clipFade * (1 - bellyU) * (1 - loafU));
-    if (loafU > 1e-4) {
-      p = blend(p, LOAF_POSE, loafU);
-      if (actId === 'curled-sleep') {
-        p.bend[0] += 0.24 * loafU;
-        p.bend[1] += 0.30 * loafU;
-        p.bend[2] += 0.22 * loafU;
-        p.tail[0][1] -= 0.45 * loafU;
-      } else if (actId === 'side-nap') {
-        p.roll += 0.65 * loafU;
-        p.y -= 0.04 * loafU;
-      }
-    }
-    if (bellyU > 1e-4) p = blend(p, BELLY_POSE, bellyU);
-
     // Expressive dedicated 3D posture overlays for all 61 actions!
     const nonBellyFade = clipFade * (1 - bellyU);
     let actHeadPitch = 0;
     let actHeadYaw = 0;
     let actHeadRoll = 0;
     let actEarExtra = 0;
+
+    if (loafU > 1e-4) {
+      p = blend(p, LOAF_POSE, loafU);
+      const breathe = Math.sin(actU * Math.PI * 4) * 0.005 * loafU;
+      p.y += breathe;
+      if (actId === 'curled-sleep') {
+        // Warm cinnamon-roll curl on the floor: spine curves gently, chin tucks onto front paws, tail wraps nose.
+        p.bend[0] += 0.16 * loafU;
+        p.bend[1] += 0.22 * loafU;
+        p.bend[2] += 0.20 * loafU;
+        p.bend[3] += 0.12 * loafU;
+        p.tail[0][1] -= 0.34 * loafU;
+        p.tail[1][1] -= 0.40 * loafU;
+        p.tail[2][1] -= 0.32 * loafU;
+        actHeadPitch += 0.30 * loafU;
+        actHeadYaw -= 0.36 * loafU;
+        actHeadRoll -= 0.18 * loafU;
+      } else if (actId === 'side-nap') {
+        // Relaxed grounded sphinx/lounge rest (gentle hip settle + front paws stretched slightly forward, no goofy tipping!).
+        p.roll += 0.16 * loafU;
+        p.bend[0] += 0.10 * loafU;
+        p.bend[1] += 0.15 * loafU;
+        p.bend[2] += 0.12 * loafU;
+        p.legs[0].g[2] += 0.045 * loafU;
+        p.legs[1].g[2] += 0.035 * loafU;
+        actHeadPitch += 0.24 * loafU;
+        actHeadRoll += 0.20 * loafU;
+      } else if (actId === 'purr-settle') {
+        actHeadPitch += 0.12 * loafU;
+      }
+    }
+    if (bellyU > 1e-4) {
+      p = blend(p, BELLY_POSE, bellyU);
+      // Gentle happy air-knead wiggle of the tucked front paws while showing belly
+      const pawWiggle = Math.sin(actU * Math.PI * 6) * 0.018 * bellyU;
+      p.legs[0].a[1] += pawWiggle;
+      p.legs[1].a[1] -= pawWiggle;
+    }
 
     if (actEnv > 1e-4 && clipFade > 0.05) {
       switch (actId) {
@@ -574,20 +651,28 @@ export function drive(cat) {
         }
         case 'stalk-crouch':
         case 'pounce': {
-          p = blend(p, TIDY.crouch, actEnv * 0.92);
-          const wiggle = Math.sin(actU * Math.PI * 10) * actEnv;
-          p.roll += wiggle * 0.085;
-          p.tail[0][1] += wiggle * 0.28;
-          p.tail[2][1] -= wiggle * 0.40;
-          if (actId === 'pounce' && actU > 0.52) {
-            const leap = Math.sin(clamp((actU - 0.52) / 0.40) * Math.PI);
-            p.y += leap * 0.15;
-            p.z += leap * 0.20;
-            p.pitch -= leap * 0.20;
+          const crouchEnv = actId === 'pounce'
+            ? smooth(clamp(actU / 0.24)) * (1 - smooth(clamp((actU - 0.36) / 0.14)))
+            : actEnv;
+          p = blend(p, TIDY.crouch, crouchEnv * 0.90);
+          const wiggle = Math.sin(actU * Math.PI * 10) * crouchEnv;
+          p.roll += wiggle * 0.075;
+          p.tail[0][1] += wiggle * 0.30;
+          p.tail[2][1] -= wiggle * 0.42;
+          actHeadPitch = -0.16 * crouchEnv;
+          if (actId === 'pounce' && actU > 0.36) {
+            const leap = Math.sin(clamp((actU - 0.36) / 0.48) * Math.PI);
+            const pin = smooth(clamp((actU - 0.76) / 0.12)) * (1 - smooth(clamp((actU - 0.90) / 0.10)));
+            p.y += leap * 0.17 - pin * 0.05;
+            p.z += (leap * 0.22 + pin * 0.10);
+            p.pitch -= leap * 0.22 - pin * 0.16;
             p.legs[0].air = Math.max(p.legs[0].air, leap);
             p.legs[1].air = Math.max(p.legs[1].air, leap);
-            p.legs[0].a = [0.04, -0.14, 0.34];
-            p.legs[1].a = [-0.04, -0.14, 0.34];
+            p.legs[0].a = [0.045, -0.10, 0.36];
+            p.legs[1].a = [-0.045, -0.10, 0.36];
+            p.legs[0].foot = -0.20;
+            p.legs[1].foot = -0.20;
+            actHeadPitch = 0.20 * pin - 0.18 * leap;
           }
           break;
         }
@@ -664,11 +749,28 @@ export function drive(cat) {
           break;
         }
         case 'toy-swat': {
-          const swat = Math.sin(clamp(actU / 0.7) * Math.PI) * actEnv;
-          p.legs[0].air = Math.max(p.legs[0].air, swat);
-          p.legs[0].a = [-0.04 + swat * 0.12, -0.10, 0.34];
-          p.legs[0].foot = -0.25;
-          p.bend[2] -= swat * 0.22;
+          // Crisp playful cat bat: brief paw windup (0..0.28) -> fast downward/across strike (0.28..0.70) -> settle!
+          const pawIdx = swatSide;
+          const s = pawIdx === 0 ? 1 : -1;
+          const windup = smooth(clamp(actU / 0.24)) * (1 - smooth(clamp((actU - 0.24) / 0.12)));
+          const strike = smooth(clamp((actU - 0.22) / 0.18)) * (1 - smooth(clamp((actU - 0.54) / 0.32)));
+          const active = Math.max(windup, strike);
+          p.z += strike * 0.075 - windup * 0.025;
+          p.pitch += strike * 0.10 - windup * 0.12;
+          p.roll += s * (windup * 0.10 - strike * 0.09);
+          p.bend[2] += s * (windup * 0.14 - strike * 0.26);
+          p.legs[pawIdx].air = Math.max(p.legs[pawIdx].air, active);
+          p.legs[pawIdx].a = [
+            s * (0.08 * windup - 0.10 * strike),
+            0.05 * windup - 0.18 * strike,
+            0.22 * windup + 0.38 * strike,
+          ];
+          p.legs[pawIdx].foot = -0.52 * windup - 0.18 * strike;
+          p.legs[pawIdx].toe = -0.35 * windup;
+          p.tail[0][0] -= 0.42 * active;
+          p.tail[2][1] += s * 0.35 * strike;
+          actHeadPitch = 0.22 * strike - 0.08 * windup;
+          actHeadYaw = -s * 0.16 * strike;
           break;
         }
         case 'lick-paw':
@@ -939,7 +1041,7 @@ export function drive(cat) {
       -0.85,
       0.85,
     );
-    const walkYawPull = stance * (0.0 - (gaze.yaw || 0)) * 0.85;
+    const walkYawPull = walkMix * (0.0 - (gaze.yaw || 0)) * 0.82;
     gaze.yaw += clamp(
       (v('head.rotation.y') + v('neck1.rotation.y') + v('groom.wash') * 0.3) * nonBellyFade
       + walkYawPull
@@ -960,22 +1062,23 @@ export function drive(cat) {
       extra.push([ear.bones[0], [0, 0, 1], angle]);
     });
 
-    const duty = GAIT.duty - 0.08 * runBlend;
-    const stride = baseStride;
-    const lift = baseLift * (1 + 0.14 * runBlend);
+    const duty = GAIT.duty - 0.22 * runBlend;
+    const stride = baseStride * (1 + 0.44 * runBlend);
+    const lift = baseLift * (1 + 0.52 * runBlend);
 
     let matrices;
     if (walkMix >= 0.999) {
-      matrices = solveWalkRig(gaitCycles, stride, duty, lift, runBlend, turnBend, face, smoothOffsets);
+      matrices = solveWalkRig(gaitCycles, stride, duty, lift, runBlend, turnBend, face, smoothOffsets, 1);
     } else {
       const baseMatrices = solve(p, { ...options, gaze, extra });
       const dx = v('root.position.x') * 0.03 * nonBellyFade;
+      // Playful grounded side-belly expose (~85 deg around low floor pivot y=0.13) instead of stiff upside-down tipping!
       const effRoll = bellyU > 1e-4
-        ? bellySign * bellyU * 1.95
-        : clamp(rawRoll, -0.55, 0.55) * clipFade;
-      const floorDrop = bellyU * -0.055;
+        ? bellySign * bellyU * 1.48
+        : clamp(rawRoll, -0.35, 0.35) * clipFade;
+      const floorDrop = bellyU * 0.012;
       if (Math.abs(effRoll) > 1e-4 || dx || floorDrop) {
-        const pivotY = 0.22;
+        const pivotY = bellyU > 1e-4 ? 0.13 : 0.20;
         const c = Math.cos(effRoll);
         const s = Math.sin(effRoll);
         for (let i = 0; i < baseMatrices.length; i += 4) {
@@ -987,8 +1090,9 @@ export function drive(cat) {
         }
       }
       if (walkMix > 0.001) {
-        const walkMatrices = solveWalkRig(gaitCycles, stride, duty, lift, runBlend, turnBend, face, smoothOffsets);
-        matrices = blendRigidMatrices(baseMatrices, walkMatrices, walkMix, walkBlendOut);
+        // Scale stride amplitude with walkMix so paws lift cleanly from neutral stance without floating!
+        const walkMatrices = solveWalkRig(gaitCycles, stride, duty, lift, runBlend, turnBend, face, smoothOffsets, walkMix);
+        matrices = blendRigidMatrices(baseMatrices, walkMatrices, smooth(clamp(walkMix * 1.35)), walkBlendOut);
       } else {
         matrices = baseMatrices;
       }
@@ -1021,8 +1125,13 @@ export function drive(cat) {
   };
 
   const update = pet.update.bind(pet);
-  pet.update = (...args) => {
-    const world = update(...args);
+  pet.update = (dtArg, pointerArg, ...rest) => {
+    // Inverse-rotate incoming pointer ray into the cat's local unrotated space so petting
+    // hit-tests and eye/head gaze remain 100% accurate at every world-space bodyYaw!
+    const localPointer = pointerArg && pointerArg.ray
+      ? { ...pointerArg, ray: inverseRotateRayY(pointerArg.ray, bodyYaw, rotPivot) }
+      : pointerArg;
+    const world = update(dtArg, localPointer, ...rest);
     const eye = input.face?.eye;
     world.lid = clamp(Math.max(
       world.lid,
@@ -1073,6 +1182,16 @@ export function drive(cat) {
         const out = mul(A, B);
         if (k < 3) world.matrices.set(out, T.joints[k] * 16);
         else pet.tailM.set(out, (k - 3) * 16);
+      }
+    }
+
+    // Rotate the cat's entire skeleton & flexible tail in world space around Y!
+    // Camera & studio lighting stay fixed so turning looks like the cat turning, never a spinning camera.
+    if (Math.abs(bodyYaw) > 1e-5) {
+      rotateMatricesY(world.matrices, bodyYaw, rotPivot);
+      if (pet.tailM) rotateMatricesY(pet.tailM, bodyYaw, rotPivot);
+      if (world.cat && world.cat.length >= 3) {
+        world.cat = [world.cat[0], world.cat[1], wrap(Math.PI + bodyYaw), world.cat[3] ?? 1];
       }
     }
 
@@ -1171,20 +1290,28 @@ export function drive(cat) {
     const actId = input.action?.id || '';
     const actU = Number.isFinite(input.action?.progress) ? clamp(input.action.progress) : 0;
     const actEnv = actId ? envelope(actU, 0.16, 0.84) : 0;
+    if (actId === 'toy-swat' && lastActionKey !== `${actId}:${actU < 0.15 ? 'start' : 'run'}`) {
+      if (actU < 0.15) swatSide = 1 - swatSide;
+      lastActionKey = `${actId}:${actU < 0.15 ? 'start' : 'run'}`;
+    } else if (!actId) {
+      lastActionKey = '';
+    }
     const isSpinning = actId === 'spin';
+    const isStrikeAct = STRIKE_ACTIONS.has(actId) && actU < 0.94;
     const wantWalk = isSpinning
       ? 1
-      : typeof input.walk === 'number' ? clamp(input.walk) : (input.walk ? 1 : 0);
-    const wantStandAction = STAND_ACTIONS.has(actId) && actEnv > 0.08 ? 1 : 0;
-    const targetStance = clamp(Math.max(wantWalk > 0.04 ? 1 : 0, wantStandAction, input.dragged ? 1 : 0));
+      : isStrikeAct
+        ? 0
+        : typeof input.walk === 'number' ? clamp(input.walk) : (input.walk ? 1 : 0);
+    const wantStandAction = STAND_ACTIONS.has(actId) && actU < 0.96 ? 1 : 0;
+    const targetStance = clamp(Math.max(wantWalk > 0.04 ? 1 : 0, input.stand ? 1 : 0, wantStandAction, input.dragged ? 1 : 0));
 
     if (targetStance > stance + 0.01) stanceRising = true;
     else if (targetStance < stance - 0.01) stanceRising = false;
 
-    // Critically damped S-curve spring with velocity limit:
-    // Zero jerk at takeoff & landing! Rises in ~0.72s, settles back to sit in ~1.05s.
-    const stOmega = stanceRising ? 4.6 : 3.4;
-    const stMaxSpeed = stanceRising ? 1.55 : 1.05;
+    // Critically damped S-curve spring: responsive rise (~0.44s), unhurried cozy sit (~0.95s).
+    const stOmega = stanceRising ? 6.8 : 3.8;
+    const stMaxSpeed = stanceRising ? 2.4 : 1.15;
     const stAccel = (targetStance - stance) * stOmega * stOmega - 2 * stOmega * stanceVel;
     stanceVel = clamp(stanceVel + stAccel * safeDt, -stMaxSpeed, stMaxSpeed);
     stance = clamp(stance + stanceVel * safeDt, 0, 1);
@@ -1193,21 +1320,76 @@ export function drive(cat) {
       stanceVel = 0;
     }
 
-    // WalkMix only engages once the cat is solidly standing (stance >= 0.80) AND wants to walk!
-    const targetWalkMix = wantWalk > 0.08 ? smooth(clamp((stance - 0.80) / 0.18)) * wantWalk : 0;
-    walkMixVal += (targetWalkMix - walkMixVal) * (1 - Math.exp(-safeDt * (targetWalkMix > walkMixVal ? 10 : 7)));
+    // WalkMix starts smoothly once feet are planted and rising (stance >= 0.42),
+    // and drops immediately when a strike/pounce toy action fires!
+    const targetWalkMix = wantWalk > 0.06 ? smooth(clamp((stance - 0.42) / 0.36)) * wantWalk : 0;
+    const mixRate = isStrikeAct ? 26 : (targetWalkMix > walkMixVal ? 12 : 9);
+    walkMixVal += (targetWalkMix - walkMixVal) * (1 - Math.exp(-safeDt * mixRate));
     if (walkMixVal < 0.002 && targetWalkMix === 0) walkMixVal = 0;
 
     const targetDragged = input.dragged ? 1 : 0;
     dragged += (targetDragged - dragged) * (1 - Math.exp(-safeDt * 10));
 
-    const targetRun = Number.isFinite(input.speed) ? clamp((input.speed - 1.35) / 1.4) : 0;
-    runBlend += (targetRun - runBlend) * (1 - Math.exp(-safeDt * 6));
+    const speedRun = Number.isFinite(input.speed) ? clamp((input.speed - 1.35) / 1.15) : 0;
+    const explicitRun = Number.isFinite(input.run) ? clamp(input.run) : 0;
+    const targetRun = wantWalk > 0.08 ? Math.max(speedRun, explicitRun) : 0;
+    runBlend += (targetRun - runBlend) * (1 - Math.exp(-safeDt * 8));
 
-    // Exact 1:1 stride-to-pixel odometer driven by real screen travel.
-    const duty = GAIT.duty - 0.08 * runBlend;
-    const strideOverWidth = (baseStride / duty) * pxPerUnitOverWidth;
-    if (Number.isFinite(input.travel)) {
+    // Fixed studio camera yaw = 0 & constant distance (no zoom pumping or camera orbiting!).
+    // Smoothly lift camera pitch into a crisp 3/4 tabletop view while walking (~16 deg horizontal, ~41 deg vertical)
+    // and KEEP IT LOCKED during brief mid-walk pauses (`input.stand`) so resuming vertical walk has ZERO foot slip!
+    const standHigh = smooth(stance);
+    const stretchExtra = Math.max(
+      smoothOffsets['pose.stretch'] || 0,
+      Math.abs(smoothOffsets['root.rotation.z'] || 0) / 2.2,
+      (actId === 'belly-up' || actId === 'pounce' || actId === 'hop-catch' || actId === 'stretch-front') ? 0.55 * actEnv : 0,
+    );
+    const high = clamp(Math.max(
+      standHigh,
+      dragged * 0.85,
+      (smoothOffsets['pose.stretch'] || 0) * 0.65,
+    ));
+    const targetDist = fixedCamDist * (1 + 0.045 * clamp(stretchExtra));
+    const targetPanY = fixedPanY + high * 0.04;
+    const targetPanZ = fixedPanZ;
+    const standMix = smooth(clamp((stance - 0.42) / 0.36));
+    const pitchMix = Math.max(walkMixVal, input.stand ? standMix : 0);
+    const vertFrac = Number.isFinite(input.heading) ? Math.abs(Math.sin(input.heading)) : 0;
+    const walkPitchBoost = pitchMix * (0.14 + 0.44 * vertFrac);
+    const targetPitch = fixedCamPitch + (input.elevation || 0) + walkPitchBoost;
+
+    const camAlpha = 1 - Math.exp(-safeDt * 6.0);
+    const camPitchAlpha = 1 - Math.exp(-safeDt * 9.0);
+    const dDist = targetDist - cat.cam.dist;
+    const dPitch = targetPitch - cat.cam.pitch;
+    cat.cam.yaw = 0;
+    cat.cam.dist += dDist * camAlpha;
+    cat.cam.pitch += dPitch * camPitchAlpha;
+    cat.cam.pan = [
+      0,
+      cat.cam.pan[1] + (targetPanY - cat.cam.pan[1]) * camAlpha,
+      cat.cam.pan[2] + (targetPanZ - cat.cam.pan[2]) * camAlpha,
+    ];
+
+    // Exact 1:1 stride-to-pixel odometer driven by real screen (travelX, travelY) and THIS frame's
+    // ACTUAL live `cat.cam.pitch` & `cat.cam.dist` — guarantees zero vertical/diagonal foot slip!
+    const duty = GAIT.duty - 0.22 * runBlend;
+    const stride = baseStride * (1 + 0.44 * runBlend);
+    const livePxPerUnitOverWidth = (2 / 3) / (2 * cat.cam.dist * TAN_HALF_FOV);
+    const strideOverWidth = (stride / duty) * livePxPerUnitOverWidth;
+    if (Number.isFinite(input.travelX) && Number.isFinite(input.travelY)) {
+      if (lastTravelX !== null && lastTravelY !== null) {
+        const dxNorm = input.travelX - lastTravelX;
+        const dyNorm = input.travelY - lastTravelY;
+        const sinPitch = Math.max(0.32, Math.sin(cat.cam.pitch));
+        const deltaGround = Math.hypot(dxNorm, dyNorm / sinPitch);
+        if (deltaGround > 0 && deltaGround < 4) {
+          gaitCycles += deltaGround / strideOverWidth;
+        }
+      }
+      lastTravelX = input.travelX;
+      lastTravelY = input.travelY;
+    } else if (Number.isFinite(input.travel)) {
       if (lastTravel !== null) {
         const deltaTravel = input.travel - lastTravel;
         if (deltaTravel > 0 && deltaTravel < 4) {
@@ -1252,81 +1434,54 @@ export function drive(cat) {
               ? 0.62 * actEnv
               : 0;
 
-    // Camera distance & height smoothly follow the exact same S-curve stance (zero camera jolt!).
-    const standHigh = smooth(stance);
-    const stretchExtra = Math.max(
-      smoothOffsets['pose.stretch'] || 0,
-      Math.abs(smoothOffsets['root.rotation.z'] || 0) / 2.2,
-      (actId === 'belly-up' || actId === 'pounce' || actId === 'hop-catch' || actId === 'stretch-front') ? 0.72 * actEnv : 0,
-    );
-    const high = clamp(Math.max(
-      standHigh,
-      dragged * 0.85,
-      (smoothOffsets['pose.stretch'] || 0) * 0.75,
-    ));
-    const targetDist = (idleCamDist + high * (walkCamDist - idleCamDist)) * (1 + 0.12 * clamp(stretchExtra));
-    const targetPanY = high * (isKitten ? 0.20 : 0.14);
-    const targetPanZ = high * (isKitten ? -0.02 : -0.10);
-
-    const verticalWalk = walkMixVal > 0.04 && Number.isFinite(input.heading)
-      ? Math.abs(Math.sin(input.heading)) * standHigh
-      : 0;
-    const targetPitch = base.pitch + (input.elevation || 0) + verticalWalk * 0.24;
-
-    // 3D orbit facing with critically damped yaw spring + pivot-step + head-leads-spine!
-    let targetYaw;
+    // True 360-degree world-space bodyYaw turning: rotates the cat itself with a crisp critically damped spring,
+    // head-leads-spine, and stays locked to travel heading during brief mid-walk pauses (`input.stand`).
+    let targetBodyYaw;
     if (isSpinning) {
-      targetYaw = wrap(base.yaw + actU * Math.PI * 2);
+      targetBodyYaw = wrap(bodyYaw + safeDt * 6.0);
       gaitCycles += safeDt * 1.45;
-    } else if (Number.isFinite(input.heading) && (wantWalk > 0.04 || stance > 0.35)) {
-      const rawYaw = wrap(input.heading - Math.PI / 2);
-      if (Math.abs(rawYaw) < 2.52) {
-        rearSide = rawYaw < 0 ? -1 : 1;
-        targetYaw = rawYaw;
-      } else if (Math.abs(rawYaw) <= 2.78) {
-        rearSide = rawYaw < 0 ? -1 : 1;
-        targetYaw = rearSide * Math.min(Math.abs(rawYaw), 2.72);
-      } else {
-        if (rawYaw > 0 && rawYaw < Math.PI - 0.22) rearSide = 1;
-        else if (rawYaw < 0 && rawYaw > -Math.PI + 0.22) rearSide = -1;
-        targetYaw = rearSide * 2.72;
-      }
+    } else if (Number.isFinite(input.heading) && (wantWalk > 0.04 || (input.stand && !Number.isFinite(input.turnHeading)))) {
+      // Walking & brief mid-walk pauses lock body orientation to exact travel direction (full 360 deg).
+      targetBodyYaw = wrap(Math.PI / 2 - input.heading);
+      if (Math.abs(Math.sin(targetBodyYaw)) > 0.16) rearSide = Math.sin(targetBodyYaw) >= 0 ? 1 : -1;
     } else if (Number.isFinite(input.turnHeading)) {
-      targetYaw = wrap(input.turnHeading - Math.PI / 2);
-    } else if (stance > 0.05 && wantWalk > 0.04) {
-      targetYaw = base.yaw + stance * (isKitten ? 0.62 : 0.88);
+      targetBodyYaw = wrap(Math.PI / 2 - input.turnHeading);
+      if (Math.abs(Math.sin(targetBodyYaw)) > 0.18) rearSide = Math.sin(targetBodyYaw) >= 0 ? 1 : -1;
     } else {
-      const idleSide = cat.cam.yaw < 0 ? -Math.abs(base.yaw) : Math.abs(base.yaw);
-      targetYaw = idleSide;
+      // Cozy 3/4 front-facing idle angle on whichever side the cat was already facing.
+      const idleSide = Math.abs(bodyYaw) > 0.08 && Math.abs(bodyYaw) < Math.PI - 0.08
+        ? (bodyYaw < 0 ? -1 : 1)
+        : rearSide;
+      targetBodyYaw = idleSide * 0.38;
     }
 
-    const dYaw = wrap(targetYaw - cat.cam.yaw);
-    const omega = isSpinning ? 11.5 : 5.8;
+    // Shortest turn arc on S^1, with a subtle front-facing preference on near-180 left <-> right reversals.
+    const rawDeltaYaw = wrap(targetBodyYaw - bodyYaw);
+    const dYaw = (
+      Math.abs(Math.abs(rawDeltaYaw) - Math.PI) < 0.22
+      && Math.abs(bodyYaw) < 2.2
+      && Math.abs(targetBodyYaw) < 2.2
+    )
+      ? (targetBodyYaw - bodyYaw)
+      : rawDeltaYaw;
+    const omega = isSpinning ? 11.5 : 8.6;
     const accel = dYaw * omega * omega - 2 * omega * yawVel;
-    yawVel = clamp(yawVel + accel * safeDt, -3.2, 3.2);
+    yawVel = clamp(yawVel + accel * safeDt, -6.2, 6.2);
     const yawStep = yawVel * safeDt;
-    cat.cam.yaw = wrap(cat.cam.yaw + (Math.abs(dYaw) < 0.004 && Math.abs(yawVel) < 0.02 ? dYaw : yawStep));
+    bodyYaw = wrap(bodyYaw + (Math.abs(dYaw) < 0.004 && Math.abs(yawVel) < 0.02 ? dYaw : yawStep));
 
-    if (stance > 0.45 && Math.abs(yawVel) > 0.40 && !isSpinning) {
-      gaitCycles += Math.abs(yawStep) * 0.11;
+    // Subtle pivot stepping while standing and turning so feet step crisply during 90/180-deg turns.
+    if (stance > 0.40 && Math.abs(yawVel) > 0.30 && !isSpinning && !isStrikeAct) {
+      gaitCycles += Math.abs(yawStep) * 0.24;
     }
 
-    const hostTurn = Number.isFinite(input.turn) ? input.turn * 0.16 : 0;
-    const springTurn = -yawVel * 0.16;
-    const targetTurn = clamp((hostTurn + springTurn) * (0.4 + 0.6 * stance), -0.44, 0.44);
-    turnBend += (targetTurn - turnBend) * (1 - Math.exp(-safeDt * 7.5));
+    // Head-leads-body bend: positive yawVel turns toward +bodyYaw, so positive turnBend leads into it!
+    const hostTurn = Number.isFinite(input.turn) ? input.turn * 0.14 : 0;
+    const springTurn = yawVel * 0.18;
+    const targetTurn = clamp((hostTurn + springTurn) * (0.35 + 0.65 * stance), -0.42, 0.42);
+    turnBend += (targetTurn - turnBend) * (1 - Math.exp(-safeDt * 8.0));
 
-    const camAlpha = 1 - Math.exp(-safeDt * 5.2);
-    const dDist = targetDist - cat.cam.dist;
-    const dPitch = targetPitch - cat.cam.pitch;
     camMoving = Math.abs(dYaw) > 0.015 || Math.abs(yawVel) > 0.04 || Math.abs(dDist) > 0.008 || Math.abs(dPitch) > 0.008;
-    cat.cam.dist += dDist * camAlpha;
-    cat.cam.pitch += dPitch * camAlpha;
-    cat.cam.pan = [
-      0,
-      cat.cam.pan[1] + (targetPanY - cat.cam.pan[1]) * camAlpha,
-      cat.cam.pan[2] + (targetPanZ - cat.cam.pan[2]) * camAlpha,
-    ];
   };
 }
 
@@ -1361,9 +1516,12 @@ async function run() {
       compCtx.drawImage(canvas, 0, 0, 576, 384);
       cat.toy.render();
       compCtx.drawImage(toyCanvas, 0, 0, 576, 384);
-      body = await compCanvas.convertToBlob({ type: 'image/png' });
+      body = await compCanvas.convertToBlob({ type: 'image/webp', quality: 0.90 }).catch(() => compCanvas.convertToBlob({ type: 'image/png' }));
     } else {
-      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.90));
+      if (!body || !body.size) {
+        body = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      }
     }
     await done;
     if (cat.errors.length || !body) throw Error(cat.errors[0] || 'frame failed');

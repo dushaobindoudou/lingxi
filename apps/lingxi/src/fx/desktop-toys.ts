@@ -1,8 +1,12 @@
-// Full-desktop physical toy overlay (pointer-events: none, Retina 2D canvas).
+// Full-desktop physical toy overlay (pointer-events: none).
 // Covers the ENTIRE desktop work area so:
 //   - 'feather': global foxtail wand (flexible bamboo rod + golden bell + fluffy plume + motion trail + paw-hit sparks)
-//   - 'yarn': 2.5D physical knitted yarn ball (rolling spin + vertical bounce gravity/squash + soft ground shadow + 8-segment Verlet yarn tail + wall bounce + throw aim arc)
+//   - 'yarn': true 3D Three.js wound-wool yarn ball (3D quaternion rolling + parabolic bounce trajectory + 3D Verlet wool tail + soft ground shadow + 3D aim arc), dynamically scaled with the cat!
 //   - 'laser': optical crimson laser dot (white-hot core + soft Gaussian halo + hand-tremor micro-jitter + fading motion streak trail)
+
+import { yarnBallRadiusForWidth } from '../kitten-toy-contact.ts';
+import { computeParabolicArcPreview, createYarnPhysics3D } from './yarn-physics.ts';
+import { createYarn3DOverlay } from './yarn-3d.ts';
 
 export interface ToySnapshot {
   kind: 'yarn' | 'feather' | 'laser' | 'pet';
@@ -11,6 +15,13 @@ export interface ToySnapshot {
   hand?: { x: number; y: number };
   held?: boolean;
   charge?: number;
+}
+
+export interface DesktopToyRenderOptions {
+  /** Current rendered canvas width of the 3D cat (CSS px) so toys scale proportionally with cat size. */
+  catWidthPx?: number;
+  /** Current pointer flick/aim vector while winding up a yarn throw. */
+  aim?: { x: number; y: number } | null;
 }
 
 export interface DesktopToys {
@@ -23,9 +34,10 @@ export interface DesktopToys {
     cursor: { x: number; y: number } | null,
     petPos: { x: number; y: number },
     enabled: boolean,
+    options?: DesktopToyRenderOptions,
   ): void;
-  /** Trigger radial hit sparks + vertical bounce / wand recoil when the cat swats or pins the toy! */
-  onCatBat(x: number, y: number, dirX?: number): void;
+  /** Trigger radial hit sparks + 3D vertical bounce/spin / wand recoil when the cat swats or pins the toy! */
+  onCatBat(x: number, y: number, dirX?: number, dirY?: number): void;
   /** Trigger a crisp flick/swipe impulse on the global wand when clicked. */
   onWandFlick(x: number, y: number): void;
   dispose(): void;
@@ -81,16 +93,13 @@ export function createDesktopToys(): DesktopToys {
   let wandFlickTimer = 0;
   let wandFlickDir = 1;
 
-  // --- Physical 2.5D yarn ball + 8-segment Verlet yarn tail ---
-  let yarnSpin = 0;
-  let yarnZ = 0; // height above floor (px)
-  let yarnVz = 0;
-  let yarnSquash = 0; // landing/wall impact squash
+  // --- True 3D yarn ball physics + Three.js WebGL wound-wool renderer + 2D fallback tail ---
+  const yarnPhysics = createYarnPhysics3D();
+  const yarn3D = createYarn3DOverlay();
+  let yarnSpinFallback = 0;
+  let lastYarnRadius = 16;
   let lastYarnPos: { x: number; y: number } | null = null;
-  let lastYarnVel = { x: 0, y: 0 };
-  let wasYarnHeld = false;
   const TAIL_SEGS = 9;
-  const TAIL_SEG_LEN = 11;
   const yarnTail: { x: number; y: number; px: number; py: number }[] = [];
 
   // --- Optical laser trail ---
@@ -129,10 +138,10 @@ export function createDesktopToys(): DesktopToys {
     }
   }
 
-  function resetYarnTail(x: number, y: number) {
+  function resetYarnTail(x: number, y: number, segLen = 9) {
     yarnTail.length = 0;
     for (let i = 0; i < TAIL_SEGS; i++) {
-      yarnTail.push({ x: x - i * TAIL_SEG_LEN * 0.7, y: y + i * 2, px: x - i * TAIL_SEG_LEN * 0.7, py: y + i * 2 });
+      yarnTail.push({ x: x - i * segLen * 0.7, y: y + i * 2, px: x - i * segLen * 0.7, py: y + i * 2 });
     }
   }
 
@@ -293,16 +302,25 @@ export function createDesktopToys(): DesktopToys {
     ctx.restore();
   }
 
-  function drawYarnBall(dt: number, toy: ToySnapshot, cursor: { x: number; y: number } | null) {
+  function drawYarnBall(
+    dt: number,
+    toy: ToySnapshot,
+    cursor: { x: number; y: number } | null,
+    petPos: { x: number; y: number },
+    catWidthPx: number,
+    aim: { x: number; y: number } | null,
+  ) {
     const x = toy.position.x;
     const y = toy.position.y;
     const vx = toy.velocity.x;
     const vy = toy.velocity.y;
-    const speed = Math.hypot(vx, vy);
+    const radius = yarnBallRadiusForWidth(catWidthPx);
+    lastYarnRadius = radius;
 
-    if (!lastYarnPos || yarnTail.length === 0) {
+    if (!lastYarnPos) {
       lastYarnPos = { x, y };
-      resetYarnTail(x, y);
+      yarnPhysics.reset(x, y);
+      resetYarnTail(x, y, Math.max(5, radius * 0.55));
     }
 
     const dx = x - lastYarnPos.x;
@@ -310,55 +328,86 @@ export function createDesktopToys(): DesktopToys {
     const moved = Math.hypot(dx, dy);
     lastYarnPos = { x, y };
 
-    // Detect sudden release from hand -> launch hop!
-    if (wasYarnHeld && !toy.held && speed > 80) {
-      yarnVz = Math.min(460, 180 + speed * 0.34);
+    const phys = yarnPhysics.step({
+      dt,
+      x,
+      y,
+      vx,
+      vy,
+      radius,
+      held: Boolean(toy.held),
+      charge: toy.charge ?? 0,
+    });
+
+    // Subtle physical impact puffs on throw launch, wall ricochet, and energetic floor bounces!
+    if (phys.impact === 'launch') {
       spawnSparks(x, y, 6, '#F4A27E', 140);
+    } else if (phys.impact === 'wall') {
+      spawnSparks(x, y, 5, '#FAD2B8', 125);
+    } else if (phys.impact === 'floor' && phys.impactStrength > 0.42) {
+      spawnSparks(x, y + radius * 0.3, 4, '#F6DEC8', 95 * phys.impactStrength);
     }
-    wasYarnHeld = Boolean(toy.held);
 
-    // Detect wall bounce (velocity sign flip) -> soft wall squash + puff!
-    if (!toy.held) {
-      if ((lastYarnVel.x * vx < -1800) || (lastYarnVel.y * vy < -1800)) {
-        yarnSquash = 0.24;
-        yarnVz = Math.max(yarnVz, 110);
-        spawnSparks(x, y, 5, '#FAD2B8', 120);
-      }
-    }
-    lastYarnVel = { x: vx, y: vy };
+    // Render true 3D Three.js wound-wool sphere + 3D Verlet tail + 3D ground contact shadow!
+    const rendered3D = yarn3D.render({
+      dt,
+      x,
+      y,
+      radius,
+      charge: toy.charge ?? 0,
+      held: Boolean(toy.held),
+      physics: phys,
+    });
 
-    // 2.5D vertical bounce physics (gravity + elastic landing squash)
+    // 3D Parabolic throw trajectory preview & cue on the crisp 2D HUD overlay while holding/charging
     if (toy.held) {
-      yarnZ += (18 - yarnZ) * (1 - Math.exp(-dt * 16));
-      yarnVz = 0;
-      yarnSquash *= Math.exp(-dt * 12);
-    } else {
-      yarnVz -= 1480 * dt;
-      yarnZ += yarnVz * dt;
-      if (yarnZ < 0) {
-        yarnZ = 0;
-        if (yarnVz < -90) {
-          yarnSquash = clamp(-yarnVz / 1200, 0.06, 0.28);
-          yarnVz = -yarnVz * 0.54;
-        } else {
-          yarnVz = 0;
+      const ch = clamp(toy.charge ?? 0, 0, 1);
+      const aimDir = aim && Math.hypot(aim.x, aim.y) > 1e-2
+        ? aim
+        : { x: x - petPos.x, y: y - petPos.y };
+      if (ch > 0.03) {
+        const arc = computeParabolicArcPreview(x, y, phys.heightZ, aimDir.x, aimDir.y, ch, radius, 12);
+        if (arc.length > 0) {
+          ctx.save();
+          for (const pt of arc) {
+            const screenY = pt.y - pt.z * 0.86;
+            const dotR = clamp(radius * 0.16 * pt.radiusScale, 1.8, 5.2);
+            // Subtle floor shadow under each preview point to make the 3D parabola unmistakably readable!
+            if (pt.z > 2) {
+              ctx.fillStyle = `rgba(60, 34, 24, ${pt.alpha * 0.22})`;
+              ctx.beginPath();
+              ctx.ellipse(pt.x, pt.y + radius * 0.22, dotR * 1.05, dotR * 0.45, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = `rgba(244, 146, 98, ${pt.alpha})`;
+            ctx.beginPath();
+            ctx.arc(pt.x, screenY, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
         }
+      } else if (cursor) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(70, 50, 38, 0.72)';
+        ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('按住甩出毛线球', x, y - phys.heightZ * 0.86 - radius - 12);
+        ctx.restore();
       }
-      yarnSquash *= Math.exp(-dt * 12);
     }
 
-    // True rolling spin proportional to distance rolled!
-    const radius = 19;
-    const rollSign = dx >= 0 ? 1 : -1;
-    yarnSpin += (moved / radius) * rollSign;
+    if (rendered3D) return;
 
-    // Update 9-segment Verlet yarn tail trailing behind the ball
+    // Fallback 2D canvas renderer (only used if WebGL is unavailable), using the same dynamic radius & 3D physics!
+    const segLen = Math.max(5, radius * 0.58);
+    yarnSpinFallback += (moved / radius) * (dx >= 0 ? 1 : -1);
+    if (yarnTail.length === 0) resetYarnTail(x, y, segLen);
     yarnTail[0].x = x;
-    yarnTail[0].y = y - yarnZ * 0.65;
+    yarnTail[0].y = y - phys.heightZ * 0.72;
     for (let i = 1; i < yarnTail.length; i++) {
       const pt = yarnTail[i];
       const nvx = (pt.x - pt.px) * 0.88;
-      const nvy = (pt.y - pt.py) * 0.88 + 0.35; // gentle drape
+      const nvy = (pt.y - pt.py) * 0.88 + 0.35;
       pt.px = pt.x;
       pt.py = pt.y;
       pt.x += nvx;
@@ -371,114 +420,47 @@ export function createDesktopToys(): DesktopToys {
         const sx = b.x - a.x;
         const sy = b.y - a.y;
         const d = Math.hypot(sx, sy) || 1;
-        const diff = (d - TAIL_SEG_LEN) / d;
-        if (i === 1) {
-          b.x -= sx * diff;
-          b.y -= sy * diff;
-        } else {
+        const diff = (d - segLen) / d;
+        b.x -= sx * diff * (i === 1 ? 1 : 0.55);
+        b.y -= sy * diff * (i === 1 ? 1 : 0.55);
+        if (i > 1) {
           a.x += sx * diff * 0.45;
           a.y += sy * diff * 0.45;
-          b.x -= sx * diff * 0.55;
-          b.y -= sy * diff * 0.55;
         }
       }
     }
 
-    // 1) Throw charge ring + dotted aim cue when holding/charging
-    if (toy.held && (toy.charge ?? 0) > 0.02) {
-      const ch = clamp(toy.charge ?? 0, 0, 1);
-      ctx.save();
-      ctx.strokeStyle = `rgba(232, 114, 78, ${0.35 + ch * 0.55})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(x, y - yarnZ, radius + 8 + ch * 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ch);
-      ctx.stroke();
-      ctx.restore();
-    } else if (toy.held && cursor) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(70, 50, 38, 0.72)';
-      ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('按住甩出毛线球', x, y - yarnZ - radius - 12);
-      ctx.restore();
-    }
-
-    // 2) Trailing knitted yarn string
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(90, 32, 20, 0.18)';
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.moveTo(yarnTail[0].x, yarnTail[0].y + 3);
-    for (let i = 1; i < yarnTail.length; i++) ctx.lineTo(yarnTail[i].x, yarnTail[i].y + 3);
-    ctx.stroke();
-
     ctx.strokeStyle = '#DF6D51';
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = Math.max(1.8, radius * 0.16);
     ctx.beginPath();
     ctx.moveTo(yarnTail[0].x, yarnTail[0].y);
     for (let i = 1; i < yarnTail.length; i++) ctx.lineTo(yarnTail[i].x, yarnTail[i].y);
     ctx.stroke();
-    ctx.restore();
 
-    // 3) Soft ground shadow (expands & fades as the ball bounces higher)
-    const shadowScale = clamp(1 - yarnZ / 160, 0.45, 1);
-    ctx.save();
-    ctx.fillStyle = `rgba(48, 28, 18, ${0.26 * shadowScale})`;
+    ctx.fillStyle = `rgba(48, 28, 18, ${0.26 * phys.shadowAlpha})`;
     ctx.beginPath();
-    ctx.ellipse(x, y + radius * 0.78, radius * (0.96 / shadowScale) * 0.92, radius * 0.36 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + radius * 0.72, radius * (0.94 / phys.shadowScale), radius * 0.36 * phys.shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
-    // 4) Shaded spinning yarn ball with landing squash-and-stretch
-    ctx.save();
-    ctx.translate(x, y - yarnZ);
-    const sx = 1 + yarnSquash;
-    const sy = 1 - yarnSquash * 0.82;
-    ctx.scale(sx, sy);
-
-    // Base warm coral sphere gradient
-    const grad = ctx.createRadialGradient(-6, -7, 2, 0, 0, radius);
+    const drawR = radius * phys.perspectiveScale;
+    ctx.translate(x, y - phys.heightZ * 0.86);
+    ctx.scale(1 + phys.squash * 0.65, 1 - phys.squash * 0.65);
+    const grad = ctx.createRadialGradient(-drawR * 0.3, -drawR * 0.35, drawR * 0.1, 0, 0, drawR);
     grad.addColorStop(0, '#FFA889');
     grad.addColorStop(0.55, '#E46E50');
     grad.addColorStop(1, '#A43B26');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.arc(0, 0, drawR, 0, Math.PI * 2);
     ctx.fill();
-
-    // Clip yarn strand grooves inside the sphere and rotate with `yarnSpin`
-    ctx.save();
+    ctx.rotate(yarnSpinFallback);
+    ctx.strokeStyle = 'rgba(255, 210, 188, 0.45)';
+    ctx.lineWidth = Math.max(1.1, drawR * 0.09);
     ctx.beginPath();
-    ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.rotate(yarnSpin);
-
-    const drawBundle = (rot: number, color: string, widthPx: number) => {
-      ctx.save();
-      ctx.rotate(rot);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = widthPx;
-      for (let k = -2; k <= 2; k++) {
-        ctx.beginPath();
-        ctx.ellipse(k * 5.2, 0, radius * 0.72, radius * 1.15, 0.2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    };
-    drawBundle(0.15, 'rgba(130, 38, 22, 0.42)', 2.1);
-    drawBundle(1.18, 'rgba(255, 206, 182, 0.52)', 1.8);
-    drawBundle(2.15, 'rgba(155, 48, 28, 0.38)', 1.9);
-    ctx.restore();
-
-    // Soft rim highlight
-    ctx.strokeStyle = 'rgba(255, 232, 214, 0.38)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(-2, -2, radius - 2, Math.PI * 1.08, Math.PI * 1.65);
+    ctx.ellipse(0, 0, drawR * 0.65, drawR * 0.92, 0.3, 0, Math.PI * 2);
     ctx.stroke();
-
     ctx.restore();
   }
 
@@ -559,17 +541,18 @@ export function createDesktopToys(): DesktopToys {
   return {
     mount(container) {
       syncCanvasSize();
+      yarn3D.mount(container);
       container.appendChild(canvas);
     },
     resize(w, h) {
       width = Math.max(1, w);
       height = Math.max(1, h);
       syncCanvasSize();
+      yarn3D.resize(width, height);
     },
-    onCatBat(x, y, dirX = 1) {
+    onCatBat(x, y, dirX = 1, dirY = 0) {
       if (activeKind === 'yarn') {
-        yarnVz = 260 + Math.random() * 160;
-        yarnSquash = 0.25;
+        yarnPhysics.onCatBat(dirX, dirY, lastYarnRadius);
         spawnSparks(x, y, 9, '#FFB899', 260);
       } else if (activeKind === 'feather') {
         wandTip.vx += (dirX || 1) * 460;
@@ -587,11 +570,14 @@ export function createDesktopToys(): DesktopToys {
       wandTip.vy -= 120;
       spawnSparks(x, y, 5, '#FFE8BD', 150);
     },
-    render(dt, toy, cursor, petPos, enabled) {
+    render(dt, toy, cursor, petPos, enabled, options) {
       const safeDt = Math.max(0.004, Math.min(0.06, dt || 1 / 60));
       time += safeDt;
 
       const wantDraw = enabled && toy && (toy.kind === 'feather' || toy.kind === 'yarn' || toy.kind === 'laser');
+      if (!wantDraw || toy?.kind !== 'yarn') {
+        yarn3D.hide();
+      }
       if (!wantDraw && sparks.length === 0) {
         if (activeKind !== null) {
           activeKind = null;
@@ -625,13 +611,15 @@ export function createDesktopToys(): DesktopToys {
       dirty = true;
 
       if (wantDraw && toy) {
+        const catWidthPx = options?.catWidthPx ?? 240;
         if (toy.kind === 'feather') drawFoxtailWand(safeDt, toy, cursor, petPos);
-        else if (toy.kind === 'yarn') drawYarnBall(safeDt, toy, cursor);
+        else if (toy.kind === 'yarn') drawYarnBall(safeDt, toy, cursor, petPos, catWidthPx, options?.aim ?? null);
         else if (toy.kind === 'laser') drawLaserDot(safeDt, toy);
       }
       stepSparks(safeDt);
     },
     dispose() {
+      yarn3D.dispose();
       canvas.remove();
     },
   };

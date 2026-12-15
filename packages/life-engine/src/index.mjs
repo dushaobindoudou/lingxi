@@ -1126,6 +1126,23 @@ export function createLifeEngine(config = {}) {
         toy.velocity = { x: 0, y: 0 };
         swatLaunchAt = now + cfg.toySwatWindupMs;
       }
+    } else if (touching() && toy.kind === 'yarn' && isFinitePoint(contact?.contactPosition)) {
+      // Prevent a thrown yarn ball from clipping straight through the cat's body during bat cooldown.
+      toy.position = { ...contact.contactPosition };
+      const nx = toy.position.x - position.x;
+      const ny = toy.position.y - position.y;
+      const nd = Math.hypot(nx, ny);
+      if (nd > 1e-4) {
+        const ux = nx / nd;
+        const uy = ny / nd;
+        const vn = toy.velocity.x * ux + toy.velocity.y * uy;
+        if (vn < 0) {
+          toy.velocity = {
+            x: (toy.velocity.x - 1.55 * vn * ux) * 0.72,
+            y: (toy.velocity.y - 1.55 * vn * uy) * 0.72,
+          };
+        }
+      }
     }
   }
 
@@ -1454,6 +1471,21 @@ export function createLifeEngine(config = {}) {
   function setPace(multiplier) {
     if (typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 0) {
       cfg.speed = baseSpeed * Math.min(4, multiplier);
+    }
+  }
+
+  /**
+   * Adjust how long the cat rests between autonomous trips (ms). Driven by the user's
+   * behavior preset (quiet / balanced / lively) so a quiet cat stays peacefully settled.
+   * @param {number} minMs
+   * @param {number} maxMs
+   */
+  function setIdleRange(minMs, maxMs) {
+    if (
+      typeof minMs === 'number' && Number.isFinite(minMs) && minMs >= 100
+      && typeof maxMs === 'number' && Number.isFinite(maxMs) && maxMs >= minMs
+    ) {
+      cfg.idleDurationMsRange = [minMs, maxMs];
     }
   }
 
@@ -1954,6 +1986,7 @@ export function createLifeEngine(config = {}) {
     setInteractionMode,
     setPersonality,
     setAvoidRadius,
+    setIdleRange,
     setPace,
     setNaturalWander,
     setSprintPace,

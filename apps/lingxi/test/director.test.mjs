@@ -79,3 +79,51 @@ test('a jump asked for by name still plays - the toy reactions and agents depend
     assert.equal(director.currentAction?.id, id);
   }
 });
+
+test('post-arrival settle grace keeps a freshly stopped cat calm before starting idle actions', () => {
+  withSeed(11, () => {
+    const director = createDirector(nodeIds);
+    // Walk for 10 seconds so any old walk-accumulated timer would have expired immediately upon stopping
+    for (let t = 0; t < 10; t += 0.1) director.update(0.1, 'wander', true);
+    // Stop and enter idle: for the first 2.4s the cat must NOT rush into a new idle clip!
+    for (let t = 0; t < 2.4; t += 0.1) {
+      director.update(0.1, 'idle', false);
+      if (director.activePriority === 'idle') {
+        assert.fail(`idle action ${director.currentAction?.id} fired too early at t=${t.toFixed(1)}s after stopping`);
+      }
+    }
+  });
+});
+
+test('priority queue plays multi-step sequences with pauses and respects priority preemption', () => {
+  const director = createDirector(nodeIds);
+  assert.equal(
+    director.enqueue(
+      [
+        { id: 'lick-paw', pauseAfterSec: 1.0 },
+        { id: 'wash-face', pauseAfterSec: 0.5 },
+      ],
+      'idle',
+    ),
+    true,
+  );
+  assert.equal(director.currentAction?.id, 'lick-paw');
+  assert.equal(director.activePriority, 'idle');
+  assert.equal(director.queueLength, 1);
+
+  // Lower-priority 'ambient' clip must NOT preempt an active 'idle' sequence
+  assert.equal(director.play('tail-tip', 'ambient'), false);
+  assert.equal(director.currentAction?.id, 'lick-paw');
+
+  // Advance through first step + breathing pause -> second step starts automatically!
+  const firstDur = director.currentAction.duration;
+  for (let t = 0; t < firstDur + 0.15; t += 0.1) director.update(0.1, 'idle', false);
+  assert.equal(director.currentAction, null, 'should pause calmly between queued sequence steps');
+  for (let t = 0; t < 1.1; t += 0.1) director.update(0.1, 'idle', false);
+  assert.equal(director.currentAction?.id, 'wash-face');
+
+  // Higher-priority 'command' immediately preempts 'idle'
+  assert.equal(director.play('paw-wave', 'command'), true);
+  assert.equal(director.currentAction?.id, 'paw-wave');
+  assert.equal(director.activePriority, 'command');
+});

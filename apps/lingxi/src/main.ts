@@ -25,6 +25,7 @@ import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx, type BubbleAttribution } from './fx/stage-fx.ts';
 import { createDesktopToys } from './fx/desktop-toys.ts';
+import { yarnBallRadiusForWidth } from './kitten-toy-contact.ts';
 import { resolveActionAlias } from './anim/action-aliases.ts';
 import { agentLook } from './ui/icons.ts';
 import { createPerformanceGate } from './fx/performance-gate.ts';
@@ -133,6 +134,68 @@ async function main() {
     void emit('kitten-error', '绒毛 3D 奶猫加载失败，已自动切回方块猫。请检查本地模型包与 Chrome 的 WebGPU 支持。');
     applyRenderStyle(next);
   }
+  let styleMorphEl: HTMLDivElement | null = null;
+  function setStyleMorphOverlay(active: boolean) {
+    if (!active) {
+      if (styleMorphEl) styleMorphEl.hidden = true;
+      return;
+    }
+    if (!styleMorphEl) {
+      if (!document.getElementById('lingxi-style-morph-css')) {
+        const s = document.createElement('style');
+        s.id = 'lingxi-style-morph-css';
+        s.textContent = `
+          .lx-style-morph {
+            position: fixed; left: 0; top: 0; z-index: 9505; pointer-events: none;
+            width: 72px; height: 72px; box-sizing: border-box;
+          }
+          .lx-style-morph * { box-sizing: border-box; }
+          .lx-style-morph[hidden] { display: none; }
+          .lx-style-morph .ring {
+            position: absolute; left: 50%; top: 50%; width: 56px; height: 56px;
+            margin-left: -28px; margin-top: -28px; display: block;
+            animation: lx-sm-spin 1.1s cubic-bezier(.45,.08,.55,.92) infinite;
+          }
+          .lx-style-morph .badge {
+            position: absolute; left: 50%; top: 50%; width: 34px; height: 34px;
+            margin-left: -17px; margin-top: -17px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(255,250,243,.94); border: 1.5px solid rgba(214,134,72,.42);
+            box-shadow: 0 6px 20px rgba(138,72,32,.22); color: #D0783E;
+            animation: lx-sm-pop 1.1s ease-in-out infinite;
+          }
+          .lx-style-morph .badge svg { display: block; }
+          @keyframes lx-sm-spin { to { transform: rotate(360deg); } }
+          @keyframes lx-sm-pop { 0%,100% { transform: scale(.92); } 50% { transform: scale(1.06); } }
+        `;
+        document.head.appendChild(s);
+      }
+      styleMorphEl = document.createElement('div');
+      styleMorphEl.className = 'lx-style-morph';
+      styleMorphEl.innerHTML = `
+        <svg class="ring" viewBox="0 0 56 56" fill="none">
+          <circle cx="28" cy="28" r="24" stroke="rgba(232,146,84,0.22)" stroke-width="2.5"/>
+          <path d="M28 4 A24 24 0 0 1 50.5 19.5" stroke="#E08242" stroke-width="2.8" stroke-linecap="round"/>
+          <path d="M28 52 A24 24 0 0 1 7.2 39.8" stroke="#F4B66E" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <span class="badge">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor">
+            <path d="M6.4 9.5 7.5 5.2l3.1 2.3h2.8l3.1-2.3 1.1 4.3a5.4 5.4 0 0 1-1.1 7.2 6.8 6.8 0 0 1-9 0 5.4 5.4 0 0 1-1.1-7.2Z"/>
+            <circle cx="9.6" cy="12.6" r="1.05" fill="#FFF9F2"/>
+            <circle cx="14.4" cy="12.6" r="1.05" fill="#FFF9F2"/>
+            <path d="M11.2 14.7q.8.7 1.6 0" stroke="#FFF9F2" stroke-width="1.2" stroke-linecap="round" fill="none"/>
+          </svg>
+        </span>
+      `;
+      document.body.appendChild(styleMorphEl);
+    }
+    const anchor = renderer.headScreenPoint?.() ?? { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+    const cx = Math.max(56, Math.min(window.innerWidth - 56, anchor.x));
+    const cy = Math.max(56, Math.min(window.innerHeight - 56, anchor.y + 18));
+    styleMorphEl.style.transform = `translate(${Math.round(cx)}px,${Math.round(cy)}px) translate(-50%,-50%)`;
+    styleMorphEl.hidden = false;
+  }
+
   function applyRenderStyle(style: string | undefined): void {
     const saved = parseRenderStyle(style);
     originalStyle ??= saved;
@@ -141,7 +204,9 @@ async function main() {
     try { localStorage.setItem(LAUNCH_STYLE_KEY, saved); } catch { /* storage optional */ }
     void invoke('debug_log', { message: `[style] requested ${style} -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
     if (wanted === renderer.requestedStyle) return;
+    if (wanted === 'kitten') setStyleMorphOverlay(true);
     void renderer.switchStyle(wanted).then((result) => {
+      setStyleMorphOverlay(false);
       // Not dlog (dev only): a style that fails to load in the shipped app must leave a trace.
       void invoke('debug_log', { message: `render style ${wanted}: ${JSON.stringify(result)}` }).catch(() => {});
       if (wanted === 'kitten' && result.error && renderer.requestedStyle===renderer.activeStyle) {
@@ -264,6 +329,12 @@ async function main() {
   // whoever ports it has the reasoning next to the numbers: the taskbar is usually along the
   // bottom (often with the clock and tray at bottom-right), and the window controls are at the
   // TOP RIGHT - so the bottom becomes the worst edge and the worst corner moves to top-right.
+  function applyBehaviorPresetIdleRange(preset?: string) {
+    if (preset === 'quiet') engine.setIdleRange(12000, 26000);
+    else if (preset === 'lively') engine.setIdleRange(4500, 10000);
+    else engine.setIdleRange(7500, 17000);
+  }
+  applyBehaviorPresetIdleRange('balanced');
   const isWindows = navigator.userAgent.includes('Windows');
   engine.setEdgePreference(
     isWindows
@@ -318,6 +389,7 @@ async function main() {
     mode: string;
     catName: string;
     activeAgent: string;
+    behaviorPreset?: string;
     avoidRadius: number;
     skin: string;
     accessory?: string;
@@ -374,6 +446,7 @@ async function main() {
     // In fluffy Live2D mode, let the user move their cursor right onto the kitten to pet it anytime
     // instead of making the kitten flee from your hand!
     engine.setAvoidRadius(stationary(renderer.requestedStyle) ? 0 : status.avoidRadius);
+    applyBehaviorPresetIdleRange(status.behaviorPreset);
     // Reconciled here rather than only on the broadcast, for the same reason as everything
     // else in this function: an event can be dropped while the webview is suspended, and the
     // Rust side is the one that persists the truth.
@@ -406,6 +479,7 @@ async function main() {
   // control that changes live behavior instead of only persisting a label.
   void listen<{ preset: string; avoidRadius: number }>('set-behavior-preset', (event) => {
     engine.setAvoidRadius(event.payload.avoidRadius);
+    applyBehaviorPresetIdleRange(event.payload.preset);
   });
   // The five trait sliders. These used to be persisted and broadcast and nothing more - the
   // management window said so in as many words ("行为引擎本身还没有消费它们"). The engine now
@@ -593,28 +667,68 @@ async function main() {
 
   // 外观: theme ("主题"/皮肤) and viewing angle ("视角"). Both are live - the renderer
   // rebuilds/eases rather than requiring a restart - and both are persisted on the Rust side,
+  let modelLoadingLocked = false;
+  let switchLockUntil = 0;
+
+  function lockForAppearanceSwitch(durationMs: number, isModelLoad = false) {
+    const now = performance.now();
+    if (dragActive) {
+      engine.endDrag(now);
+      dragActive = false;
+      isMouseDown = false;
+    }
+    engine.clearIntent();
+    engine.hold(durationMs, now, true);
+    switchLockUntil = Math.max(switchLockUntil, now + durationMs);
+    if (isModelLoad) modelLoadingLocked = true;
+  }
+
+  void listen<{ model: string; loading: boolean }>('kitten-model-loading', (event) => {
+    const now = performance.now();
+    if (event.payload.loading) {
+      modelLoadingLocked = true;
+      engine.clearIntent();
+      engine.hold(16000, now, true);
+      switchLockUntil = Math.max(switchLockUntil, now + 16000);
+    } else {
+      modelLoadingLocked = false;
+      // Keep a calm 1.5s showcase pause right after the new model appears so it doesn't bolt away!
+      switchLockUntil = now + 1500;
+      engine.hold(1500, now, true);
+    }
+  });
+
   // so these listeners also cover the startup restore broadcast.
   void listen<string>('set-skin', (event) => {
     currentSkinId = event.payload;
+    lockForAppearanceSwitch(2400, false);
     renderer.setSkin?.(event.payload);
     syncMargins();
   });
   void listen<string>('set-kitten-model', (event) => {
-    currentKittenModel = normalizeKittenModel(event.payload);
+    const next = normalizeKittenModel(event.payload);
+    if (next !== currentKittenModel) lockForAppearanceSwitch(16000, true);
+    currentKittenModel = next;
     renderer.setKittenModel?.(currentKittenModel);
     syncMargins();
   });
   void listen<string>('set-kitten-coat', (event) => {
-    currentKittenCoat = normalizeKittenCoat(event.payload);
+    const next = normalizeKittenCoat(event.payload);
+    if (next !== currentKittenCoat) lockForAppearanceSwitch(2600, false);
+    currentKittenCoat = next;
     renderer.setKittenCoat?.(currentKittenCoat);
   });
   void listen<string>('set-accessory', (event) => {
     currentAccessoryId = normalizeAccessoryId(event.payload);
+    lockForAppearanceSwitch(2000, false);
     renderer.setAccessory?.(currentAccessoryId);
     syncMargins();
   });
   void listen<boolean>('input-avoidance-enabled', event => { inputAvoidanceEnabled = event.payload; });
-  void listen<string>('set-render-style', (event) => applyRenderStyle(event.payload));
+  void listen<string>('set-render-style', (event) => {
+    lockForAppearanceSwitch(event.payload === 'kitten' ? 16000 : 2500, event.payload === 'kitten');
+    applyRenderStyle(event.payload);
+  });
   void listen<VoiceSettings>('set-voice', (event) => {
     currentVoiceSettings = { ...event.payload };
     voice.set(event.payload);
@@ -812,7 +926,7 @@ async function main() {
       fx.treats(head.x, head.y, 8);
       fx.hearts(head.x, head.y, 4);
     }
-    voice.meow();
+    voice.meow(Math.random() < 0.5 ? 'nya' : 'long_coax');
     voice.sound('sparkle');
     lastTreatLine = pickTreatLine(lastTreatLine);
     fx.say(lastTreatLine, 2800, null);
@@ -837,6 +951,7 @@ async function main() {
     if (action === 'kitten-coat') {
       const next = nextKittenCoat(currentKittenCoat);
       currentKittenCoat = next;
+      lockForAppearanceSwitch(2600, false);
       renderer.setKittenCoat?.(next);
       void invoke('set_kitten_coat', { coat: next }).catch(() => {});
       const spec = KITTEN_COATS.find((item) => item.id === next);
@@ -846,6 +961,7 @@ async function main() {
     if (action === 'kitten-model') {
       const next = nextKittenModel(currentKittenModel);
       currentKittenModel = next;
+      lockForAppearanceSwitch(16000, true);
       renderer.setKittenModel?.(next);
       void invoke('set_kitten_model', { model: next }).catch(() => {});
       const spec = KITTEN_MODELS.find((item) => item.id === next);
@@ -1005,6 +1121,8 @@ async function main() {
       return;
     }
     if (!isCaptured || !cursor) return;
+    // Lock interaction while switching 3D model from management box or quick menu so it stays pinned in place.
+    if (modelLoadingLocked) return;
     // Global 3D foxtail wand in kitten mode: clicking flicks the wand & stimulates CatToyGame!
     if (renderer.activeStyle === 'kitten' && engine.toy?.kind === 'feather') {
       markInteresting();
@@ -1066,7 +1184,7 @@ async function main() {
     const head = renderer.headScreenPoint?.();
     if (head) fx.hearts(head.x, head.y, 6);
     lastAffectionLine = pickAffectionLine(lastAffectionLine);
-    voice.meow();
+    voice.meow(Math.random() < 0.5 ? 'purr_meow' : 'tender');
     fx.say(lastAffectionLine, 2100, null);
     lastTapBubbleAt = performance.now();
     bumpCompanionStats({ pets: 1 });
@@ -1104,7 +1222,7 @@ async function main() {
         renderer.playAction?.('pet-head');
         renderer.playExpression?.('开心', 2200);
         fx.hearts(head.x, head.y, 3);
-        voice.meow();
+        voice.meow(Math.random() < 0.5 ? 'trill' : 'tiny_peep');
         if (canTalk) {
           const lines = ['呼噜呼噜～', '摸摸头最舒服啦～', '喵～我在呢'];
           fx.say(lines[Math.floor(Math.random() * lines.length)], 1900, null);
@@ -1301,7 +1419,12 @@ async function main() {
         renderer.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 }));
       engine.setNaturalWander(renderer.activeStyle === 'kitten');
       engine.setSprintPace(renderer.sprintPace?.() ?? null);
-      const snapshot = engine.tick(now, cursor, pointerOnPet);
+      // Lock cat completely in place while switching model or showcasing fresh coat/style from the box!
+      const switchLocked = modelLoadingLocked || now < switchLockUntil;
+      if (switchLocked) {
+        engine.hold(modelLoadingLocked ? 2000 : Math.max(200, switchLockUntil - now), now, true);
+      }
+      const snapshot = engine.tick(now, switchLocked ? null : cursor, switchLocked ? false : pointerOnPet);
       const yieldingToInput = snapshot.inputAvoidance.overlapping;
       if (yieldingToInput) performances.stop();
       // Clear the text immediately while the cat quietly walks out. In fluffy mode the kitten
@@ -1333,17 +1456,24 @@ async function main() {
         deltaSeconds,
         cursor,
       );
-      // Render full-desktop physical toys (global foxtail wand, 2.5D bouncing yarn ball, optical laser)
+      // Render full-desktop physical toys (global foxtail wand, true 3D wool yarn ball scaled with cat, optical laser)
+      const liveCatWidthPx = (renderer.screenExtent?.().halfWidth ?? 168) / 0.36;
       desktopToys.render(
         deltaSeconds,
         snapshot.toy as Parameters<typeof desktopToys.render>[1],
         cursor,
         snapshot.position,
         renderer.activeStyle === 'kitten' && !yieldingToInput,
+        { catWidthPx: liveCatWidthPx, aim },
       );
       const clip = renderer.playingAction?.id;
-      if (clip==='meow' && lastVoicedClip!==clip) voice.meow();
-      lastVoicedClip=clip;
+      if (clip && lastVoicedClip !== clip) {
+        if (clip === 'meow') voice.meow();
+        else if (clip === 'greeting' || clip === 'head-bump') voice.meow('trill');
+        else if ((clip === 'hop-catch' || clip === 'pounce') && Math.random() < 0.5) voice.meow('chirp');
+        else if (clip === 'startle' && Math.random() < 0.45) voice.meow('grumble');
+      }
+      lastVoicedClip = clip;
       const affection = petting.tick(cursor, touched, now);
       // purring while a hand is on it, and a little after
       if (affection || strokedInPassing) lastPurrAt = now;
@@ -1351,16 +1481,23 @@ async function main() {
       // the paw lands on the toy a beat after the swat starts (life-engine toySwatWindupMs)
       if ((snapshot as { batted?: boolean }).batted) {
         const toyAtBat = snapshot.toy;
-        const dirX = toyAtBat ? Math.sign(toyAtBat.position.x - snapshot.position.x) || 1 : 1;
+        const dirX = toyAtBat ? toyAtBat.position.x - snapshot.position.x : 1;
+        const dirY = toyAtBat ? toyAtBat.position.y - snapshot.position.y : 0;
         setTimeout(() => {
           voice.tap();
-          if (toyAtBat) desktopToys.onCatBat(toyAtBat.position.x, toyAtBat.position.y, dirX);
-        }, 160);
+          if (toyAtBat) desktopToys.onCatBat(toyAtBat.position.x, toyAtBat.position.y, dirX, dirY);
+        }, 170);
         if (toyAtBat?.kind === 'laser') {
           renderer.playAction?.('pounce');
-          setTimeout(() => renderer.playExpression?.('疑惑', 1800), 650);
+          engine.hold(560, now, true);
+          setTimeout(() => renderer.playExpression?.('疑惑', 1800), 620);
+        } else if (toyAtBat?.kind === 'feather') {
+          renderer.playAction?.('hop-catch');
+          renderer.playExpression?.('开心', 1400);
+          engine.hold(500, now, true);
         } else if (toyAtBat?.kind === 'yarn') {
           renderer.playAction?.('toy-swat');
+          renderer.playExpression?.('好奇', 1100);
         }
       }
       if (affection) {
@@ -1517,7 +1654,10 @@ async function main() {
         // click-through over it as well - otherwise the mousedown that picks the ball up never
         // reaches this webview at all.
         const toy = snapshot.toy;
-        overToy = toy?.kind === 'yarn' && Math.hypot(toy.position.x - cursor.x, toy.position.y - cursor.y) < TOY_GRAB_RADIUS_PX;
+        const toyGrabRadius = renderer.activeStyle === 'kitten'
+          ? Math.max(30, yarnBallRadiusForWidth(liveCatWidthPx) * 2.2)
+          : TOY_GRAB_RADIUS_PX;
+        overToy = toy?.kind === 'yarn' && Math.hypot(toy.position.x - cursor.x, toy.position.y - cursor.y) < toyGrabRadius;
         const overQuickMenu = quickMenu.containsPoint(cursor);
         const shouldCapture = quickMenu.isOpen || (!yieldingToInput && (hit || overToy || isMouseDown || isChargingToy || petting.pressed || overQuickMenu));
         if (shouldCapture !== isCaptured) {

@@ -1283,8 +1283,9 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
         toy?: { kind: string; position: { x: number; y: number }; hand?: { x: number; y: number }; velocity: { x: number; y: number }; charge?: number } | null;
       }).toy ?? null;
 
-      if (options.driveKitten && !toyState && !toyProp) {
-        // In WebGPU kitten mode with no active toy, skip Three.js shadow/facing/WebGL draw completely.
+      if (options.driveKitten) {
+        // In WebGPU kitten mode, kitten-renderer + desktop-toys own all visuals (including 3D toys),
+        // so skip hidden Three.js scene/toy/WebGL work completely every frame!
         options.driveKitten(frame, walkAmount > 0.15, {
           walkAmount,
           gaitCycles: gaitPhase,
@@ -1421,12 +1422,6 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       const yawRate = deltaSeconds > 0
         ? Math.atan2(Math.sin(bodyYaw - previousBodyYaw), Math.cos(bodyYaw - previousBodyYaw)) / deltaSeconds
         : 0;
-      options.driveKitten?.(frame, walkAmount > 0.15, {
-        walkAmount,
-        gaitCycles: gaitPhase,
-        speed,
-        turnRate: yawRate,
-      });
       bodyFlex.update(
         rig,
         yawRate,
@@ -1489,13 +1484,6 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       // context throws or silently no-ops depending on the browser, and neither is better
       // than skipping.
       if (contextLost) return;
-      if (options.driveKitten) {
-        // All physical toys (global foxtail wand, 2.5D yarn ball, optical laser) render on the
-        // full-desktop Retina overlay in kitten mode, so keep the Three.js canvas hidden.
-        renderer.domElement.hidden = true;
-        renderer.domElement.style.display = 'none';
-        return;
-      }
       if (fitCanvas) {
         fitCanvasToFrame();
         renderer.render(scene, camera);
@@ -1503,7 +1491,6 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       } else {
         renderer.render(scene, camera);
       }
-      if (options.driveKitten) rig.root.visible = true;
     },
 
     pettingHitTest(point, exposed) {

@@ -330,7 +330,9 @@ impl Session {
             .take(2_000_000)
             .read_to_end(&mut data)
             .map_err(|e| e.to_string())?;
-        if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.len() >= 2_000_000 {
+        let is_png = data.starts_with(b"\x89PNG\r\n\x1a\n");
+        let is_webp = data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP";
+        if (!is_png && !is_webp) || data.len() >= 2_000_000 {
             return Err(format!(
                 "奶猫渲染失败 {}",
                 String::from_utf8_lossy(&data[..data.len().min(180)])

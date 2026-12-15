@@ -80,6 +80,19 @@ export function packedLine(voice: string, text: string): string | null {
   return PACKED[voice]?.has(key) ? `voice/${voice}/${key}.mp3` : null;
 }
 
+/** Expressive multi-formant cat vocalization styles (synthesized cleanly via WebAudio). */
+export const MEOW_STYLES = [
+  'tender',     // 温柔撒娇「咪呜～」
+  'trill',      // 好奇问号「嗯噜？」
+  'nya',        // 元气轻叫「喵～」
+  'chirp',      // 兴奋小啾「啾咪！」
+  'long_coax',  // 拖长撒娇「喵——呜～」
+  'tiny_peep',  // 奶猫小声「咪！」
+  'purr_meow',  // 呼噜夹喵「呼噜喵～」
+  'grumble',    // 轻哼傲娇「唔喵」
+] as const;
+export type MeowStyle = (typeof MEOW_STYLES)[number];
+
 /** The sounds of the set pieces and of play (voice.ts makes each one; nothing is a file). */
 export type SoundName =
   | 'meow' | 'whoosh' | 'tap' | 'hiss' | 'swipe' | 'patter' | 'sparkle' | 'trickle' | 'fart' | 'plop' | 'scratch';
@@ -97,7 +110,8 @@ export interface Voice {
   stop(): void;
   /** Hidden, or nobody can see the screen: silent, and anything playing stops. */
   setMuted(muted: boolean): void;
-  meow(): void;
+  /** Play a natural multi-formant cat meow; picks a fresh varied voice unless `style` is given. */
+  meow(style?: MeowStyle): void;
   /** Purr while petted; off eases out. */
   purr(on: boolean): void;
   /** The rush of air of a pounce or a jump. */
@@ -223,8 +237,129 @@ export function createVoice(deps: {
 
   let purring: { stop(): void } | null = null;
   let vocal: { startAt: number; durationMs: number; peak: number } | null = null;
+  let lastMeowStyle: MeowStyle | null = null;
   function markVocal(durationSec: number, peak = 1) {
     vocal = { startAt: performance.now(), durationMs: Math.max(120, durationSec * 1000), peak };
+  }
+
+  /** Synthesize one expressive multi-formant feline syllable (dual vocal-tract F1/F2 formants + glottal warmth + breath). */
+  function synthMeowSyllable(
+    startOffset: number,
+    spec: {
+      dur: number;
+      baseHz: number;
+      pitchPoints: readonly [number, number][]; // [normalizedTime, multiplier]
+      f1: [number, number, number];             // [startHz, midHz, endHz]
+      f2: [number, number, number];             // [startHz, midHz, endHz]
+      vibHz: number;
+      vibDepth: number;
+      amHz?: number;
+      amDepth?: number;
+      harmMix: number;
+      gain: number;
+      breath: number;
+    },
+  ) {
+    const { ctx, out, noise: buffer } = audioContext();
+    const t = ctx.currentTime + startOffset;
+    const len = spec.dur;
+
+    // Warm glottal source: triangle fundamental + mellow sawtooth harmonics
+    const core = ctx.createOscillator();
+    core.type = 'triangle';
+    const harm = ctx.createOscillator();
+    harm.type = 'sawtooth';
+    const harmGain = ctx.createGain();
+    harmGain.gain.value = spec.harmMix;
+
+    const applyPitch = (osc: OscillatorNode) => {
+      osc.frequency.setValueAtTime(spec.baseHz * spec.pitchPoints[0][1], t);
+      for (let i = 1; i < spec.pitchPoints.length; i++) {
+        const [u, mult] = spec.pitchPoints[i];
+        osc.frequency.exponentialRampToValueAtTime(Math.max(80, spec.baseHz * mult), t + len * u);
+      }
+    };
+    applyPitch(core);
+    applyPitch(harm);
+
+    // Organic throat vibrato / purr-trill pitch modulation
+    const vibrato = ctx.createOscillator();
+    const vibDepth = ctx.createGain();
+    vibrato.frequency.value = spec.vibHz;
+    vibDepth.gain.value = spec.baseHz * spec.vibDepth;
+    vibrato.connect(vibDepth);
+    vibDepth.connect(core.frequency);
+    vibDepth.connect(harm.frequency);
+
+    const srcMix = ctx.createGain();
+    srcMix.gain.value = 1;
+    core.connect(srcMix);
+    harm.connect(harmGain).connect(srcMix);
+
+    // Dual parallel vocal-tract formants (F1 chest/throat + F2 mouth vowel sweep "m-i-a-o-u")
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass'; f1.Q.value = 2.6;
+    f1.frequency.setValueAtTime(spec.f1[0], t);
+    f1.frequency.exponentialRampToValueAtTime(spec.f1[1], t + len * 0.45);
+    f1.frequency.exponentialRampToValueAtTime(spec.f1[2], t + len);
+    const f1Gain = ctx.createGain(); f1Gain.gain.value = 0.72;
+
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass'; f2.Q.value = 3.1;
+    f2.frequency.setValueAtTime(spec.f2[0], t);
+    f2.frequency.exponentialRampToValueAtTime(spec.f2[1], t + len * 0.42);
+    f2.frequency.exponentialRampToValueAtTime(spec.f2[2], t + len);
+    const f2Gain = ctx.createGain(); f2Gain.gain.value = 0.52;
+
+    const body = ctx.createBiquadFilter();
+    body.type = 'lowpass';
+    body.frequency.value = 3200;
+
+    const level = ctx.createGain();
+    level.gain.setValueAtTime(0.0001, t);
+    level.gain.linearRampToValueAtTime(spec.gain, t + Math.min(0.055, len * 0.16));
+    level.gain.setValueAtTime(spec.gain * 0.92, t + len * 0.56);
+    level.gain.exponentialRampToValueAtTime(0.0008, t + len);
+
+    srcMix.connect(f1).connect(f1Gain).connect(body);
+    srcMix.connect(f2).connect(f2Gain).connect(body);
+
+    // Optional trill/purr amplitude modulation (gives real "mrrp!" / "purr-meow" throat roll)
+    const nodes: AudioScheduledSourceNode[] = [core, harm, vibrato];
+    if (spec.amHz && spec.amDepth) {
+      const amGate = ctx.createGain();
+      amGate.gain.value = 1 - spec.amDepth * 0.5;
+      const amOsc = ctx.createOscillator();
+      amOsc.type = 'sine';
+      amOsc.frequency.value = spec.amHz;
+      const amDepthGain = ctx.createGain();
+      amDepthGain.gain.value = spec.amDepth * 0.5;
+      amOsc.connect(amDepthGain).connect(amGate.gain);
+      body.connect(amGate).connect(level).connect(out);
+      nodes.push(amOsc);
+    } else {
+      body.connect(level).connect(out);
+    }
+
+    // Soft airy breathiness at syllable onset
+    if (spec.breath > 0) {
+      const air = noiseSource(ctx, buffer);
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = 'bandpass';
+      airFilter.frequency.value = 2500;
+      airFilter.Q.value = 1.4;
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0, t);
+      airGain.gain.linearRampToValueAtTime(spec.breath, t + 0.035);
+      airGain.gain.exponentialRampToValueAtTime(0.0005, t + len * 0.68);
+      air.connect(airFilter).connect(airGain).connect(out);
+      nodes.push(air);
+    }
+
+    for (const n of nodes) {
+      n.start(t);
+      n.stop(t + len + 0.05);
+    }
   }
 
   /** Filtered noise under an envelope: [seconds, level] points from `at`, the shape of most of these sounds. */
@@ -352,81 +487,185 @@ export function createVoice(deps: {
       SOUNDS[name](Math.max(100, Math.min(8000, durationMs)));
     },
 
-    meow() {
+    meow(requestedStyle?: MeowStyle) {
       if (!soundOn()) return;
-      // Soft, natural baby-kitten vocalizations: alternates gently among a tender "mew~",
-      // a curious rising "mrrp?", and a happy short "nya~" - warm triangle+formant voice, never harsh.
-      const { ctx, out, noise: buffer } = audioContext();
-      const t = ctx.currentTime;
-      const variant = Math.floor(Math.random() * 3);
-      const length = variant === 1 ? 0.34 : variant === 2 ? 0.42 : 0.54;
-      markVocal(length, variant === 1 ? 0.72 : 0.95);
-      const base = variant === 1 ? 660 + Math.random() * 90 : 590 + Math.random() * 110;
+      let style: MeowStyle;
+      if (requestedStyle && MEOW_STYLES.includes(requestedStyle)) {
+        style = requestedStyle;
+      } else {
+        const pool = MEOW_STYLES.filter((s) => s !== lastMeowStyle);
+        style = pool[Math.floor(Math.random() * pool.length)];
+      }
+      lastMeowStyle = style;
+      // Subtle per-call pitch & tempo humanization so no two meows sound identical
+      const jitter = 0.94 + Math.random() * 0.13;
 
-      // Blend warm triangle core + gentle sawtooth harmonics for real vocal-tract softness
-      const core = ctx.createOscillator();
-      core.type = 'triangle';
-      const harm = ctx.createOscillator();
-      harm.type = 'sawtooth';
-      const harmGain = ctx.createGain();
-      harmGain.gain.value = 0.24;
-
-      const setPitchCurve = (osc: OscillatorNode) => {
-        osc.frequency.setValueAtTime(base, t);
-        if (variant === 1) {
-          // Curious rising trill "mrrp?"
-          osc.frequency.exponentialRampToValueAtTime(base * 1.48, t + length * 0.78);
-          osc.frequency.exponentialRampToValueAtTime(base * 1.32, t + length);
-        } else if (variant === 2) {
-          // Playful short "nya~"
-          osc.frequency.exponentialRampToValueAtTime(base * 1.38, t + length * 0.28);
-          osc.frequency.exponentialRampToValueAtTime(base * 0.92, t + length);
-        } else {
-          // Tender baby kitten "mew~"
-          osc.frequency.exponentialRampToValueAtTime(base * 1.42, t + length * 0.32);
-          osc.frequency.exponentialRampToValueAtTime(base * 0.86, t + length);
+      switch (style) {
+        case 'trill': {
+          // Curious rising closed-mouth greeting trill "嗯噜？"
+          const dur = 0.34 * (0.94 + Math.random() * 0.14);
+          markVocal(dur, 0.72);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 540 * jitter,
+            pitchPoints: [[0, 0.92], [0.45, 1.24], [0.84, 1.56], [1, 1.44]],
+            f1: [760, 1080, 920],
+            f2: [1650, 2150, 1820],
+            vibHz: 26,
+            vibDepth: 0.038,
+            amHz: 27,
+            amDepth: 0.36,
+            harmMix: 0.22,
+            gain: 0.27,
+            breath: 0.028,
+          });
+          break;
         }
-      };
-      setPitchCurve(core);
-      setPitchCurve(harm);
-
-      const vibrato = ctx.createOscillator(), depth = ctx.createGain();
-      vibrato.frequency.value = variant === 1 ? 22 : 7.5;
-      depth.gain.value = base * (variant === 1 ? 0.032 : 0.016);
-      vibrato.connect(depth);
-      depth.connect(core.frequency);
-      depth.connect(harm.frequency);
-
-      const mouth = ctx.createBiquadFilter();
-      mouth.type = 'bandpass'; mouth.Q.value = 2.2;
-      mouth.frequency.setValueAtTime(2100, t);
-      mouth.frequency.exponentialRampToValueAtTime(1250, t + length * 0.65);
-      mouth.frequency.exponentialRampToValueAtTime(920, t + length);
-
-      const body = ctx.createBiquadFilter();
-      body.type = 'lowpass'; body.frequency.value = 2600;
-
-      const level = ctx.createGain();
-      level.gain.setValueAtTime(0, t);
-      level.gain.linearRampToValueAtTime(0.28, t + 0.045);
-      level.gain.setValueAtTime(0.26, t + length * 0.52);
-      level.gain.exponentialRampToValueAtTime(0.001, t + length);
-
-      core.connect(mouth);
-      harm.connect(harmGain).connect(mouth);
-      mouth.connect(body).connect(level).connect(out);
-
-      // Tiny airy breathiness at attack so it feels organic
-      const air = noiseSource(ctx, buffer);
-      const airFilter = ctx.createBiquadFilter();
-      airFilter.type = 'bandpass'; airFilter.frequency.value = 2600; airFilter.Q.value = 1.4;
-      const airGain = ctx.createGain();
-      airGain.gain.setValueAtTime(0, t);
-      airGain.gain.linearRampToValueAtTime(0.035, t + 0.04);
-      airGain.gain.exponentialRampToValueAtTime(0.0005, t + length * 0.7);
-      air.connect(airFilter).connect(airGain).connect(out);
-
-      for (const n of [core, harm, vibrato, air]) { n.start(t); n.stop(t + length + 0.05); }
+        case 'nya': {
+          // Bright cheerful open-mouth "喵～"
+          const dur = 0.42 * (0.94 + Math.random() * 0.14);
+          markVocal(dur, 0.92);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 630 * jitter,
+            pitchPoints: [[0, 0.96], [0.28, 1.40], [0.68, 1.12], [1, 0.90]],
+            f1: [900, 1280, 820],
+            f2: [2250, 1650, 1180],
+            vibHz: 7.2,
+            vibDepth: 0.016,
+            harmMix: 0.26,
+            gain: 0.29,
+            breath: 0.035,
+          });
+          break;
+        }
+        case 'chirp': {
+          // Playful excited double bird-chirp "啾咪！"
+          const d1 = 0.15;
+          const d2 = 0.20;
+          markVocal(d1 + 0.06 + d2, 0.85);
+          synthMeowSyllable(0, {
+            dur: d1,
+            baseHz: 760 * jitter,
+            pitchPoints: [[0, 0.95], [0.65, 1.46], [1, 1.28]],
+            f1: [1050, 1380, 1120],
+            f2: [2400, 2750, 2100],
+            vibHz: 18,
+            vibDepth: 0.024,
+            harmMix: 0.18,
+            gain: 0.24,
+            breath: 0.025,
+          });
+          synthMeowSyllable(d1 + 0.065, {
+            dur: d2,
+            baseHz: 790 * jitter,
+            pitchPoints: [[0, 1.02], [0.42, 1.52], [1, 1.15]],
+            f1: [980, 1320, 900],
+            f2: [2350, 2550, 1650],
+            vibHz: 14,
+            vibDepth: 0.02,
+            harmMix: 0.2,
+            gain: 0.26,
+            breath: 0.026,
+          });
+          break;
+        }
+        case 'long_coax': {
+          // Affectionate drawn-out pleading "喵——呜～" with upward question tail
+          const dur = 0.72 * (0.94 + Math.random() * 0.12);
+          markVocal(dur, 0.98);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 575 * jitter,
+            pitchPoints: [[0, 0.92], [0.24, 1.38], [0.58, 1.10], [0.82, 0.96], [1, 1.14]],
+            f1: [860, 1220, 740],
+            f2: [2280, 1520, 1080],
+            vibHz: 6.4,
+            vibDepth: 0.020,
+            harmMix: 0.27,
+            gain: 0.30,
+            breath: 0.036,
+          });
+          break;
+        }
+        case 'tiny_peep': {
+          // Ultra-cute tiny baby-kitten squeak "咪！"
+          const dur = 0.22 * (0.92 + Math.random() * 0.16);
+          markVocal(dur, 0.78);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 860 * jitter,
+            pitchPoints: [[0, 0.98], [0.35, 1.36], [1, 1.06]],
+            f1: [1120, 1460, 1050],
+            f2: [2550, 2200, 1780],
+            vibHz: 9.0,
+            vibDepth: 0.015,
+            harmMix: 0.16,
+            gain: 0.24,
+            breath: 0.032,
+          });
+          break;
+        }
+        case 'purr_meow': {
+          // Velvety throat purr rolling directly into a soft happy meow "呼噜喵～"
+          const dur = 0.58 * (0.95 + Math.random() * 0.12);
+          markVocal(dur, 0.88);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 510 * jitter,
+            pitchPoints: [[0, 0.82], [0.32, 1.02], [0.64, 1.34], [1, 0.95]],
+            f1: [680, 1120, 790],
+            f2: [1520, 1980, 1160],
+            vibHz: 25,
+            vibDepth: 0.034,
+            amHz: 25.5,
+            amDepth: 0.42,
+            harmMix: 0.24,
+            gain: 0.28,
+            breath: 0.034,
+          });
+          break;
+        }
+        case 'grumble': {
+          // Low playful sassy pout "唔喵"
+          const dur = 0.36 * (0.94 + Math.random() * 0.12);
+          markVocal(dur, 0.86);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 445 * jitter,
+            pitchPoints: [[0, 1.08], [0.32, 1.18], [0.75, 0.86], [1, 0.78]],
+            f1: [720, 960, 660],
+            f2: [1750, 1340, 960],
+            vibHz: 31,
+            vibDepth: 0.042,
+            amHz: 30,
+            amDepth: 0.28,
+            harmMix: 0.34,
+            gain: 0.29,
+            breath: 0.042,
+          });
+          break;
+        }
+        case 'tender':
+        default: {
+          // Soft affectionate baby-kitten "咪呜～"
+          const dur = 0.54 * (0.94 + Math.random() * 0.14);
+          markVocal(dur, 0.94);
+          synthMeowSyllable(0, {
+            dur,
+            baseHz: 600 * jitter,
+            pitchPoints: [[0, 0.95], [0.32, 1.42], [0.72, 1.04], [1, 0.85]],
+            f1: [840, 1180, 720],
+            f2: [2200, 1480, 980],
+            vibHz: 7.4,
+            vibDepth: 0.017,
+            harmMix: 0.24,
+            gain: 0.28,
+            breath: 0.034,
+          });
+          break;
+        }
+      }
     },
 
     purr(on) {
