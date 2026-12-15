@@ -22,6 +22,8 @@ function machine() {
   const log = join(root, 'calls');
   for (const dir of [home, bin, apps]) mkdirSync(dir, { recursive: true });
   const exe = (path, body) => { writeFileSync(path, `#!/bin/bash\n${body}\n`); chmodSync(path, 0o755); };
+  // Exercise the real Mac-only path without needing a Mac or touching a real installation.
+  exe(join(bin, 'uname'), 'if [ "$1" = -s ]; then echo Darwin; else exec /usr/bin/uname "$@"; fi');
   // Each fake records how it was called; the host installers also write the mark a real one would.
   exe(join(bin, 'claude'), `echo "claude $*" >> '${log}'
 [ "$2" = install ] && mkdir -p "$HOME/.claude/plugins" && echo '{"plugins":{"lingxi@lingxi":[]}}' > "$HOME/.claude/plugins/installed_plugins.json"; exit 0`);
@@ -31,7 +33,7 @@ function machine() {
 case ${host} in cursor) mkdir -p "$HOME/.cursor"; echo '{"hooks":"lingxi"}' > "$HOME/.cursor/hooks.json" ;; esac`);
   }
   const env = {
-    PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8',
+    PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, LANG: 'C', LC_ALL: 'C',
     LINGXI_APPS_DIR: apps, LINGXI_SOURCE_DIR: src,
   };
   const run = (...args) => spawnSync('bash', [CLI, 'connect', ...args], { env, encoding: 'utf8', timeout: 20000 });
