@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -21,10 +22,10 @@ test('initialize reports the published package version rather than a stale proto
 });
 
 /** Feed raw lines to a fresh server process and collect every JSON frame it writes back. */
-function converse(lines) {
+function converse(lines, env = {}) {
   return new Promise((resolve, reject) => {
     // Never the real app: a test process must not open a window on the machine running it.
-    const child = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LINGXI_AUTOSTART: '0' } });
+    const child = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LINGXI_AUTOSTART: '0', ...env } });
     const frames = [];
     let buffered = '';
     const timer = setTimeout(() => {
@@ -104,4 +105,33 @@ test('unknown notifications get no reply; tools/list still works end to end', as
   assert.equal(frames[0].id, 9);
   assert.ok(Array.isArray(frames[0].result?.tools));
   assert.equal(frames[0].result.tools.length, 14);
+});
+
+test('lingxi_act sends a move-only request to the desktop intent endpoint', async () => {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    requests.push([req.method, req.url, text ? JSON.parse(text) : null]);
+    res.setHeader('Content-Type', 'application/json');
+    res.end('{"ok":true}');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const { code, frames } = await converse([JSON.stringify({
+      jsonrpc: '2.0', id: 10, method: 'tools/call',
+      params: { name: 'lingxi_act', arguments: { moveTo: { x: -25, y: 40 }, seconds: 2 } },
+    })], { LINGXI_PORT: String(server.address().port), LINGXI_TOKEN: 'unit-test-token' });
+    assert.equal(code, 0);
+    assert.equal(frames.length, 1);
+    assert.ok(frames[0].result && !frames[0].result.isError, JSON.stringify(frames[0]));
+    assert.deepEqual(requests.filter((request) => request[0] === 'POST'), [
+      ['POST', '/intent', { targetPoint: { x: -25, y: 40 }, holdMs: 2000 }],
+    ]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
