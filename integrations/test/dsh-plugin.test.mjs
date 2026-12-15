@@ -1,5 +1,5 @@
 // The DSH plugin is one pasted file: it cannot import the MCP server, so the tool list and the
-// installer invocation are easy to let drift. These checks hold the 13 names to the MCP catalogue
+// installer invocation are easy to let drift. These checks hold the tool names to the MCP catalogue
 // and run the ensure-app shell against a fake machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -78,12 +78,31 @@ exit 0
   return { home, bin, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 
-test('DSH registers the same 13 tools as the MCP catalogue, in the same order', () => {
+test('DSH registers the same tools as the MCP catalogue, in the same order', () => {
   const { plugin } = loadPlugin();
   const names = plugin.buildTools({}).map((item) => item.name);
   assert.deepEqual(names, catalogue.map((item) => item.name));
   const express = plugin.buildTools({}).find((item) => item.name === 'lingxi_express');
   assert.match(express.description, /lingxi_react/);
+});
+
+test('a compound action sends both stage and movement commands', async () => {
+  const { plugin } = loadPlugin();
+  const bodies = [];
+  const shell = {
+    resolve(request) { return request; },
+    async run(request) {
+      if (request.stdin) bodies.push(JSON.parse(request.stdin));
+      return { exitCode: 0, stdout: { text: '{"ok":true}' } };
+    },
+  };
+  const act = plugin.buildTools({ get() { return shell; } }).find((item) => item.name === 'lingxi_act');
+  const result = await act.execute({ action: '点头', say: '你好', moveTo: { x: 25, y: 40 }, seconds: 2 });
+  assert.equal(result.ok, true);
+  assert.deepEqual(bodies.slice(1), [
+    { action: '点头', say: '你好', sayMs: 2000, agent: 'dsh', priority: 'status' },
+    { targetPoint: { x: 25, y: 40 }, holdMs: 2000 },
+  ]);
 });
 
 test('a task event is posted as dsh', async () => {
