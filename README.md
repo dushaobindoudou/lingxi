@@ -10,10 +10,10 @@
 <p align="center">macOS 12 或更新版本 · Apple 芯片与 Intel · 当桌宠用，无需账号或配置 Agent</p>
 
 <p align="center">
-  <img src="assets/brand/fluffy-showcase.png" width="880" alt="开发版预览：毛绒奶猫的不同姿态和表情。当前可下载版本的外观以发布说明为准。" />
+  <a href="assets/brand/lingxi-demo.mp4"><img src="assets/brand/lingxi-demo.webp" width="640" alt="浏览器渲染演示：小猫睁眼张望、被摸时回应，最后蜷起来睡着。" /></a>
 </p>
 
-*开发版预览：毛绒奶猫的不同姿态和表情。当前可下载版本的外观以发布说明为准。*
+[观看 11 秒完整演示（MP4）](assets/brand/lingxi-demo.mp4) · *2.0 开发预览，由项目的浏览器渲染器录制，非 macOS 安装包实录。*
 
 ## 安装并第一次见面
 

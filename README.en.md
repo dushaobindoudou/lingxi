@@ -10,10 +10,10 @@
 <p align="center">macOS 12 or later · Apple silicon and Intel · No account or agent needed to keep the cat</p>
 
 <p align="center">
-  <img src="assets/brand/fluffy-showcase.png" width="880" alt="Development preview: the fluffy kitten in several poses and expressions. See the release notes for the looks included in the downloadable build." />
+  <a href="assets/brand/lingxi-demo.mp4"><img src="assets/brand/lingxi-demo.webp" width="640" alt="Browser-rendered preview: the kitten looks around, reacts to petting, and curls up to sleep." /></a>
 </p>
 
-*Development preview: the fluffy kitten in several poses and expressions. See the release notes for the looks included in the downloadable build.*
+[Watch the 11-second demo (MP4)](assets/brand/lingxi-demo.mp4) · *2.0 development preview, recorded from the project’s browser renderer rather than the macOS app.*
 
 ## Install and meet your cat
 
