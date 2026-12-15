@@ -334,6 +334,13 @@ export const bridge = {
       body: JSON.stringify({ reloadAssets: true }),
     }),
 
+  intent: (command) =>
+    call('/intent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(command),
+    }),
+
   assets: () => call('/assets/status'),
   integration: () => call('/integration'),
 
