@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "lingxi": {
+      "command": "./mcp/run.sh",
+      "args": [],
+      "env": {
+        "LINGXI_AGENT": "agy",
+        "LINGXI_AGENT_NAME": "Antigravity",
+        "LINGXI_AGENT_BADGE": "AG",
+        "LINGXI_AGENT_COLOR": "#3186FF",
+        "LINGXI_HOST": "agy"
+      }
+    }
+  }
+}

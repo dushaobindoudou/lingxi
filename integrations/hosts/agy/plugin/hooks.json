@@ -1,0 +1,25 @@
+{
+  "lingxi-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-event.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-event.mjs",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-event.mjs",
+        "timeout": 3
+      }
+    ]
+  }
+}

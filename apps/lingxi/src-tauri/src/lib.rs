@@ -151,7 +151,7 @@ const MODE_FREE: &str = "free";
 /// The AI coding agents this build knows how to name/select in the "Agent 接入" page.
 /// "none" means no agent is treated as actively connected. This is a *label* today - see
 /// the doc comment on `set_active_agent` for what it does and, honestly, doesn't yet do.
-const KNOWN_AGENTS: [&str; 7] = ["none", "dsh", "codex", "claude", "workbuddy", "doubao", "cursor"];
+const KNOWN_AGENTS: [&str; 8] = ["none", "dsh", "codex", "claude", "workbuddy", "doubao", "cursor", "agy"];
 const DEFAULT_CAT_NAME: &str = "灵犀";
 
 /// Visual themes ("主题"). Ids must match apps/lingxi/src/data/skins.json - that file is the
@@ -753,6 +753,31 @@ fn append_frontend_log(dir: &std::path::Path, message: &str) {
         .append(true)
         .open(&path)
         .and_then(|mut file| file.write_all(line.as_bytes()));
+}
+
+const MOTION_DIAG_CAP_BYTES: u64 = 512 * 1024;
+static MOTION_DIAG_LOCK: Mutex<()> = Mutex::new(());
+
+/// Lightweight structured motion telemetry (`<app config>/logs/motion-diag.jsonl`)
+/// for diagnosing 3D kitten gait, bodyYaw turning, alignment, and toy contact over time.
+#[tauri::command]
+fn log_motion_diag(app: tauri::AppHandle, line: String) {
+    use std::io::Write;
+    let Some(dir) = app.path().app_config_dir().ok().map(|d| d.join("logs")) else { return };
+    let _guard = MOTION_DIAG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("motion-diag.jsonl");
+    if std::fs::metadata(&path).map(|m| m.len() > MOTION_DIAG_CAP_BYTES).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("motion-diag.jsonl.1"));
+    }
+    let single = format!("{}\n", line.lines().collect::<Vec<_>>().join(" "));
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(single.as_bytes()));
 }
 
 #[tauri::command]
@@ -7301,6 +7326,7 @@ pub fn run() {
             add_reminder,
             primary_monitor_bounds,
             debug_log,
+            log_motion_diag,
             claude_plugin_status,
             set_scale,
             set_companion_visible,

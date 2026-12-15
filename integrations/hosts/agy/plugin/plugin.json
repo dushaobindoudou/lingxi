@@ -1,0 +1,12 @@
+{
+  "name": "lingxi",
+  "version": "1.0.0",
+  "description": "灵犀桌面猫伴侣：14 个控制与记忆 MCP 工具 + 生命周期任务同步钩子 + 互动指南",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "灵犀 Lingxi",
+    "url": "https://github.com/dushaobindoudou/lingxi"
+  },
+  "homepage": "https://github.com/dushaobindoudou/lingxi",
+  "repository": "https://github.com/dushaobindoudou/lingxi"
+}

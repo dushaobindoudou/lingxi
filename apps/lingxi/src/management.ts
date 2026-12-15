@@ -437,14 +437,12 @@ function renderKittenModelOptions(activeModel: string) {
       const label = document.createElement('b');
       label.className = 'with-icon';
       label.innerHTML = isLoading
-        ? `<span class="inline-spinner"></span><span>${escapeHtml(model.name)}</span>`
+        ? `<span class="morph-loader-icon" aria-label="加载中"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle class="morph-ring" cx="12" cy="12" r="9.5" stroke-dasharray="16 44"/><path class="morph-cat" d="M8.4 10.2 9.3 7.5l2 1.5h1.4l2-1.5.9 2.7a3.6 3.6 0 0 1-.8 5.2 4.4 4.4 0 0 1-5.6 0 3.6 3.6 0 0 1-.8-5.2Z" fill="currentColor" stroke="none"/></svg></span><span>${escapeHtml(model.name)}</span>`
         : `${uiIcon('cat')}<span>${escapeHtml(model.name)}</span>`;
       const note = document.createElement('span');
-      note.textContent = isLoading
-        ? '正在切换 3D 模型，请稍候…'
-        : model.id === activeKittenModel
-          ? `${model.tag} · 使用中`
-          : model.description;
+      note.textContent = model.id === activeKittenModel && !isLoading
+        ? `${model.tag} · 使用中`
+        : model.description;
       button.append(label, note);
       button.addEventListener('click', () => {
         if (model.id === activeKittenModel || loadingKittenModel !== null) return;
@@ -458,9 +456,9 @@ function renderKittenModelOptions(activeModel: string) {
   const hint = document.getElementById('kitten-model-hint');
   const current = KITTEN_MODELS.find((m) => m.id === activeKittenModel);
   if (hint && current) {
-    hint.textContent = loadingKittenModel
-      ? `正在切换「${current.name}」…`
-      : `当前：${current.name}（${current.tag}）`;
+    hint.innerHTML = loadingKittenModel
+      ? `<span class="morph-loader-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle class="morph-ring" cx="12" cy="12" r="9" stroke-dasharray="18 40"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg></span>`
+      : `当前：${escapeHtml(current.name)}（${escapeHtml(current.tag)}）`;
   }
 }
 
@@ -1173,7 +1171,7 @@ function renderHomeAgents(data: AgentActivity): { key: string; revision: number 
     Number(b.attention) - Number(a.attention) || b.updatedAt - a.updatedAt,
   );
   const registered = data.agents.filter((agent) => agent.seen);
-  for (const host of ['dsh', 'workbuddy', 'doubao', 'cursor']) {
+  for (const host of ['dsh', 'agy', 'workbuddy', 'doubao', 'cursor']) {
     const badge = document.getElementById(`${host}-status-badge`);
     const activity = recent.find((row) => agentTarget(row.agent || row.provider) === host);
     const seen = registered.some((agent) => agentTarget(agent.id) === host);

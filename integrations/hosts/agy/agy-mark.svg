@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Google Antigravity</title>
+  <defs>
+    <clipPath id="agy-arch">
+      <path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/>
+    </clipPath>
+    <radialGradient id="agy-b" cx="76%" cy="84%" r="65%">
+      <stop offset="0%" stop-color="#3186FF"/>
+      <stop offset="65%" stop-color="#3186FF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#3186FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agy-g" cx="14%" cy="56%" r="62%">
+      <stop offset="0%" stop-color="#00B95C"/>
+      <stop offset="62%" stop-color="#00B95C" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#00B95C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agy-y" cx="30%" cy="10%" r="58%">
+      <stop offset="0%" stop-color="#FFE432"/>
+      <stop offset="62%" stop-color="#FFE432" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFE432" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agy-r" cx="84%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#FC413D"/>
+      <stop offset="62%" stop-color="#FC413D" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FC413D" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#agy-arch)">
+    <rect x="-2" y="-2" width="28" height="28" fill="#3186FF"/>
+    <rect x="-2" y="-2" width="28" height="28" fill="url(#agy-g)"/>
+    <rect x="-2" y="-2" width="28" height="28" fill="url(#agy-y)"/>
+    <rect x="-2" y="-2" width="28" height="28" fill="url(#agy-r)"/>
+    <rect x="-2" y="-2" width="28" height="28" fill="url(#agy-b)"/>
+  </g>
+</svg>

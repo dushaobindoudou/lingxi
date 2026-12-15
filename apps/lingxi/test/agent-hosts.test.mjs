@@ -21,7 +21,7 @@ test('registered host aliases navigate to the same panel as canonical ids', () =
   for (const [identity, expected] of [
     ['CodeBuddy', 'workbuddy'], ['WorkBuddy', 'workbuddy'], ['豆包', 'doubao'],
     ['Doubao', 'doubao'], ['Cursor', 'cursor'], ['claude-code', 'claude'],
-    ['DeepSeek Harness', 'dsh'], ['Codex', 'codex'],
+    ['DeepSeek Harness', 'dsh'], ['Antigravity', 'agy'], ['agy', 'agy'], ['Codex', 'codex'],
   ]) assert.equal(resolveAgentHost(identity), expected);
   assert.equal(resolveAgentHost('my-ci-runner'), undefined);
 });
