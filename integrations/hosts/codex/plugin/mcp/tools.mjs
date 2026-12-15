@@ -119,6 +119,51 @@ export const tools = [
     },
   },
   {
+    name: 'lingxi_act',
+    description:
+      'High-level compound cat choreography in one call: play an action (supports both canonical ids like ' +
+      'paw-wave / nod-yes / shake-head / spin / bow / cheer / belly-up / sit / loaf / stretch-front / meow ' +
+      'and Chinese/English aliases like 打招呼 / 点头 / 摇头 / 转圈 / 鞠躬 / 欢呼 / 翻肚皮 / 坐下 / 趴下 / 喵), ' +
+      'optionally paired with an expression, a short bubble line, and/or moving to a screen coordinate.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'Action id or natural Chinese/English alias (e.g. paw-wave / 打招呼 / nod-yes / 点头 / spin / 转圈 / bow / 鞠躬 / cheer / 欢呼 / belly-up / 翻肚皮).' },
+        expression: { type: 'string', description: 'Optional expression name (e.g. 开心 / 认真 / 好奇 / 温柔 / 闪亮 / 不爽).' },
+        say: { type: 'string', description: 'Optional short bubble text to say alongside the action.' },
+        moveTo: {
+          type: 'object',
+          description: 'Optional desktop logical coordinates to walk toward.',
+          properties: { x: { type: 'number' }, y: { type: 'number' } },
+          required: ['x', 'y'],
+        },
+        seconds: { type: 'number', description: 'Optional hold duration in seconds (default 4).' },
+        priority: PRIORITY,
+      },
+    },
+    async run({ action, expression, say, moveTo, seconds, priority }) {
+      if (!action && !expression && !say && !moveTo) {
+        throw new Error('Provide at least one of action, expression, say, or moveTo.');
+      }
+      const holdMs = Math.round((seconds ?? 4) * 1000);
+      const summary = [];
+      if (action || expression || say) {
+        const result = await bridge.control({
+          ...(action ? { action } : {}),
+          ...(expression ? { expression, holdMs } : {}),
+          ...(say ? { say, sayMs: Math.min(8000, Math.max(1800, holdMs)) } : {}),
+          priority: priority ?? 'status',
+        });
+        if (result.applied?.length) summary.push(...result.applied);
+      }
+      if (moveTo && Number.isFinite(moveTo.x) && Number.isFinite(moveTo.y)) {
+        await bridge.intent({ targetPoint: { x: moveTo.x, y: moveTo.y }, holdMs });
+        summary.push(`moveTo=(${Math.round(moveTo.x)},${Math.round(moveTo.y)})`);
+      }
+      return ok(attributed(`Acted: ${summary.join(', ') || 'ok'}`));
+    },
+  },
+  {
     name: 'lingxi_express',
     description:
       'Set the cat\'s face and/or play one action clip. This is the main way to reflect how work ' +
