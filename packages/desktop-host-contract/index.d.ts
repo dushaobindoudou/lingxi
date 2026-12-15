@@ -122,6 +122,10 @@ export interface Renderer {
    * than an error - a persisted theme id can outlive the asset it named.
    */
   setSkin?(id: string): void;
+  /** Switch the 3D fluffy kitten model silhouette (lingxi / a / b / c). Optional. */
+  setKittenModel?(model: string): void;
+  /** Switch the 3D fluffy kitten procedural coat (lingxi / original / 0..35). Optional. */
+  setKittenCoat?(coat: string): void;
   /** Switch the wearable accessory ("配饰") by id. Optional: ignored by renderers without accessories. */
   setAccessory?(id: string): void;
   /**

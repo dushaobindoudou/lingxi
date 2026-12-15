@@ -29,6 +29,8 @@ export interface StageFx {
   clawSlash(x: number, y: number, options?: { scale?: number; rotation?: number }): void;
   /** A burst of hearts drifting up from a point. */
   hearts(x: number, y: number, count?: number): void;
+  /** A delicate warm ring ripple at the exact click point for tactile tap feedback. */
+  tapRipple?(x: number, y: number): void;
   /** A joyful burst of dried fish snacks and sparkles drifting up when fed a treat. */
   treats(x: number, y: number, count?: number): void;
   /** A small, clean cartoon puddle / poop mark on the floor under the cat (drawn beneath it, so the cat stands over
@@ -137,16 +139,15 @@ export interface BubbleStyle {
 }
 
 export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
-  background: '#fffdf8',
-  // Softer than ink: a warm dark grey reads gentle at small sizes, and the hairline border
-  // keeps the bubble present without a heavy comic outline.
-  text: '#4a4149',
-  accentText: '#8c7b6b',
-  border: 'rgba(47, 42, 51, 0.3)',
+  background: 'rgba(255, 252, 247, 0.92)',
+  // Warm frosted-glass pill: soft dark cocoa text, delicate warm hairline border, compact & refined.
+  text: '#46362C',
+  accentText: '#8E6F5B',
+  border: 'rgba(176, 134, 102, 0.28)',
   borderWidth: 1,
-  radius: 18,
-  fontFamily: '"PingFang SC", "Hiragino Sans GB", system-ui, sans-serif',
-  fontSize: 13,
+  radius: 16,
+  fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif',
+  fontSize: 12.5,
   fontWeight: 500,
   shape: 'round',
   shadow: true,
@@ -249,56 +250,61 @@ const CSS = `
   0%, 100% { transform: rotate(0deg); }
   22%, 70% { transform: rotate(var(--deg)); }
 }
-/* Comic speech bubble. The tail is a rotated square rather than a triangle so it inherits the
-   same border and background as the body and always joins it cleanly. */
+.lingxi-fx-tap-ripple {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(232, 146, 92, 0.72);
+  background: radial-gradient(circle, rgba(255, 224, 196, 0.32), rgba(255, 224, 196, 0));
+  transform: translate(-50%, -50%) scale(0.35);
+  animation: lingxi-tap-ripple 420ms cubic-bezier(.18, .82, .32, 1) forwards;
+}
+@keyframes lingxi-tap-ripple {
+  0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.35); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
+}
 .lingxi-fx-bubble {
   position: absolute;
   --bubble-y: -100%;
   transform: translate(-50%, var(--bubble-y));
-  /* Keep intrinsic width independent from the left edge. With width:auto an absolutely
-     positioned bubble can shrink-to-fit the remaining space after we move it toward the
-     right edge; for CJK that degenerates into one glyph per line. */
   width: max-content;
-  max-width: min(280px, calc(100% - 24px));
+  max-width: min(256px, calc(100% - 24px));
   box-sizing: border-box;
-  padding: 9px 15px;
+  padding: 7px 13px;
   border-radius: var(--bubble-radius);
   border: var(--bubble-border-width) solid var(--bubble-border);
   background: var(--bubble-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: var(--bubble-text);
   font-family: var(--bubble-font);
   font-size: var(--bubble-size);
   font-weight: var(--bubble-weight);
-  line-height: 1.6;
+  line-height: 1.5;
   letter-spacing: 0.01em;
   text-align: left;
   white-space: pre-wrap;
   word-break: normal;
   overflow-wrap: anywhere;
-  /* A long line scrolls inside the body, not the bubble: the tail below is the bubble's own
-     ::after and sits half outside it, so a bubble that clips its overflow cuts the tail off. */
   max-height: calc(100% - 24px);
   display: flex;
   flex-direction: column;
   box-shadow: var(--bubble-shadow);
-  animation: lingxi-bubble-in 260ms cubic-bezier(.22,1,.36,1) forwards;
+  animation: lingxi-bubble-in 220ms cubic-bezier(.22,1,.36,1) forwards;
   transform-origin: 50% 100%;
 }
-/* The tail. A rotated square rather than a triangle so it inherits the same border and
-   background as the body and always joins it cleanly, whatever the shape. Its centre sits
-   on the body's border midline. Offset by half the 15px square plus its border so thinning
-   the body's outline cannot pull the tail into the text. */
 .lingxi-fx-bubble::after {
   content: "";
   position: absolute;
   left: var(--bubble-tail-x, 50%);
-  bottom: calc(-7.5px - var(--bubble-border-width));
-  width: 15px;
-  height: 15px;
+  bottom: calc(-5.5px - var(--bubble-border-width));
+  width: 10px;
+  height: 10px;
   background: var(--bubble-bg);
   border-right: var(--bubble-border-width) solid var(--bubble-border);
   border-bottom: var(--bubble-border-width) solid var(--bubble-border);
-  border-bottom-right-radius: 3px;
+  border-bottom-right-radius: 2.5px;
   transform: translateX(-50%) rotate(45deg);
 }
 .lingxi-fx-bubble.below {
@@ -584,6 +590,16 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
         layer.append(piece);
         autoRemove(piece, 3000);
       }
+    },
+
+    tapRipple(x, y) {
+      if (!layer) return;
+      const ring = document.createElement('div');
+      ring.className = 'lingxi-fx-tap-ripple';
+      ring.style.left = `${x}px`;
+      ring.style.top = `${y}px`;
+      layer.append(ring);
+      autoRemove(ring, 480);
     },
 
     petHand(at) {

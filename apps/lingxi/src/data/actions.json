@@ -6681,6 +6681,112 @@
           ]
         }
       ]
+    },
+    {
+      "id": "nod-yes",
+      "name": "点头同意",
+      "duration": 1.3,
+      "priority": 35,
+      "expression": "开心",
+      "category": "互动",
+      "description": "清晰点两下头表示赞同或收到",
+      "tracks": [
+        {
+          "channel": "head.rotation.x",
+          "keys": [[0, 0], [0.22, 0.28], [0.46, 0.02], [0.72, 0.28], [1.0, 0.02], [1.3, 0]]
+        }
+      ]
+    },
+    {
+      "id": "spin",
+      "name": "开心转圈",
+      "duration": 1.8,
+      "priority": 40,
+      "expression": "开心",
+      "category": "互动",
+      "description": "高兴地原地转一圈并轻快踏步",
+      "tracks": [
+        {
+          "channel": "tail0.rotation.x",
+          "keys": [[0, 0], [0.3, -0.35], [1.5, -0.35], [1.8, 0]]
+        },
+        {
+          "channel": "spine1.rotation.y",
+          "keys": [[0, 0], [0.45, 0.24], [1.35, 0.24], [1.8, 0]]
+        }
+      ]
+    },
+    {
+      "id": "bow",
+      "name": "鞠躬致谢",
+      "duration": 1.8,
+      "priority": 38,
+      "expression": "温柔",
+      "category": "互动",
+      "description": "前身伏低礼貌鞠躬致谢",
+      "tracks": [
+        {
+          "channel": "spine1.rotation.x",
+          "keys": [[0, 0], [0.35, 0.22], [1.35, 0.22], [1.8, 0]]
+        },
+        {
+          "channel": "head.rotation.x",
+          "keys": [[0, 0], [0.35, -0.22], [1.35, -0.22], [1.8, 0]]
+        }
+      ]
+    },
+    {
+      "id": "cheer",
+      "name": "举爪欢呼",
+      "duration": 1.8,
+      "priority": 40,
+      "expression": "闪亮",
+      "category": "互动",
+      "description": "开心举起双爪欢呼庆祝",
+      "tracks": [
+        {
+          "channel": "upperFL.rotation.x",
+          "keys": [[0, 0], [0.3, -0.75], [0.7, -0.55], [1.1, -0.78], [1.8, 0]]
+        },
+        {
+          "channel": "upperFR.rotation.x",
+          "keys": [[0, 0], [0.3, -0.75], [0.7, -0.55], [1.1, -0.78], [1.8, 0]]
+        }
+      ]
+    },
+    {
+      "id": "peek-curious",
+      "name": "探头偷看",
+      "duration": 1.6,
+      "priority": 32,
+      "expression": "好奇",
+      "category": "互动",
+      "description": "好奇地歪头侧身探头观察",
+      "tracks": [
+        {
+          "channel": "head.rotation.z",
+          "keys": [[0, 0], [0.35, 0.24], [1.2, 0.24], [1.6, 0]]
+        },
+        {
+          "channel": "head.rotation.y",
+          "keys": [[0, 0], [0.35, 0.22], [1.2, 0.22], [1.6, 0]]
+        }
+      ]
+    },
+    {
+      "id": "stand-alert",
+      "name": "精神站起",
+      "duration": 1.8,
+      "priority": 34,
+      "expression": "警觉",
+      "category": "互动",
+      "description": "从趴卧或坐姿精神抖擞地站起来",
+      "tracks": [
+        {
+          "channel": "tail0.rotation.x",
+          "keys": [[0, 0], [0.35, -0.28], [1.45, -0.28], [1.8, 0]]
+        }
+      ]
     }
   ]
 }

@@ -106,6 +106,8 @@ export interface Voice {
   tap(): void;
   /** One of the set pieces' sounds; `durationMs` for the ones that go on (patter, trickle, scratch). */
   sound(name: SoundName, durationMs?: number): void;
+  /** Live 0..1 vocal mouth-open envelope synchronized to actual meow/hiss audio playback. */
+  mouthLevel(): number;
 }
 
 export function createVoice(deps: {
@@ -220,6 +222,10 @@ export function createVoice(deps: {
   }
 
   let purring: { stop(): void } | null = null;
+  let vocal: { startAt: number; durationMs: number; peak: number } | null = null;
+  function markVocal(durationSec: number, peak = 1) {
+    vocal = { startAt: performance.now(), durationMs: Math.max(120, durationSec * 1000), peak };
+  }
 
   /** Filtered noise under an envelope: [seconds, level] points from `at`, the shape of most of these sounds. */
   function noiseBurst(type: BiquadFilterType, frequency: number | [number, number], q: number, points: [number, number][], at = 0) {
@@ -256,7 +262,7 @@ export function createVoice(deps: {
 
   const SOUNDS: Record<Exclude<SoundName, 'meow' | 'whoosh' | 'tap'>, (ms: number) => void> = {
     // fur up: a long breathy hhhaaa
-    hiss: () => noiseBurst('bandpass', [3800, 5200], 0.8, [[0.06, 0.3], [0.5, 0.26], [0.8, 0]]),
+    hiss: () => { markVocal(0.75, 0.92); noiseBurst('bandpass', [3800, 5200], 0.8, [[0.06, 0.3], [0.5, 0.26], [0.8, 0]]); },
     // a claw through the air: quicker and brighter than the jump's whoosh, then the hit
     swipe: () => { noiseBurst('bandpass', [1200, 5200], 1.4, [[0.04, 0.32], [0.16, 0]]); blip('sine', 160, 60, 0.14, 0.35, 0.13); },
     // small paws at a run
@@ -321,7 +327,21 @@ export function createVoice(deps: {
     stop: stopSpeech,
     setMuted(next) {
       muted = next;
-      if (muted) { stopSpeech(); this.purr(false); }
+      if (muted) { stopSpeech(); this.purr(false); vocal = null; }
+    },
+    mouthLevel() {
+      if (!vocal || muted) return 0;
+      const elapsed = performance.now() - vocal.startAt;
+      if (elapsed < 0 || elapsed >= vocal.durationMs) {
+        vocal = null;
+        return 0;
+      }
+      const u = elapsed / vocal.durationMs;
+      // Quick attack, rounded vocal hold, smooth close at the end of the meow.
+      const attack = Math.min(1, u / 0.16);
+      const release = Math.min(1, (1 - u) / 0.26);
+      const env = attack * release * (0.75 + 0.25 * Math.sin(Math.PI * u));
+      return Math.max(0, Math.min(1, env * vocal.peak));
     },
 
     sound(name, durationMs = 1200) {
@@ -340,6 +360,7 @@ export function createVoice(deps: {
       const t = ctx.currentTime;
       const variant = Math.floor(Math.random() * 3);
       const length = variant === 1 ? 0.34 : variant === 2 ? 0.42 : 0.54;
+      markVocal(length, variant === 1 ? 0.72 : 0.95);
       const base = variant === 1 ? 660 + Math.random() * 90 : 590 + Math.random() * 110;
 
       // Blend warm triangle core + gentle sawtooth harmonics for real vocal-tract softness

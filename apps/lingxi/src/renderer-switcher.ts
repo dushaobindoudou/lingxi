@@ -29,6 +29,8 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
   let size: { w: number; h: number } | null = null;
   let scale: number | null = null;
   let skin: string | null = null;
+  let kittenModel: string | null = null;
+  let kittenCoat: string | null = null;
   let accessory: string | null = null;
   let camera: string | null = null;
   let lastFrame: { state: FrameState; cursor: { x: number; y: number } | null } | null = null;
@@ -54,6 +56,8 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
       if (scale != null) next.setScale(scale);
       if (camera != null) next.setCameraPreset?.(camera);
       if (skin != null) next.setSkin?.(skin);
+      if (kittenModel != null) next.setKittenModel?.(kittenModel);
+      if (kittenCoat != null) next.setKittenCoat?.(kittenCoat);
       if (accessory != null) next.setAccessory?.(accessory);
       if (lastFrame) next.render(lastFrame.state, 0, lastFrame.cursor);
       const old = active;
@@ -81,6 +85,8 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
     resize(w, h) { size = { w, h }; active.resize(w, h); },
     setScale(s) { scale = s; active.setScale(s); },
     setSkin(id) { skin = id; active.setSkin?.(id); },
+    setKittenModel(model) { kittenModel = model; active.setKittenModel?.(model); },
+    setKittenCoat(coat) { kittenCoat = coat; active.setKittenCoat?.(coat); },
     setAccessory(id) { accessory = id; active.setAccessory?.(id); },
     applyCustomAssets: (payload) => active.applyCustomAssets?.(payload) ?? [],
     get customBubbleStyle() { return active.customBubbleStyle ?? null; },

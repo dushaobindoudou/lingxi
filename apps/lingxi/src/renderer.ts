@@ -83,10 +83,21 @@ export function listSkins(): readonly ArtSkin[] {
   return SKINS;
 }
 
+export interface KittenMotionTelemetry {
+  walkAmount: number;
+  gaitCycles: number;
+  speed: number;
+  turnRate: number;
+}
+
 export interface ThreeRendererOptions {
   /** Retarget the director's sampled channels to an external coat. Keep the
    * host skeleton for contacts, the toy simulation and staged performances. */
-  driveKitten?: (frame: import('./anim/director.ts').DirectorFrame, walking: boolean) => void;
+  driveKitten?: (
+    frame: import('./anim/director.ts').DirectorFrame,
+    walking: boolean,
+    motion: KittenMotionTelemetry,
+  ) => void;
   /**
    * Size the canvas to the cat instead of the whole frame, and move it with the cat. For the
    * desktop companion, whose frame is the entire screen - see fitCanvasToFrame. Off by default:
@@ -397,7 +408,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
     rig.root.quaternion.copy(keepQuaternion);
     rig.root.updateMatrixWorld(true);
     // Last, once every box that is going to be hidden has been: only what is drawn is merged.
-    if (!isStylized && options.mergeBody !== false) {
+    if (!isStylized && !options.driveKitten && options.mergeBody !== false) {
       mergedBody = mergeBody(rig.root, bodyMaterial);
       scene.add(mergedBody.mesh);
     }
@@ -1240,14 +1251,13 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       headTilt += (wantTilt - headTilt) * ease;
 
       // 4 + 5. the chosen clip, crossfaded, then applied with pose expansion / IK / contact
-      options.driveKitten?.(frame, walkAmount > .15);
       bodyController.apply(frame.offsets);
 
-      if (frame.faceDirty) {
+      if (frame.faceDirty && !options.driveKitten) {
         lastFrame = frame;
         repaintFace();
       }
-      if (stylizedCat) {
+      if (stylizedCat && !options.driveKitten) {
         stylizedCat.update(elapsed, walkAmount);
         // Subtle living pupil gaze + rosy blush warmth when petted/engaged
         const wantWarmth = state.pettingContact ? 1 : state.pointer?.engaged ? 0.35 : 0;
@@ -1269,12 +1279,26 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
         }
       }
 
-      // 5b. the toy, if there is one. Mounted/unmounted here rather than through a setter so
-      // the renderer simply follows whatever the life engine says exists - there is no second
-      // copy of "is there a toy right now" to fall out of sync.
       const toyState = (state as {
         toy?: { kind: string; position: { x: number; y: number }; hand?: { x: number; y: number }; velocity: { x: number; y: number }; charge?: number } | null;
       }).toy ?? null;
+
+      if (options.driveKitten && !toyState && !toyProp) {
+        // In WebGPU kitten mode with no active toy, skip Three.js shadow/facing/WebGL draw completely.
+        options.driveKitten(frame, walkAmount > 0.15, {
+          walkAmount,
+          gaitCycles: gaitPhase,
+          speed,
+          turnRate: 0,
+        });
+        renderer.domElement.hidden = true;
+        renderer.domElement.style.display = 'none';
+        return;
+      }
+
+      // 5b. the toy, if there is one. Mounted/unmounted here rather than through a setter so
+      // the renderer simply follows whatever the life engine says exists - there is no second
+      // copy of "is there a toy right now" to fall out of sync.
       if (toyState?.kind !== toyKind) {
         if (toyProp) {
           scene.remove(toyProp.object);
@@ -1397,6 +1421,12 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       const yawRate = deltaSeconds > 0
         ? Math.atan2(Math.sin(bodyYaw - previousBodyYaw), Math.cos(bodyYaw - previousBodyYaw)) / deltaSeconds
         : 0;
+      options.driveKitten?.(frame, walkAmount > 0.15, {
+        walkAmount,
+        gaitCycles: gaitPhase,
+        speed,
+        turnRate: yawRate,
+      });
       bodyFlex.update(
         rig,
         yawRate,
@@ -1460,11 +1490,11 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       // than skipping.
       if (contextLost) return;
       if (options.driveKitten) {
-        renderer.domElement.hidden = !toyProp;
-        renderer.domElement.style.display = toyProp ? 'block' : 'none';
-        if (!toyProp) return;
-        rig.root.visible = false;
-        shadow.visible = false;
+        // All physical toys (global foxtail wand, 2.5D yarn ball, optical laser) render on the
+        // full-desktop Retina overlay in kitten mode, so keep the Three.js canvas hidden.
+        renderer.domElement.hidden = true;
+        renderer.domElement.style.display = 'none';
+        return;
       }
       if (fitCanvas) {
         fitCanvasToFrame();

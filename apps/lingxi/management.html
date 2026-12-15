@@ -12,16 +12,18 @@
       <nav class="sidebar">
         <div class="brand">
           <img src="./src/assets/app-icon.png" alt="灵犀" class="avatar" />
-          <div>
+          <div class="brand-copy">
             <h1 id="sidebar-cat-name">灵犀</h1>
             <p class="subtitle" id="sidebar-status">桌面小猫</p>
           </div>
         </div>
-        <button class="nav-item active" data-page="home" data-icon="house">小窝</button>
-        <button class="nav-item" data-page="play" data-icon="gamepad-2">互动</button>
-        <button class="nav-item" data-page="appearance" data-icon="palette">装扮</button>
-        <button class="nav-item" data-page="personality" data-icon="heart">性格</button>
-        <button class="nav-item" data-page="settings" data-icon="settings">设置</button>
+        <div class="nav-group">
+          <button class="nav-item active" data-page="home" data-icon="house">小窝</button>
+          <button class="nav-item" data-page="play" data-icon="gamepad-2">互动</button>
+          <button class="nav-item" data-page="appearance" data-icon="palette">装扮</button>
+          <button class="nav-item" data-page="personality" data-icon="heart">性格</button>
+          <button class="nav-item" data-page="settings" data-icon="settings">设置</button>
+        </div>
         <button class="nav-item nav-item-secondary" data-page="agent" data-icon="bot">扩展联动</button>
         <div class="sidebar-footer">
           <span id="app-version">灵犀</span>
@@ -29,27 +31,28 @@
       </nav>
 
       <main>
-        <!-- 全局顶栏：按 docs/21 的桌面首页与全局控制布局。 -->
-        <div class="topbar">
-          <h1 class="page-title" id="page-title">此刻</h1>
-          <div class="topbar-sizes" id="topbar-sizes">
-            <button data-scale="0.25" title="小 0.25x">小</button>
-            <button data-scale="0.5" title="中 0.5x">中</button>
-            <button data-scale="1" title="大 1x">大</button>
+        <header class="topbar">
+          <h1 class="page-title" id="page-title">猫咪小窝</h1>
+          <div class="topbar-actions">
+            <div class="topbar-sizes" id="topbar-sizes" role="group" aria-label="猫咪大小">
+              <button data-scale="0.25" title="小 0.25x">小</button>
+              <button data-scale="0.5" title="中 0.5x">中</button>
+              <button data-scale="1" title="大 1x">大</button>
+            </div>
+            <button id="topbar-reset" class="topbar-button">找回猫咪</button>
           </div>
-          <button id="topbar-reset" class="topbar-button">找回猫咪</button>
-        </div>
+        </header>
 
-        <!-- 首页：场景图和猫像是独立图层；状态和操作继续由可访问 DOM 承载。 -->
+        <!-- 首页 -->
         <section class="page active" id="page-home">
           <div class="home-hero" id="home-hero">
             <div class="home-copy">
-              <p class="home-eyebrow">桌边伙伴 · <span id="home-cat-name">灵犀</span></p>
+              <p class="home-eyebrow"><span id="home-cat-name">灵犀</span> · 桌边伙伴</p>
               <h2>你忙你的，<br />我在这里。</h2>
               <p class="home-state" id="home-cat-state" role="status">正在看一眼…</p>
               <div class="home-quick-actions">
                 <button id="home-feed" class="home-play-button icon-btn" data-icon="fish" type="button">喂小鱼干</button>
-                <button id="home-play" class="home-action-pill icon-btn" data-icon="feather" type="button">逗一逗</button>
+                <button id="home-play" class="home-action-pill icon-btn" data-icon="feather" type="button">逗猫棒</button>
                 <button id="home-yarn" class="home-action-pill icon-btn" data-icon="yarn" type="button">毛线球</button>
                 <button id="home-cute" class="home-action-pill icon-btn" data-icon="sparkles" type="button">卖个萌</button>
               </div>
@@ -57,471 +60,468 @@
             </div>
             <img class="home-cat" id="home-cat-image" alt="灵犀坐在窗边的浅木桌上" />
           </div>
-          <section class="home-style-card" id="home-style-card" aria-label="切换猫咪形态">
-            <div class="home-style-head">
-              <div>
-                <strong>切换猫咪形态</strong>
-                <p class="home-style-note" id="home-style-note">当前为「毛绒奶猫」：静态治愈陪伴，不走路、不含玩具，随时可切回 3D 形态。</p>
+
+          <div class="home-grid">
+            <section class="panel home-style-card" id="home-style-card" aria-label="猫咪形态">
+              <div class="panel-head">
+                <strong>猫咪形态</strong>
+                <span class="panel-sub" id="home-style-note">3D 奶猫 / 方块猫</span>
               </div>
-            </div>
-            <div class="home-style-pills" id="home-style-switcher"></div>
-          </section>
-          <section class="home-companion-card" id="home-companion-card" aria-label="今日陪伴">
-            <div class="home-companion-head">
-              <div>
+              <div class="home-style-pills" id="home-style-switcher"></div>
+            </section>
+
+            <section class="panel home-companion-card" id="home-companion-card" aria-label="今日陪伴">
+              <div class="panel-head">
                 <span class="home-bond-badge" id="home-bond-badge">Lv.1 · 初遇小团子</span>
-                <p class="home-companion-tip">在桌面上<strong>右键小猫</strong>，随时喂小鱼干、摸摸头、丢玩具或换配饰～</p>
+                <span class="panel-sub">桌面右键小猫可快捷互动</span>
               </div>
               <div class="home-companion-metrics">
                 <div class="home-metric"><strong id="metric-days">1</strong><span>相伴天数</span></div>
                 <div class="home-metric"><strong id="metric-minutes">0</strong><span>今日分钟</span></div>
-                <div class="home-metric"><strong id="metric-treats">0</strong><span>投喂鱼干</span></div>
-                <div class="home-metric"><strong id="metric-pets">0</strong><span>贴贴次数</span></div>
-              </div>
-            </div>
-          </section>
-          <div class="home-lower">
-            <section class="home-reminders" aria-labelledby="home-reminders-heading">
-              <div class="home-section-heading">
-                <h2 id="home-reminders-heading">贴心提醒</h2>
-                <span class="home-live-note">喝水、伸懒腰或日程，到点猫会叫你</span>
-              </div>
-              <div id="home-reminder-list" class="home-reminder-list" aria-live="polite">
-                <p class="home-empty">正在读取提醒…</p>
-              </div>
-              <form id="home-reminder-form" class="home-reminder-form">
-                <input id="home-reminder-time" type="time" required aria-label="提醒时间" />
-                <input id="home-reminder-text" type="text" maxlength="140" required placeholder="比如：喝口温水、活动一下肩膀" aria-label="提醒内容" />
-                <label class="home-reminder-daily"><input id="home-reminder-daily" type="checkbox" /> 每天</label>
-                <button type="submit">添加</button>
-              </form>
-              <p class="home-reminder-result" id="home-reminder-result" aria-live="polite"></p>
-            </section>
-            <section class="home-agent-summary" aria-labelledby="home-agents-heading">
-              <div class="home-section-heading">
-                <h2 id="home-agents-heading">扩展联动（可选）</h2>
-                <span class="home-live-note">接了 AI 工具后会同步动态</span>
-              </div>
-              <div id="home-agent-summary" class="home-agent-rows" aria-live="polite">
-                <p class="home-empty">正在读取接入状态…</p>
+                <div class="home-metric"><strong id="metric-treats">0</strong><span>鱼干</span></div>
+                <div class="home-metric"><strong id="metric-pets">0</strong><span>贴贴</span></div>
               </div>
             </section>
           </div>
-          <p class="home-footer">安静地待着，也算一起度过一段时间。</p>
+
+          <div class="home-lower">
+            <section class="panel home-reminders" aria-labelledby="home-reminders-heading">
+              <div class="panel-head">
+                <h2 id="home-reminders-heading">贴心提醒</h2>
+                <span class="panel-sub">到点小猫会叫你</span>
+              </div>
+              <div id="home-reminder-list" class="home-reminder-list" aria-live="polite">
+                <p class="home-empty">暂无提醒</p>
+              </div>
+              <form id="home-reminder-form" class="home-reminder-form">
+                <input id="home-reminder-time" type="time" required aria-label="提醒时间" />
+                <input id="home-reminder-text" type="text" maxlength="140" required placeholder="喝水、伸懒腰或日程提醒…" aria-label="提醒内容" />
+                <label class="home-reminder-daily"><input id="home-reminder-daily" type="checkbox" /> 每天</label>
+                <button type="submit" class="btn-primary btn-sm">添加</button>
+              </form>
+              <p class="home-reminder-result" id="home-reminder-result" aria-live="polite"></p>
+            </section>
+
+            <section class="panel home-agent-summary" aria-labelledby="home-agents-heading">
+              <div class="panel-head">
+                <h2 id="home-agents-heading">扩展联动</h2>
+                <span class="panel-sub">可选 · 同步 AI 工具动态</span>
+              </div>
+              <div id="home-agent-summary" class="home-agent-rows" aria-live="polite">
+                <p class="home-empty">读取中…</p>
+              </div>
+            </section>
+          </div>
         </section>
 
-        <!-- Agent 接入：展示全部已提供适配器的宿主，各用自己的安装入口 -->
-        <section class="page" id="page-agent">
-          <h2>已支持的工具</h2>
-          <p class="hint">
-            支持 Claude Code、Codex、WorkBuddy、豆包、Cursor 和 DeepSeek Harness。
-            展开对应工具查看接入方式；接入后，最近任务会出现在首页。
-          </p>
+        <!-- 互动 -->
+        <section class="page" id="page-play">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>小零食与动作</h2>
+              <span class="panel-sub">点一下立刻让猫咪表演</span>
+            </div>
+            <div class="play-treat-row">
+              <button id="play-feed-treat" class="btn-primary icon-btn" data-icon="fish" type="button">喂小鱼干</button>
+              <button id="play-do-cute" class="btn-soft icon-btn" data-icon="sparkles" type="button">随机卖萌</button>
+            </div>
+            <div class="action-chip-grid" id="quick-actions-grid" aria-label="快捷动作"></div>
+          </div>
 
-          <div class="accordion" id="agent-accordion">
-            <div class="accordion-item" data-agent-panel="claude">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="claude" aria-hidden="true"></span>Claude Code</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="claude-status-badge">○ 未接入</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="cat-card-line" id="claude-status-detail">还没有安装 hooks。</p>
-                <div class="accordion-actions">
-                  <button id="claude-connect" class="wide-button">一键接入</button>
-                  <button id="claude-disconnect" class="wide-button secondary" hidden>断开（移除 hooks）</button>
-                </div>
-                <p class="hint" id="claude-connect-result" hidden></p>
-                <p class="hint">
-                  推荐用 <strong>Claude Code 插件</strong>：<code>claude plugin marketplace add dushaobindoudou/lingxi</code>，
-                  再 <code>claude plugin install lingxi@lingxi</code>。它会在会话开始时检查灵犀、没开就打开、等你授权时提醒你，
-                  还会教 Claude 报告心情、记事和提醒；在 Claude Code 里用 <code>/lingxi:setup</code>、<code>/lingxi:status</code>。
-                </p>
-                <p class="hint">
-                  「一键接入」只装 hooks：把会话开始/结束、提问、授权弹窗、通知、待办完成、回合结束、出错八个 hooks 合并写入
-                  <code>~/.claude/settings.json</code>（原文件先备份成 <code>.lingxi-backup</code>，只追加，不覆盖你已有的 hooks）。
-                  断开会精确移除这几条。两种方式同时装也不会重复——插件发现这些 hooks 会自动让路。
-                </p>
-                <h2 class="section-gap" style="margin-top: 14px">任务流</h2>
-                <ul class="task-list" id="claude-task-list">
-                  <li class="task-list-empty">还没有任务事件。</li>
-                </ul>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>玩具与撸猫</h2>
+              <span class="panel-sub" id="toy-style-note">点击开启，再点一次收起</span>
+            </div>
+            <div class="option-grid play-options" id="toy-options"></div>
+            <div id="petting-controls" class="inline-banner" hidden>
+              <span>按住左键轻抚头部、身体或翻肚后的肚皮</span>
+              <button id="petting-belly" class="btn-soft btn-sm" type="button">翻个肚皮</button>
+            </div>
+            <div class="panel-footer-actions">
+              <button id="clear-toy" class="btn-ghost" type="button">收起当前玩具</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>让它说一句</h2>
+              <span class="panel-sub">在猫咪头顶弹出气泡</span>
+            </div>
+            <div class="inline-input-row">
+              <input id="say-input" type="text" maxlength="140" placeholder="比如：该休息一下啦～" aria-label="让它说一句" />
+              <button id="say-button" class="btn-primary" type="button">发送</button>
+            </div>
+            <p class="hint" id="say-result" aria-live="polite"></p>
+          </div>
+
+          <section class="panel" id="performance-section" hidden>
+            <div class="panel-head">
+              <h2>整屏演出</h2>
+              <span class="panel-sub">不影响正常点击和切窗</span>
+            </div>
+            <div class="option-grid play-options" id="performance-options"></div>
+            <p class="hint" id="performance-result" aria-live="polite"></p>
+            <div class="panel-footer-actions">
+              <button id="stop-performance" class="btn-ghost" type="button">停止当前演出</button>
+            </div>
+          </section>
+        </section>
+
+        <!-- 装扮 -->
+        <section class="page" id="page-appearance">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>猫咪大小</h2>
+            </div>
+            <div class="size-options" id="size-options">
+              <button data-scale="0.25">小<span>0.25×</span></button>
+              <button data-scale="0.5">中<span>0.5×</span></button>
+              <button data-scale="1">大<span>1×</span></button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>猫咪形态</h2>
+              <span class="panel-sub" id="style-hint">可随时切换</span>
+            </div>
+            <div class="option-grid two-col" id="style-options"></div>
+          </div>
+
+          <section class="panel" id="kitten-model-section">
+            <div class="panel-head">
+              <h2>3D 体型</h2>
+              <span class="panel-sub" id="kitten-model-hint">切换体型保留当前花色</span>
+            </div>
+            <div class="option-grid" id="kitten-model-options"></div>
+          </section>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2 id="skin-title">猫咪花色</h2>
+              <span class="panel-sub" id="skin-hint"></span>
+            </div>
+            <div class="coat-tabs" id="kitten-coat-tabs" hidden></div>
+            <div class="skin-options" id="skin-options"></div>
+          </div>
+
+          <section class="panel" id="camera-section">
+            <div class="panel-head">
+              <h2>观察视角</h2>
+              <span class="panel-sub">「自动」会在互动与走动间平滑过渡</span>
+            </div>
+            <div class="option-grid" id="camera-options"></div>
+          </section>
+
+          <details class="advanced-drawer">
+            <summary>高级 · 自定义资源</summary>
+            <div class="drawer-body">
+              <p class="hint">将自定义 JSON 或贴图放入配置目录的 <code>assets/</code> 后点击重新加载。</p>
+              <div class="asset-actions">
+                <button id="open-assets" class="btn-soft" type="button">打开资源目录</button>
+                <button id="install-templates" class="btn-soft" type="button">导出内置模板</button>
+                <button id="reload-assets" class="btn-primary" type="button">重新加载</button>
               </div>
+              <p class="hint" id="asset-status"></p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 性格 -->
+        <section class="page" id="page-personality">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>名字</h2>
+            </div>
+            <div class="inline-input-row">
+              <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" aria-label="猫咪名字" />
+              <button id="save-identity" class="btn-primary" type="button">保存</button>
+            </div>
+            <label class="field" hidden>
+              <span>性格备注</span>
+              <textarea id="cat-personality-input" maxlength="120" rows="2"></textarea>
+            </label>
+            <p class="hint" id="identity-saved-hint" hidden>已保存</p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>性格倾向</h2>
+              <span class="panel-sub">影响走动、玩耍和休息节奏</span>
+            </div>
+            <div class="trait-sliders" id="trait-sliders">
+              <label class="trait-slider" data-trait="independence">
+                <span>独立</span>
+                <input type="range" min="0" max="100" value="50" />
+              </label>
+              <label class="trait-slider" data-trait="curiosity">
+                <span>好奇</span>
+                <input type="range" min="0" max="100" value="50" />
+              </label>
+              <label class="trait-slider" data-trait="gentleness">
+                <span>温柔</span>
+                <input type="range" min="0" max="100" value="50" />
+              </label>
+              <label class="trait-slider" data-trait="playfulness">
+                <span>玩心</span>
+                <input type="range" min="0" max="100" value="50" />
+              </label>
+              <label class="trait-slider" data-trait="sleepiness">
+                <span>困意</span>
+                <input type="range" min="0" max="100" value="50" />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>鼠标避让距离</h2>
+              <span class="panel-sub">切换后立即生效</span>
+            </div>
+            <div class="preset-options" id="behavior-preset-options">
+              <button data-preset="quiet">安静<span>70px</span></button>
+              <button data-preset="balanced">均衡<span>100px</span></button>
+              <button data-preset="lively">活泼<span>150px</span></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 设置 -->
+        <section class="page" id="page-settings">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>通用</h2>
+            </div>
+            <div class="action-row">
+              <button id="toggle-visibility" class="btn-soft" type="button">隐藏猫咪</button>
+              <button id="reset-position" class="btn-soft" type="button">重置位置</button>
+            </div>
+            <div data-dev-only hidden class="dev-row">
+              <button id="open-debug" class="btn-ghost" type="button">打开调试台</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>声音与音效</h2>
+            </div>
+            <div class="setting-stack">
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <strong>朗读猫咪说的话</strong>
+                  <small>常用台词离线播放，其他内容使用语音朗读</small>
+                </span>
+                <input id="voice-enabled" type="checkbox" class="switch-input" />
+              </label>
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <strong>喵叫、呼噜与玩具音效</strong>
+                  <small>本机合成，适用于所有形态</small>
+                </span>
+                <input id="voice-sfx" type="checkbox" class="switch-input" />
+              </label>
+              <div class="volume-row">
+                <span>音量</span>
+                <input id="voice-volume" type="range" min="0" max="100" step="5" />
+                <span id="voice-volume-value" class="volume-val">70%</span>
+              </div>
+              <div class="option-grid two-col" id="voice-options"></div>
+              <div class="action-row">
+                <button id="voice-preview" class="btn-soft" type="button">试听音色</button>
+              </div>
+              <p class="hint" id="voice-status" role="status"></p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>交互与免打扰</h2>
+            </div>
+            <div class="setting-stack">
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <strong>避开正在输入的区域</strong>
+                  <small>仅检测输入框位置，不读取输入内容</small>
+                </span>
+                <input id="input-avoidance-enabled" type="checkbox" class="switch-input" />
+              </label>
+              <p class="hint compact-hint" id="input-avoidance-status" role="status"></p>
+              <button id="input-avoidance-permission" class="btn-soft" type="button" hidden>授权检测输入区域</button>
+
+              <hr class="divider" />
+
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <strong>偶尔自动播放小惊喜</strong>
+                  <small>间隔至少 10 分钟，关闭后仍可手动触发</small>
+                </span>
+                <input id="auto-effects-enabled" type="checkbox" class="switch-input" />
+              </label>
+              <p class="hint compact-hint" id="auto-effects-status" role="status"></p>
+            </div>
+          </div>
+
+          <details class="advanced-drawer">
+            <summary>高级 · 本地接口与 MCP 能力</summary>
+            <div class="drawer-body">
+              <div class="info-strip">
+                <span>MCP 状态：<span class="badge" id="mcp-status-badge">检查中…</span></span>
+                <span>本地桥：<code id="bridge-address">127.0.0.1:47811</code></span>
+                <span>令牌：<span class="badge" id="bridge-auth-badge">检查中…</span></span>
+              </div>
+              <p class="hint" id="mcp-status-detail"></p>
+              <p class="hint" id="bridge-auth-detail"></p>
+              <table class="tool-table">
+                <thead><tr><th>工具</th><th>作用</th><th>风险</th></tr></thead>
+                <tbody id="mcp-tool-rows"></tbody>
+              </table>
+              <p class="hint" id="mcp-agents-line"></p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 扩展联动 -->
+        <section class="page" id="page-agent">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>AI 工具联动</h2>
+              <span class="panel-sub">接入后猫咪可响应任务进度与提醒</span>
             </div>
 
-            <div class="accordion-item" data-agent-panel="codex">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="codex" aria-hidden="true"></span>Codex</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="codex-status-badge">检查中…</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="cat-card-line"><strong id="codex-next-step">正在检查接入状态…</strong></p>
-                <p class="hint" id="codex-parts">skill · 通知 · MCP</p>
-                <p class="cat-card-line" id="codex-status-detail">检查中…</p>
-                <div class="accordion-actions">
-                  <button id="codex-connect" class="wide-button">接入 skill 与通知</button>
-                  <button id="codex-skill-connect" class="wide-button secondary" hidden>接入 skill</button>
-                  <button id="codex-disconnect" class="wide-button secondary" hidden>断开（移除 notify）</button>
+            <div class="accordion" id="agent-accordion">
+              <div class="accordion-item" data-agent-panel="claude">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="claude" aria-hidden="true"></span>Claude Code</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="claude-status-badge">○ 未接入</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <p class="cat-card-line" id="claude-status-detail">未安装 hooks</p>
+                  <div class="accordion-actions">
+                    <button id="claude-connect" class="btn-primary" type="button">一键接入</button>
+                    <button id="claude-disconnect" class="btn-ghost" type="button" hidden>断开</button>
+                  </div>
+                  <p class="hint" id="claude-connect-result" hidden></p>
+                  <p class="hint">推荐使用插件：<code>claude plugin marketplace add dushaobindoudou/lingxi</code> 后安装 <code>lingxi@lingxi</code>。</p>
+                  <ul class="task-list" id="claude-task-list">
+                    <li class="task-list-empty">暂无任务记录</li>
+                  </ul>
                 </div>
-                <p class="hint" id="codex-connect-result" hidden></p>
-                <p class="hint">
-                  接入时先安装 skill，再往 <code>~/.codex/config.toml</code> 写一条 <code>notify</code>（原文件先备份成
-                  <code>.lingxi-backup</code>；你的注释、模型设置和其他 MCP server 都原样保留）。
-                  <code>notify</code> 由 Codex 自己在回合结束时调用，不经过模型判断——所以它是下限，不会漏。
-                </p>
-                <!-- 冲突时显示。不是“装不上”，是“装上会删掉别人的东西”，这两件事必须让用户分得清。 -->
-                <div class="card" id="codex-conflict" hidden>
-                  <p class="cat-card-line">配置里已经有一个 <code>notify</code>，是别的工具的：</p>
-                  <p class="hint"><code id="codex-conflict-existing"></code></p>
-                  <p class="hint">
-                    TOML 的 <code>notify</code> 只能有一个，直接覆盖会让那个工具静默失效，所以这里不会动它。
-                    <strong>两个都要是可以的</strong>——仓库里的安装器会把它合并成一个 fanout，
-                    你原来的程序排在前面，灵犀并排跟上，两边都拿到完整载荷：
-                  </p>
-                  <pre class="hint">bash &lt;repo&gt;/integrations/hosts/codex/install.sh</pre>
-                  <p class="hint">
-                    这个按钮做不了这件事：它要在没有仓库的 .app 上也能用，所以只做不需要仓库、
-                    又绝对安全的那部分。
-                  </p>
-                </div>
-                <p class="hint" id="codex-mcp-hint">
-                  skill 可通过灵犀 CLI 告诉猫这件事是关于什么的。MCP 提供额外的带类型工具；它依赖仓库，按需粘贴以下配置（<code>&lt;repo&gt;</code> 换成你的路径）：
-                </p>
-                <pre class="hint" id="codex-mcp-snippet">[mcp_servers.lingxi]
+              </div>
+
+              <div class="accordion-item" data-agent-panel="codex">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="codex" aria-hidden="true"></span>Codex</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="codex-status-badge">检查中…</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <p class="cat-card-line"><strong id="codex-next-step">正在检查…</strong> <span id="codex-parts"></span></p>
+                  <p class="cat-card-line" id="codex-status-detail"></p>
+                  <div class="accordion-actions">
+                    <button id="codex-connect" class="btn-primary" type="button">一键接入</button>
+                    <button id="codex-skill-connect" class="btn-soft" type="button" hidden>仅接入 skill</button>
+                    <button id="codex-disconnect" class="btn-ghost" type="button" hidden>断开</button>
+                  </div>
+                  <p class="hint" id="codex-connect-result" hidden></p>
+                  <div class="conflict-box" id="codex-conflict" hidden>
+                    <p class="cat-card-line">检测到已有 <code>notify</code>：<code id="codex-conflict-existing"></code></p>
+                    <pre class="code-box">bash &lt;repo&gt;/integrations/hosts/codex/install.sh</pre>
+                  </div>
+                  <p class="hint" id="codex-mcp-hint">可选 MCP 配置：</p>
+                  <pre class="code-box" id="codex-mcp-snippet">[mcp_servers.lingxi]
 command = "node"
 args = ["&lt;repo&gt;/packages/mcp-server/src/index.mjs"]
 
 [mcp_servers.lingxi.env]
 LINGXI_AGENT = "codex"
 LINGXI_AGENT_NAME = "Codex"</pre>
+                </div>
               </div>
-            </div>
 
-            <div class="accordion-item" data-agent-panel="workbuddy">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="workbuddy" aria-hidden="true"></span>WorkBuddy / CodeBuddy</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="workbuddy-status-badge">读取中…</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="cat-card-line">推荐在 WorkBuddy 会话里安装灵犀插件，自动报告对话开始、结束、授权和提问；skill 补充具体任务结果与心情。</p>
-                <pre class="hint">/plugin marketplace add dushaobindoudou/lingxi
+              <div class="accordion-item" data-agent-panel="workbuddy">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="workbuddy" aria-hidden="true"></span>WorkBuddy / CodeBuddy</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="workbuddy-status-badge">读取中…</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <pre class="code-box">/plugin marketplace add dushaobindoudou/lingxi
 /plugin install lingxi@lingxi</pre>
-                <p class="hint">需要 MCP 工具或手动接入时，下载仓库后在终端运行（将 <code>&lt;repo&gt;</code> 换成仓库路径）：</p>
-                <pre class="hint">bash &lt;repo&gt;/integrations/hosts/workbuddy/install.sh</pre>
-                <p class="hint">MCP 工具未出现时，在 WorkBuddy 的连接器管理里信任 lingxi；CLI 也可以报告任务。接入状态依据实际收到的报告或身份登记显示。</p>
-                <div class="accordion-actions"><button class="wide-button secondary" data-agent-guide="workbuddy">查看接入说明</button></div>
-                <p class="hint" data-guide-result hidden></p>
+                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="workbuddy">查看接入说明</button></div>
+                  <p class="hint" data-guide-result hidden></p>
+                </div>
               </div>
-            </div>
 
-            <div class="accordion-item" data-agent-panel="doubao">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="doubao" aria-hidden="true"></span>豆包</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="doubao-status-badge">读取中…</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="cat-card-line">通过 skill、CLI 和回合监听接入。监听报告开始、结束和等待回答，具体任务结果与心情由模型补充。</p>
-                <p class="hint">先安装并运行一次豆包，下载灵犀仓库后在终端运行（将 <code>&lt;repo&gt;</code> 换成仓库路径）：</p>
-                <pre class="hint">bash &lt;repo&gt;/integrations/hosts/doubao/install.sh</pre>
-                <p class="hint">装好后在豆包新开工作任务。当前接入使用 CLI；豆包里的灵犀 MCP 连接器默认不提供工具。</p>
-                <div class="accordion-actions"><button class="wide-button secondary" data-agent-guide="doubao">查看接入说明与向导</button></div>
-                <p class="hint" data-guide-result hidden></p>
+              <div class="accordion-item" data-agent-panel="doubao">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="doubao" aria-hidden="true"></span>豆包</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="doubao-status-badge">读取中…</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <pre class="code-box">bash &lt;repo&gt;/integrations/hosts/doubao/install.sh</pre>
+                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="doubao">查看接入说明</button></div>
+                  <p class="hint" data-guide-result hidden></p>
+                </div>
               </div>
-            </div>
 
-            <div class="accordion-item" data-agent-panel="cursor">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="cursor" aria-hidden="true"></span>Cursor</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="cursor-status-badge">读取中…</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="cat-card-line">安装用户级 hooks、skill 和 MCP；hooks 报告会话和回合变化，模型报告具体任务结果。</p>
-                <p class="hint">下载灵犀仓库后在终端运行（将 <code>&lt;repo&gt;</code> 换成仓库路径）：</p>
-                <pre class="hint">bash &lt;repo&gt;/integrations/hosts/cursor/install.sh</pre>
-                <p class="hint">装好后新开 Agent 会话；Cursor 第一次启动 lingxi MCP 时需要允许信任。</p>
-                <div class="accordion-actions"><button class="wide-button secondary" data-agent-guide="cursor">查看接入说明</button></div>
-                <p class="hint" data-guide-result hidden></p>
+              <div class="accordion-item" data-agent-panel="cursor">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="cursor" aria-hidden="true"></span>Cursor</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="cursor-status-badge">读取中…</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <pre class="code-box">bash &lt;repo&gt;/integrations/hosts/cursor/install.sh</pre>
+                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="cursor">查看接入说明</button></div>
+                  <p class="hint" data-guide-result hidden></p>
+                </div>
               </div>
-            </div>
 
-            <div class="accordion-item" data-agent-panel="dsh">
-              <button class="accordion-header">
-                <span class="accordion-title"><span class="accordion-mark" data-agent-mark="dsh" aria-hidden="true"></span>DeepSeek Harness</span>
-                <span class="accordion-side">
-                  <span class="badge badge-muted" id="dsh-status-badge">读取中…</span>
-                  <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-                </span>
-              </button>
-              <div class="accordion-body">
-                <p class="hint" id="dsh-status-detail">通过 DSH 动态插件向本机 <code>POST /task-event</code> 报告任务开始、进度和结束。每次调用都应带稳定的 <code>taskId</code> 与简洁的 <code>summary</code>；结束事件的摘要会显示在灵犀气泡里。</p>
-                <ol class="hint">
-                  <li>在 DSH 会话中用 <code>cordis_define</code> 创建插件，将 <code>integrations/hosts/dsh/lingxi-dsh-plugin.js</code> 内容放入 <code>code.host</code>。</li>
-                  <li>用 <code>cordis_run</code> 激活返回的 packageId；确认主界面显示最近任务后即可使用。</li>
-                </ol>
-                <p class="hint">完整参数、鉴权和故障排查：<code>integrations/hosts/dsh/README.md</code>。插件需在 DSH 会话重启后重新激活。</p>
+              <div class="accordion-item" data-agent-panel="dsh">
+                <button class="accordion-header" type="button">
+                  <span class="accordion-title"><span class="accordion-mark" data-agent-mark="dsh" aria-hidden="true"></span>DeepSeek Harness</span>
+                  <span class="accordion-side">
+                    <span class="badge badge-muted" id="dsh-status-badge">读取中…</span>
+                    <span class="accordion-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+                  </span>
+                </button>
+                <div class="accordion-body">
+                  <p class="hint" id="dsh-status-detail">在 DSH 中使用 <code>cordis_define</code> 加载 <code>integrations/hosts/dsh/lingxi-dsh-plugin.js</code> 并运行。</p>
+                </div>
               </div>
             </div>
           </div>
 
-          <h2 class="section-gap">权限与日志</h2>
-          <p class="hint">
-            界线划在<strong>会不会留下来</strong>，不是划在重要不重要。表情播错了四秒后就没了；
-            而一次 <code>visible: false</code> 会让你的猫消失，还看不出是哪个 agent 干的。
-            所以表演类（表情、动作、说话、玩具、任务事件）是 <code>performer</code> 就能做，
-            会保存下来的设置（<span id="perm-settings-fields">主题、视角、大小、显示</span>）
-            和写入备忘 / 提醒，要 <code>trusted</code>。
-          </p>
-          <p class="hint">
-            报上名字的 agent 默认是 <code>trusted</code>，这样它能写备忘和提醒。
-            可以在下面改成 <code>performer</code> 或 <code>observer</code>，已保存的选择优先。
-            没有身份的调用停在 <code>performer</code>。被挡下的调用会在响应里说明原因，
-            也会记进下面的日志，不会静默。
-          </p>
-          <table class="tool-table">
-            <thead><tr><th>Agent</th><th>权限</th><th>调用次数</th><th>最近</th></tr></thead>
-            <tbody id="agent-permission-rows"></tbody>
-          </table>
-          <p class="hint" id="agent-permission-result" hidden></p>
+          <details class="advanced-drawer">
+            <summary>高级 · 权限与调用日志</summary>
+            <div class="drawer-body">
+              <p class="hint">修改持久化设置（<span id="perm-settings-fields">主题、视角、大小、显示</span>）与提醒需 <code>trusted</code> 权限。</p>
+              <table class="tool-table">
+                <thead><tr><th>Agent</th><th>权限</th><th>次数</th><th>最近</th></tr></thead>
+                <tbody id="agent-permission-rows"></tbody>
+              </table>
+              <p class="hint" id="agent-permission-result" hidden></p>
 
-          <h2 class="section-gap">调用日志</h2>
-          <p class="hint" id="agent-log-note">
-            最近 200 条，内存里，重启清空。只记<strong>要了什么字段</strong>和结果，不记内容——
-            你写给猫的话、猫记住的事，都不在这里。
-          </p>
-          <table class="tool-table">
-            <thead><tr><th>时间</th><th>Agent</th><th>接口</th><th>要了什么</th><th>结果</th></tr></thead>
-            <tbody id="agent-log-rows"></tbody>
-          </table>
-        </section>
-
-        <!-- 6.3 性格与行为 -->
-        <section class="page" id="page-personality">
-          <h2>身份</h2>
-          <label class="field">
-            <span>名字</span>
-            <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" />
-          </label>
-          <label class="field" hidden>
-            <span>性格备注</span>
-            <textarea id="cat-personality-input" maxlength="120" rows="2"></textarea>
-          </label>
-          <button id="save-identity" class="wide-button">保存</button>
-          <p class="hint" id="identity-saved-hint" hidden>已保存</p>
-
-          <h2 class="section-gap">人格倾向</h2>
-          <p class="hint">
-            独立和好奇影响休息与探索的节奏，温柔影响步速，玩心影响追逐玩具的积极程度，
-            困意影响它什么时候想睡觉。调整后会逐渐表现出来。
-          </p>
-          <div class="trait-sliders" id="trait-sliders">
-            <label class="trait-slider" data-trait="independence">
-              <span>独立</span>
-              <input type="range" min="0" max="100" value="50" />
-            </label>
-            <label class="trait-slider" data-trait="curiosity">
-              <span>好奇</span>
-              <input type="range" min="0" max="100" value="50" />
-            </label>
-            <label class="trait-slider" data-trait="gentleness">
-              <span>温柔</span>
-              <input type="range" min="0" max="100" value="50" />
-            </label>
-            <label class="trait-slider" data-trait="playfulness">
-              <span>玩心</span>
-              <input type="range" min="0" max="100" value="50" />
-            </label>
-            <label class="trait-slider" data-trait="sleepiness">
-              <span>困意</span>
-              <input type="range" min="0" max="100" value="50" />
-            </label>
-          </div>
-
-          <h2 class="section-gap">行为预设</h2>
-          <p class="hint">调整猫咪与鼠标之间的避让距离，切换后立即生效。</p>
-          <div class="preset-options" id="behavior-preset-options">
-            <button data-preset="quiet">安静<span>70px</span></button>
-            <button data-preset="balanced">均衡<span>100px</span></button>
-            <button data-preset="lively">活泼<span>150px</span></button>
-          </div>
-        </section>
-
-        <!-- 玩法：零食 + 玩具 + 特效编排 -->
-        <section class="page" id="page-play">
-          <h2>小零食与贴贴</h2>
-          <p class="hint">
-            随手投喂一条香脆小鱼干，或让它卖个萌；也可以直接在桌面上<strong>右键小猫</strong>呼出快捷互动菜单。
-          </p>
-          <div class="play-treat-row">
-            <button id="play-feed-treat" class="wide-button icon-btn" data-icon="fish" type="button">喂小鱼干</button>
-            <button id="play-do-cute" class="wide-button secondary icon-btn" data-icon="sparkles" type="button">卖个萌</button>
-          </div>
-
-          <h2 class="section-gap">玩具与撸猫</h2>
-          <p class="hint" id="toy-style-note">
-            放下玩具后，猫会专心陪你玩；输入区域避让仍然优先。选择「撸猫」后，按住左键轻轻来回摸，松手就停。
-            毛线球有真实物理（会滚、减速、撞边反弹），猫够到就拍一爪把它打飞，所以不用你管它也能自己玩下去。
-          </p>
-          <div class="camera-options play-options" id="toy-options"></div>
-          <div id="petting-controls" hidden>
-            <p class="hint">摸头会蹭手，摸身体会放松拱背。先翻身露出肚皮，再轻轻摸；肚皮只在翻身停稳时响应。此时拖动鼠标是抚摸，不会拎起猫咪。</p>
-            <button id="petting-belly" class="wide-button secondary">翻个肚皮</button>
-          </div>
-          <button id="clear-toy" class="wide-button secondary">收起玩具 / 结束撸猫</button>
-
-          <h2 class="section-gap">说话</h2>
-          <p class="hint">在猫咪头顶显示一句话。接入 Agent 后，也会在这里显示任务提醒。</p>
-          <label class="field">
-            <span>让它说一句</span>
-            <input id="say-input" type="text" maxlength="140" placeholder="比如：该休息一下啦" />
-          </label>
-          <button id="say-button" class="wide-button">说出来</button>
-          <p class="hint" id="say-result" aria-live="polite"></p>
-
-          <section id="performance-section" hidden>
-            <h2 class="section-gap">特效</h2>
-            <p class="hint">
-              几秒钟的整屏演出：走位、身体动作、表情、镜头和屏幕特效一起编排。特效层不接收任何鼠标事件，
-              演出期间你照常点按钮、切窗口都不受影响。
-            </p>
-            <div class="camera-options play-options" id="performance-options"></div>
-            <p class="hint" id="performance-result" aria-live="polite"></p>
-            <button id="stop-performance" class="wide-button secondary">停止当前特效</button>
-          </section>
-        </section>
-
-        <!-- 6.4 外观 -->
-        <section class="page" id="page-appearance">
-          <h2>大小</h2>
-          <div class="size-options" id="size-options">
-            <button data-scale="0.25">小<span>0.25x</span></button>
-            <button data-scale="0.5">中<span>0.5x</span></button>
-            <button data-scale="1">大<span>1x</span></button>
-          </div>
-
-          <h2 class="section-gap">猫咪形态 / 风格</h2>
-          <div class="camera-options" id="style-options"></div>
-          <p class="hint" id="style-hint">
-            毛绒奶猫可随手摸头。绒毛 3D 奶猫需要独立模型包和 Chrome，其他 3D 形态可直接散步和玩玩具。
-          </p>
-
-          <section id="accessory-section">
-            <h2 class="section-gap">配饰装扮</h2>
-            <div class="camera-options" id="accessory-options"></div>
-            <p class="hint" id="accessory-hint">给软萌猫戴上小红铃铛、蝴蝶结、暖冬小围巾或头顶小嫩芽，切换即时生效。</p>
-          </section>
-
-          <h2 class="section-gap" id="skin-title">毛色主题</h2>
-          <div class="skin-options" id="skin-options"></div>
-          <p class="hint" id="skin-hint"></p>
-
-          <section id="camera-section">
-            <h2 class="section-gap">视角</h2>
-            <div class="camera-options" id="camera-options"></div>
-            <p class="hint">
-              视角决定你从多高的地方看它。选「自动」时：站着、被撸、追鼠标时平视对上眼，走动时切回 3/4 斜视，切换是渐变的。
-            </p>
-          </section>
-
-          <h2 class="section-gap">自定义资源</h2>
-          <p class="hint">
-            动作、表情、主题都是可编辑的 JSON 文件，放在应用配置目录的 <code>assets/</code> 里，改完点「重新加载」即可生效，
-            不用重新编译。<strong>每个文件都会先完整校验再生效</strong>——格式不对时保留内置版本并在下面显示原因，
-            不会出现半张脸或者关节拧断的情况。手绘贴图（身体图集 / 表情图）放 <code>assets/textures/</code>。
-          </p>
-          <div class="asset-actions">
-            <button id="open-assets" class="wide-button secondary">打开资源目录</button>
-            <button id="install-templates" class="wide-button secondary">导出内置资源为模板</button>
-            <button id="reload-assets" class="wide-button secondary">重新加载自定义资源</button>
-          </div>
-          <p class="hint" id="asset-status"></p>
-
-        </section>
-
-        <!-- 6.5 设置（四个分区合并成一页） -->
-        <section class="page" id="page-settings">
-          <h2>通用</h2>
-          <button id="toggle-visibility" class="wide-button">隐藏猫咪</button>
-          <button id="reset-position" class="wide-button secondary">重置位置</button>
-          <div data-dev-only hidden>
-            <button id="open-debug" class="wide-button secondary">打开调试台</button>
-            <p class="hint">开发工具：逐个检查动作、表情和本地接口。</p>
-          </div>
-
-          <h2 class="section-gap">自动特效</h2>
-          <div class="card">
-            <label><input id="auto-effects-enabled" type="checkbox" /> 允许猫咪偶尔给我小惊喜</label>
-            <p class="hint" id="auto-effects-status" role="status">自动特效默认关闭。</p>
-            <p class="hint">开启后，猫咪闲着时会自己偶尔来一段特效：放小屁最常见，跑酷、亲亲、发脾气、对着你尿尿或拉屎也会轮到；Agent 也会在值得庆祝、回应亲近的时刻播放。自动特效至少间隔 10 分钟。关闭后不会自动播放，手动特效仍可在「玩法」使用。</p>
-          </div>
-
-          <h2 class="section-gap">声音</h2>
-          <div class="card">
-            <label><input id="voice-enabled" type="checkbox" /> 朗读猫咪说的话</label><p class="hint">常用台词离线播放。若安装了 edge-tts，其他朗读文本会发送到在线语音服务。</p>
-            <label><input id="voice-sfx" type="checkbox" /> 喵叫、呼噜和玩具音效（所有形态）</label>
-            <label class="voice-volume">音量 <input id="voice-volume" type="range" min="0" max="100" step="5" /> <span id="voice-volume-value"></span></label>
-            <div class="camera-options" id="voice-options"></div>
-            <button id="voice-preview" class="wide-button secondary">试听</button>
-            <p class="hint" id="voice-status" role="status">检查中…</p>
-            <p class="hint">声音默认关闭。猫咪被隐藏、锁屏或熄屏时不会出声。朗读用 edge-tts（微软在线语音，需要联网），说过的句子会缓存在本机；没有 edge-tts 或连不上时改用系统自带的中文语音。音效都在本机合成。</p>
-          </div>
-
-          <h2 class="section-gap">输入时不打扰</h2>
-          <div class="card">
-            <label><input id="input-avoidance-enabled" type="checkbox" /> 避开正在输入的区域</label>
-            <p class="hint" id="input-avoidance-status" role="status">检查中…</p>
-            <button id="input-avoidance-permission" class="wide-button secondary" hidden>授权检测输入区域</button>
-            <p class="hint">只检测输入框与文本光标的位置，不读取输入内容、不记录按键。猫咪会让开输入框；大型编辑器优先避开正在输入的那一行。部分应用不提供文本光标位置时，会保护整个输入区域。</p>
-          </div>
-
-          <h2 class="section-gap">能力开放（MCP）</h2>
-          <div class="card">
-            <p class="cat-card-line">状态：<span class="badge" id="mcp-status-badge">检查中…</span></p>
-            <p class="hint" style="margin-top: 6px" id="mcp-status-detail"></p>
-          </div>
-          <!-- 行由 management.ts 从 packages/mcp-server 的工具目录渲染，页面不自己维护一份列表。
-               没有"状态"列：这张表里的每个工具都是实际在服务的，一列全是同一个值只会重新制造
-               它上一版的问题——六个虚构工具名，整列标着"未实现"。 -->
-          <table class="tool-table">
-            <thead><tr><th>名称</th><th>作用</th><th>风险</th></tr></thead>
-            <tbody id="mcp-tool-rows"></tbody>
-          </table>
-          <p class="hint" id="mcp-agents-line"></p>
-
-          <h2 class="section-gap">它怎么做反应</h2>
-          <div class="card">
-            <p class="cat-card-line">反应引擎（本地规则，始终开启）：</p>
-            <p class="cat-card-line">· 猫会避开鼠标；开启输入区域检测并授权后，也会避开输入框和正在输入的那一行。</p>
-            <p class="cat-card-line">· 放出玩具它就去玩，收走就散了，不需要切换什么模式。</p>
-            <p class="cat-card-line">· Agent 报上来的任务状态会变成表情 + 动作 + 一句话（见「Agent 接入」）。</p>
-          </div>
-
-          <h2 class="section-gap">数据隐私</h2>
-          <div class="card">
-            <p class="cat-card-line">交互统计：点击与拖拽次数</p>
-            <p class="cat-card-line">光标统计：只统计靠近猫咪的时长，不记录轨迹</p>
-          </div>
-          <p class="hint">
-            这些记录只在内存里，应用重启就清空，不写盘、不上传。Agent 的回复内容只用来生成猫的那句话，用完即丢。
-          </p>
-          <div class="card">
-            <p class="cat-card-line">本地 HTTP 桥只监听 <code id="bridge-address">127.0.0.1:47811</code>，不接受外部网络访问。</p>
-            <p class="cat-card-line">访问令牌：<span class="badge" id="bridge-auth-badge">检查中…</span></p>
-            <p class="hint" style="margin-top: 6px" id="bridge-auth-detail"></p>
-          </div>
+              <p class="hint" id="agent-log-note">最近 200 条调用记录（仅存内存，重启清空）。</p>
+              <table class="tool-table">
+                <thead><tr><th>时间</th><th>Agent</th><th>接口</th><th>字段</th><th>结果</th></tr></thead>
+                <tbody id="agent-log-rows"></tbody>
+              </table>
+            </div>
+          </details>
         </section>
       </main>
     </div>

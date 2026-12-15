@@ -9,12 +9,23 @@
 import './styles.css';
 import { createTauriDesktopHost } from './desktop-host.ts';
 import { createThreeRenderer } from './renderer.ts';
-import { createRealisticRenderer } from './realistic-renderer.ts';
-import { createFluffyLive2DRenderer } from './fluffy-live2d-renderer.ts';
+import {
+  DEFAULT_KITTEN_COAT,
+  DEFAULT_KITTEN_MODEL,
+  KITTEN_COATS,
+  KITTEN_MODELS,
+  nextKittenCoat,
+  nextKittenModel,
+  normalizeKittenCoat,
+  normalizeKittenModel,
+  type KittenModelId,
+} from './data/kitten-catalogue.ts';
 import { frameDelta } from './animation-clock.ts';
 import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx, type BubbleAttribution } from './fx/stage-fx.ts';
+import { createDesktopToys } from './fx/desktop-toys.ts';
+import { resolveActionAlias } from './anim/action-aliases.ts';
 import { agentLook } from './ui/icons.ts';
 import { createPerformanceGate } from './fx/performance-gate.ts';
 import { createPerformanceRunner } from './fx/performances.ts';
@@ -73,22 +84,9 @@ const TOY_CATALOGUE = [
 ];
 
 const LAUNCH_STYLE_KEY = 'lingxi.launch-style';
-const LAUNCH_STYLE_MIGRATED_KEY = 'lingxi.launch-style.fluffy-v1';
 function parseRenderStyle(value: string | null | undefined): RenderStyle {
-  if (value === 'kitten' || value === 'fluffy' || value === 'voxel' || value === 'realistic' || value === 'stylized') return value;
-  return 'fluffy';
-}
-function readLaunchStyle(): RenderStyle {
-  try {
-    if (!localStorage.getItem(LAUNCH_STYLE_MIGRATED_KEY)) {
-      localStorage.setItem(LAUNCH_STYLE_MIGRATED_KEY, '1');
-      localStorage.setItem(LAUNCH_STYLE_KEY, 'fluffy');
-      return 'fluffy';
-    }
-    return parseRenderStyle(localStorage.getItem(LAUNCH_STYLE_KEY));
-  } catch {
-    return 'fluffy';
-  }
+  if (value === 'kitten' || value === 'voxel') return value;
+  return 'kitten';
 }
 
 async function main() {
@@ -116,36 +114,23 @@ async function main() {
   // until the first transparent frame passes its silhouette check.
   let tryKitten = import.meta.env.DEV && import.meta.env.VITE_LINGXI_KITTEN === '1';
   let originalStyle: RenderStyle | undefined;
-  const stationary = (style: RenderStyle) => style === 'fluffy';
-  const lastStyle=readLaunchStyle();
-  const launchStyle: RenderStyle = lastStyle==='kitten'?'fluffy':lastStyle;
-  const firstRealistic: { ready?: Promise<void> } = {};
+  let currentKittenModel: KittenModelId = DEFAULT_KITTEN_MODEL;
+  let currentKittenCoat = DEFAULT_KITTEN_COAT;
+  const stationary = (_style: RenderStyle) => false;
+  const launchStyle: RenderStyle = 'voxel';
   const renderer = createRendererSwitcher({
-    kitten: preview ? () => preview.createKittenRenderer(error => {
+    kitten: preview ? () => preview.createKittenRenderer((error) => {
       console.warn('[kitten] stopped', error);
       tryKitten = false;
-      if (renderer.requestedStyle === 'kitten') fallbackKitten('fluffy');
-    }) : undefined,
-    fluffy: () => createFluffyLive2DRenderer({ fitCanvasToCat: true }),
-    stylized: () => createThreeRenderer({ look: 'stylized', fitCanvasToCat: true }),
+      if (renderer.requestedStyle === 'kitten') fallbackKitten('voxel');
+    }, { model: currentKittenModel, coat: currentKittenCoat }) : undefined,
     voxel: () => createThreeRenderer({ fitCanvasToCat: true }),
-    realistic: () => {
-      const trace = (message: string) => void invoke('debug_log', { message: `[realcat] ${message}` }).catch(() => {});
-      const url = `${import.meta.env.BASE_URL}characters/lingxi-realistic/current/cat.glb`;
-      trace(`creating, asset ${url}`);
-      const next = createRealisticRenderer({ assetUrl: url, fitCanvasToCat: true, shells: 32 });
-      next.ready.then(() => trace('model ready'), (error) => trace(`model failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`));
-      firstRealistic.ready ??= next.ready;
-      return next;
-    },
   }, launchStyle);
-  // opened on the realistic cat and its model will not load: fall back to the fluffy cat rather than an empty window
-  if (launchStyle === 'realistic') firstRealistic.ready?.catch(() => { if (renderer.activeStyle === 'realistic') void renderer.switchStyle('fluffy'); });
-  function fallbackKitten(style:RenderStyle){
-    tryKitten=false;
-    const next=style==='kitten'?'fluffy':style;
-    void invoke('set_render_style',{style:next}).catch(()=>{});
-    void emit('kitten-error','奶猫加载失败，已恢复可用形态。请检查模型包与 Chrome 的 WebGPU 支持。');
+  function fallbackKitten(style: RenderStyle) {
+    tryKitten = false;
+    const next: RenderStyle = style === 'kitten' ? 'voxel' : style;
+    void invoke('set_render_style', { style: next }).catch(() => {});
+    void emit('kitten-error', '绒毛 3D 奶猫加载失败，已自动切回方块猫。请检查本地模型包与 Chrome 的 WebGPU 支持。');
     applyRenderStyle(next);
   }
   function applyRenderStyle(style: string | undefined): void {
@@ -191,16 +176,18 @@ async function main() {
     log: dlog,
   });
   const fx = createStageFx({ onSay: (text) => voice.speak(text) });
+  const desktopToys = createDesktopToys();
   // what it says over and over and the pack does not have (another voice, a line added since): fetched ahead
   voice.prewarm(FIXED_LINES);
+  desktopToys.mount(stage);
   fx.mount(stage);
   dlog('renderer + fx layer mounted');
 
   let workArea: WorkArea = await host.ready();
   dlog(`workArea ready: ${JSON.stringify(workArea)}`);
   const workLogical = logicalSize(workArea);
-  const startPos = tryKitten || launchStyle === 'fluffy'
-    ? { x: Math.max(180, workLogical.width - (tryKitten ? 455 : 170)), y: Math.max(200, workLogical.height - 28) }
+  const startPos = tryKitten
+    ? { x: Math.max(180, workLogical.width - 455), y: Math.max(200, workLogical.height - 28) }
     : { x: workLogical.width / 2, y: workLogical.height / 2 };
   const engine = createLifeEngine({
     bounds: workLogical,
@@ -208,6 +195,7 @@ async function main() {
     toyInteraction: renderer.toyInteraction,
   });
   renderer.resize(logicalSize(workArea).width, logicalSize(workArea).height);
+  desktopToys.resize(logicalSize(workArea).width, logicalSize(workArea).height);
   dlog(`resized to ${JSON.stringify(logicalSize(workArea))}`);
 
   /**
@@ -335,6 +323,8 @@ async function main() {
     accessory?: string;
     camera: string;
     renderStyle?: string;
+    kittenModel?: string;
+    kittenCoat?: string;
     inputAvoidance?: boolean;
     autoEffects?: { enabled: boolean };
     /** The five sliders from 主界面. The engine reads these - see applyStatus. */
@@ -360,6 +350,14 @@ async function main() {
     if (status.accessory) {
       currentAccessoryId = normalizeAccessoryId(status.accessory);
       renderer.setAccessory?.(currentAccessoryId);
+    }
+    if (status.kittenModel) {
+      currentKittenModel = normalizeKittenModel(status.kittenModel);
+      renderer.setKittenModel?.(currentKittenModel);
+    }
+    if (status.kittenCoat) {
+      currentKittenCoat = normalizeKittenCoat(status.kittenCoat);
+      renderer.setKittenCoat?.(currentKittenCoat);
     }
     userCamera = status.camera;
     renderer.setCameraPreset?.(status.camera);
@@ -432,6 +430,7 @@ async function main() {
     workArea = next;
     engine.setBounds(logicalSize(next));
     renderer.resize(logicalSize(next).width, logicalSize(next).height);
+    desktopToys.resize(logicalSize(next).width, logicalSize(next).height);
     syncMargins();
   });
 
@@ -445,7 +444,11 @@ async function main() {
   let isCaptured = false; // mirrors the host's click-through state, to avoid redundant IPC calls
   let isMouseDown = false;
   let dragStartedAt = 0;
+  let dragStartPoint: { x: number; y: number } | null = null;
+  let dragActive = false;
   let dragMoved = false;
+  let lastTapBubbleAt = -Infinity;
+  const DRAG_THRESHOLD_PX = 6;
   // Yarn-ball wind-up state. Separate from the cat-drag state above: they are different
   // gestures on different objects that happen to share a mouse button.
   let isChargingToy = false;
@@ -596,6 +599,15 @@ async function main() {
     renderer.setSkin?.(event.payload);
     syncMargins();
   });
+  void listen<string>('set-kitten-model', (event) => {
+    currentKittenModel = normalizeKittenModel(event.payload);
+    renderer.setKittenModel?.(currentKittenModel);
+    syncMargins();
+  });
+  void listen<string>('set-kitten-coat', (event) => {
+    currentKittenCoat = normalizeKittenCoat(event.payload);
+    renderer.setKittenCoat?.(currentKittenCoat);
+  });
   void listen<string>('set-accessory', (event) => {
     currentAccessoryId = normalizeAccessoryId(event.payload);
     renderer.setAccessory?.(currentAccessoryId);
@@ -619,7 +631,8 @@ async function main() {
   // way. See src-tauri's spawn_perception_server for the HTTP half.
   void listen<{ id: string }>('play-action', (event) => {
     markInteresting();
-    const ok = renderer.playAction?.(event.payload.id) ?? false;
+    const resolved = resolveActionAlias(event.payload.id);
+    const ok = renderer.playAction?.(resolved) ?? false;
     if (!ok) dlog(`play-action: unknown clip ${event.payload.id}`);
   });
   void listen<{ name: string; holdMs?: number }>('play-expression', (event) => {
@@ -822,12 +835,26 @@ async function main() {
   function handleQuickAction(action: QuickAction) {
     markInteresting();
     if (action === 'kitten-coat') {
-      if (preview) void invoke('set_skin', { skin: preview.nextKittenSkin(currentSkinId) });
+      const next = nextKittenCoat(currentKittenCoat);
+      currentKittenCoat = next;
+      renderer.setKittenCoat?.(next);
+      void invoke('set_kitten_coat', { coat: next }).catch(() => {});
+      const spec = KITTEN_COATS.find((item) => item.id === next);
+      if (spec) fx.say(`换上「${spec.name}」花色啦～`, 2200, null);
+      return;
+    }
+    if (action === 'kitten-model') {
+      const next = nextKittenModel(currentKittenModel);
+      currentKittenModel = next;
+      renderer.setKittenModel?.(next);
+      void invoke('set_kitten_model', { model: next }).catch(() => {});
+      const spec = KITTEN_MODELS.find((item) => item.id === next);
+      if (spec) fx.say(`正在切换为「${spec.name}」…`, 2600, null);
       return;
     }
     if (action === 'kitten-exit') {
       tryKitten = false;
-      void invoke('set_render_style',{style:'fluffy'});
+      void invoke('set_render_style', { style: 'voxel' });
       return;
     }
     if (action === 'feed') { feedTreat(); return; }
@@ -912,6 +939,13 @@ async function main() {
     petting.setEnabled(false);
     engine.setPetting(false);
     engine.setToy(action);
+    if (renderer.activeStyle === 'kitten' && action === 'feather') {
+      fx.say('全局 3D 逗猫棒上线！全桌面挥动鼠标小猫就会追着扑腾啦～', 2800, null);
+    } else if (renderer.activeStyle === 'kitten' && action === 'yarn') {
+      fx.say('毛线球来啦！按住鼠标可蓄力甩飞哦～', 2400, null);
+    } else if (renderer.activeStyle === 'kitten' && action === 'laser') {
+      fx.say('激光笔准备就绪，看看小猫扑不扑得到～', 2400, null);
+    }
     void emit('play-mode', { kind: action });
   }
 
@@ -971,6 +1005,14 @@ async function main() {
       return;
     }
     if (!isCaptured || !cursor) return;
+    // Global 3D foxtail wand in kitten mode: clicking flicks the wand & stimulates CatToyGame!
+    if (renderer.activeStyle === 'kitten' && engine.toy?.kind === 'feather') {
+      markInteresting();
+      const pt = { x: event.clientX, y: event.clientY };
+      desktopToys.onWandFlick(pt.x, pt.y);
+      renderer.boopAt?.(pt);
+      return;
+    }
     // Clicking the yarn ball picks it UP and starts winding a throw, rather than grabbing the
     // cat. Whichever of the two the pointer is actually over wins - see the hit test in frame().
     if (overToy && engine.toy?.kind === 'yarn') {
@@ -980,9 +1022,10 @@ async function main() {
     isMouseDown = true;
     markInteresting();
     dragStartedAt = performance.now();
+    dragStartPoint = { x: event.clientX, y: event.clientY };
+    dragActive = false;
     dragMoved = false;
-    engine.beginDrag(cursor);
-    engineRecorder.record({ type: 'click_on_pet', at: dragStartedAt, position: cursor });
+    engineRecorder.record({ type: 'click_on_pet', at: dragStartedAt, position: dragStartPoint });
   });
   window.addEventListener('mousemove', (event) => {
     if (petting.enabled) {
@@ -1003,19 +1046,14 @@ async function main() {
       return;
     }
     if (!isMouseDown) return;
-    dragMoved = true;
-    // Use the native DOM event's own coordinates, not the relayed `cursor` var, for the
-    // actual drag tracking. `cursor` comes from Rust's NSEvent poll -> Tauri event ->
-    // webview relay, a real round-trip with IPC/serialization overhead on every step; the
-    // window already stops being click-through the moment a drag starts (see the
-    // `shouldCapture = hit || isMouseDown` logic in frame()), so real native mousemove
-    // events reach this listener directly, as fast as the browser delivers them, no relay
-    // needed. The window covers the full work area at its own origin, so clientX/clientY
-    // are already in the same logical, work-area-relative space life-engine expects - no
-    // conversion required. This is what was making drag specifically (not follow, which
-    // never needed to feel perfectly glued to the cursor) feel behind/unresponsive
-    // (reported as "拖动不太好使").
-    engine.updateDrag({ x: event.clientX, y: event.clientY });
+    const at = { x: event.clientX, y: event.clientY };
+    if (!dragActive && dragStartPoint) {
+      if (Math.hypot(at.x - dragStartPoint.x, at.y - dragStartPoint.y) < DRAG_THRESHOLD_PX) return;
+      dragActive = true;
+      dragMoved = true;
+      engine.beginDrag(dragStartPoint);
+    }
+    engine.updateDrag(at);
   });
   // Double-click is the deliberate "hello" gesture: a head bump, a burst of hearts and a
   // short line. Distinct from a click-drag (pick the cat up) and from hovering (it notices
@@ -1026,15 +1064,16 @@ async function main() {
     renderer.playAction?.('head-bump');
     renderer.playExpression?.('撒娇', 2600);
     const head = renderer.headScreenPoint?.();
-    if (head) fx.hearts(head.x, head.y, 7);
+    if (head) fx.hearts(head.x, head.y, 6);
     lastAffectionLine = pickAffectionLine(lastAffectionLine);
     voice.meow();
-    fx.say(lastAffectionLine, 2200);
+    fx.say(lastAffectionLine, 2100, null);
+    lastTapBubbleAt = performance.now();
     bumpCompanionStats({ pets: 1 });
     engineRecorder.record({ type: 'click_on_pet', at: performance.now(), position: cursor ?? { x: 0, y: 0 } });
   });
 
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('mouseup', (event) => {
     petting.release();
     if (isChargingToy) {
       engine.releaseCharge(performance.now(), aim);
@@ -1046,24 +1085,46 @@ async function main() {
     if (!isMouseDown) return;
     isMouseDown = false;
     const now = performance.now();
-    engine.endDrag(now);
+    const tapPoint = { x: event.clientX, y: event.clientY };
+    if (dragActive) {
+      engine.endDrag(now);
+      dragActive = false;
+    }
+    dragStartPoint = null;
     if (dragMoved && cursor) {
       engineRecorder.record({ type: 'drag_start', at: dragStartedAt, position: cursor });
       engineRecorder.record({ type: 'drag_end', at: now, position: cursor, durationMs: now - dragStartedAt });
-    } else if (!dragMoved && now - dragStartedAt < 260 && cursor) {
-      // Gentle single-tap: nose boop or paw high-five in fluffy mode!
-      const hitPart = renderer.boopAt?.(cursor);
+    } else if (!dragMoved && now - dragStartedAt < 280) {
+      // Tactile single-tap interaction (zero accidental drag twitch, restrained bubble frequency).
+      fx.tapRipple?.(tapPoint.x, tapPoint.y);
+      const hitPart = renderer.boopAt?.(tapPoint);
+      const head = renderer.headScreenPoint?.() ?? tapPoint;
+      const canTalk = now - lastTapBubbleAt >= 4500;
       if (hitPart === 'nose') {
-        const head = renderer.headScreenPoint?.();
-        if (head) fx.hearts(head.x, head.y, 4);
+        renderer.playAction?.('pet-head');
+        renderer.playExpression?.('开心', 2200);
+        fx.hearts(head.x, head.y, 3);
         voice.meow();
-        fx.say('唔！不要点人家粉粉的小鼻子啦～', 2200, null);
+        if (canTalk) {
+          const lines = ['呼噜呼噜～', '摸摸头最舒服啦～', '喵～我在呢'];
+          fx.say(lines[Math.floor(Math.random() * lines.length)], 1900, null);
+          lastTapBubbleAt = now;
+        }
         bumpCompanionStats({ pets: 1 });
       } else if (hitPart === 'paw') {
-        const head = renderer.headScreenPoint?.();
-        if (head) fx.hearts(head.x, head.y, 3);
-        voice.meow();
-        fx.say('击掌！今天也要开心哦～', 2200, null);
+        renderer.playAction?.('curious-tilt');
+        renderer.playExpression?.('好奇', 2000);
+        fx.hearts(tapPoint.x, tapPoint.y - 12, 2);
+        if (canTalk) {
+          fx.say('哎呀，尾巴可不能乱戳哦～', 1900, null);
+          lastTapBubbleAt = now;
+        }
+        bumpCompanionStats({ pets: 1 });
+      } else if (hitPart) {
+        renderer.playAction?.('purr-settle');
+        renderer.playExpression?.('温柔', 2000);
+        fx.hearts(head.x, head.y, 2);
+        lastPurrAt = now + 400;
         bumpCompanionStats({ pets: 1 });
       }
     }
@@ -1214,6 +1275,18 @@ async function main() {
       // the realistic cat's legs set its pace (a small one strolls, it does not skate); the voxel cat's legs follow any
       const pace = renderer.locomotionPace?.();
       engine.setPace(pace ? Math.min(1, pace / DEFAULT_WANDER_SPEED) : 1);
+      // Dual-zone global foxtail wand in kitten mode:
+      // - When wand is close (<= 215px): hold engine in place so native 3D CatToyGame plays.
+      // - When wand moves far (> 215px): let life-engine chase the global wand across the whole desktop!
+      const wandPt = engine.toy?.kind === 'feather' ? (cursor ?? engine.toy.position) : null;
+      const nativeKittenWand =
+        renderer.activeStyle === 'kitten'
+        && engine.toy?.kind === 'feather'
+        && wandPt != null
+        && Math.hypot(wandPt.x - engine.position.x, wandPt.y - engine.position.y) <= 215;
+      if (nativeKittenWand && engine.state !== 'dragged') {
+        engine.hold(320, now, false);
+      }
       // Fluffy Live2D kitten stays cozy where you placed it (no walking, no toys) and lets you pet directly!
       if (stationary(renderer.activeStyle)) {
         engine.setAvoidRadius(0);
@@ -1226,7 +1299,7 @@ async function main() {
       const input = inputAvoidanceEnabled && now - focusedInputSeenAt < 2000 ? focusedInput : null;
       engine.setProtectedRegions(inputProtectedRegions(input, workArea,
         renderer.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 }));
-      engine.setNaturalWander(renderer.activeStyle === 'realistic');
+      engine.setNaturalWander(renderer.activeStyle === 'kitten');
       engine.setSprintPace(renderer.sprintPace?.() ?? null);
       const snapshot = engine.tick(now, cursor, pointerOnPet);
       const yieldingToInput = snapshot.inputAvoidance.overlapping;
@@ -1251,7 +1324,23 @@ async function main() {
         ? renderer.pettingHitTest?.(cursor, exposedBelly) ?? null : null;
       const strokedInPassing = now < hoverStrokeUntil && wasHit && !isMouseDown;
 
-      renderer.render({ ...snapshot, pettingContact: (touched != null && touched !== 'belly') || strokedInPassing }, deltaSeconds, cursor);
+      renderer.render(
+        {
+          ...snapshot,
+          pettingContact: (touched != null && touched !== 'belly') || strokedInPassing,
+          voiceOpen: voice.mouthLevel(),
+        } as typeof snapshot & { pettingContact: boolean; voiceOpen: number },
+        deltaSeconds,
+        cursor,
+      );
+      // Render full-desktop physical toys (global foxtail wand, 2.5D bouncing yarn ball, optical laser)
+      desktopToys.render(
+        deltaSeconds,
+        snapshot.toy as Parameters<typeof desktopToys.render>[1],
+        cursor,
+        snapshot.position,
+        renderer.activeStyle === 'kitten' && !yieldingToInput,
+      );
       const clip = renderer.playingAction?.id;
       if (clip==='meow' && lastVoicedClip!==clip) voice.meow();
       lastVoicedClip=clip;
@@ -1260,7 +1349,20 @@ async function main() {
       if (affection || strokedInPassing) lastPurrAt = now;
       voice.purr(now - lastPurrAt < 1200);
       // the paw lands on the toy a beat after the swat starts (life-engine toySwatWindupMs)
-      if ((snapshot as { batted?: boolean }).batted) setTimeout(() => voice.tap(), 200);
+      if ((snapshot as { batted?: boolean }).batted) {
+        const toyAtBat = snapshot.toy;
+        const dirX = toyAtBat ? Math.sign(toyAtBat.position.x - snapshot.position.x) || 1 : 1;
+        setTimeout(() => {
+          voice.tap();
+          if (toyAtBat) desktopToys.onCatBat(toyAtBat.position.x, toyAtBat.position.y, dirX);
+        }, 160);
+        if (toyAtBat?.kind === 'laser') {
+          renderer.playAction?.('pounce');
+          setTimeout(() => renderer.playExpression?.('疑惑', 1800), 650);
+        } else if (toyAtBat?.kind === 'yarn') {
+          renderer.playAction?.('toy-swat');
+        }
+      }
       if (affection) {
         // Keep the belly pose while stroking it; do not interrupt the roll with a standing clip.
         if (affection.clip && renderer.playingAction?.id !== 'belly-up') renderer.playAction?.(affection.clip);
@@ -1272,8 +1374,13 @@ async function main() {
         const head = renderer.headScreenPoint?.();
         if (head) fx.hearts(head.x, head.y, 3);
       }
-      document.documentElement.style.cursor = petting.enabled && pointerOnPet
-        ? petting.pressed ? 'grabbing' : 'grab' : '';
+      document.documentElement.style.cursor = dragActive
+        ? 'grabbing'
+        : petting.enabled && pointerOnPet
+          ? petting.pressed ? 'grabbing' : 'grab'
+          : (wasHit || overToy) && !yieldingToInput
+            ? 'grab'
+            : '';
       fx.petHand(!yieldingToInput && snapshot.toy?.kind === 'pet' ? cursor : null);
 
       // --- sleep, made visible ----------------------------------------------------------
@@ -1355,7 +1462,7 @@ async function main() {
 
       // --- toy play: stalk, spring, rear up ---------------------------------------------
       const toyNow = snapshot.toy;
-      if (toyNow && snapshot.state === 'play_toy' && now >= toyReactionUntil && !performances.active) {
+      if (toyNow && !nativeKittenWand && snapshot.state === 'play_toy' && now >= toyReactionUntil && !performances.active) {
         const reaction = pickToyReaction({
           kind: toyNow.kind,
           distance: Math.hypot((snapshot.target ?? toyNow.position).x - snapshot.position.x,
@@ -1469,7 +1576,7 @@ async function main() {
         updateSuspension();
         // Compare before applying: setSkin rebuilds the rig and repaints both atlases, so
         // calling it every 1.5s because nothing changed would be genuinely expensive.
-        const json = JSON.stringify([status.scale, status.skin, status.accessory, status.camera, status.avoidRadius, status.renderStyle, status.inputAvoidance]);
+        const json = JSON.stringify([status.scale, status.skin, status.accessory, status.camera, status.avoidRadius, status.renderStyle, status.kittenModel, status.kittenCoat, status.inputAvoidance]);
         if (json === lastStatusJson) return;
         const missed = lastStatusJson !== '';
         lastStatusJson = json;

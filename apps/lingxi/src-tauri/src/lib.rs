@@ -182,10 +182,22 @@ const DEFAULT_ACCESSORY: &str = "bell-collar";
 const KNOWN_CAMERAS: [&str; 6] = ["look-up", "eye-level", "game", "shoulder", "overhead", "auto"];
 const DEFAULT_CAMERA: &str = "game";
 
-/// "外观 / 风格": which character renderer draws the cat - the 2.5D Live2D fluffy kitten (default),
-/// the stylized 3D cat, the voxel cat, or the realistic Blender-built one.
-const KNOWN_RENDER_STYLES: [&str; 5] = ["kitten", "fluffy", "stylized", "voxel", "realistic"];
-const DEFAULT_RENDER_STYLE: &str = "fluffy";
+/// "外观 / 风格": which character renderer draws the cat - the 3D fluffy WebGPU cat (`kitten`, default)
+/// or the classic voxel cat (`voxel`). Legacy styles (`fluffy`, `stylized`, `realistic`) migrate to `kitten`.
+const KNOWN_RENDER_STYLES: [&str; 2] = ["kitten", "voxel"];
+const DEFAULT_RENDER_STYLE: &str = "kitten";
+
+/// 绒毛 3D 奶猫专属模型体型与花色（与方块猫的 skins 隔离）.
+const KNOWN_KITTEN_MODELS: [&str; 4] = ["lingxi", "a", "b", "c"];
+const DEFAULT_KITTEN_MODEL: &str = "lingxi";
+const DEFAULT_KITTEN_COAT: &str = "lingxi";
+
+fn is_valid_kitten_coat(coat: &str) -> bool {
+    if coat == "lingxi" || coat == "original" {
+        return true;
+    }
+    coat.parse::<u8>().map(|n| n <= 35 && coat == n.to_string()).unwrap_or(false)
+}
 
 /// Toys and affection ("玩具"). Physical ids match life-engine's TOY_KINDS; petting
 /// is handled by the host interaction director. The engine owns the
@@ -290,6 +302,10 @@ struct PersistedSettings {
     camera: String,
     #[serde(default = "default_render_style")]
     render_style: String,
+    #[serde(default = "default_kitten_model")]
+    kitten_model: String,
+    #[serde(default = "default_kitten_coat")]
+    kitten_coat: String,
     #[serde(default = "default_input_avoidance")]
     input_avoidance: bool,
     #[serde(default)]
@@ -339,6 +355,14 @@ fn default_render_style() -> String {
     DEFAULT_RENDER_STYLE.to_string()
 }
 
+fn default_kitten_model() -> String {
+    DEFAULT_KITTEN_MODEL.to_string()
+}
+
+fn default_kitten_coat() -> String {
+    DEFAULT_KITTEN_COAT.to_string()
+}
+
 impl PersistedSettings {
     fn defaults() -> Self {
         Self {
@@ -355,6 +379,8 @@ impl PersistedSettings {
             accessory: default_accessory(),
             camera: default_camera(),
             render_style: default_render_style(),
+            kitten_model: default_kitten_model(),
+            kitten_coat: default_kitten_coat(),
             input_avoidance: true,
             auto_effects: false,
             realistic_default_applied: true,
@@ -399,10 +425,20 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         default_accessory()
     };
     let camera = if KNOWN_CAMERAS.contains(&settings.camera.as_str()) { settings.camera } else { default_camera() };
-    let render_style = if !settings.fluffy_default_applied || !KNOWN_RENDER_STYLES.contains(&settings.render_style.as_str()) {
-        default_render_style()
-    } else {
+    let render_style = if KNOWN_RENDER_STYLES.contains(&settings.render_style.as_str()) {
         settings.render_style
+    } else {
+        default_render_style()
+    };
+    let kitten_model = if KNOWN_KITTEN_MODELS.contains(&settings.kitten_model.as_str()) {
+        settings.kitten_model
+    } else {
+        default_kitten_model()
+    };
+    let kitten_coat = if is_valid_kitten_coat(&settings.kitten_coat) {
+        settings.kitten_coat
+    } else {
+        default_kitten_coat()
     };
     PersistedSettings {
         version: 1,
@@ -418,6 +454,8 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         accessory,
         camera,
         render_style,
+        kitten_model,
+        kitten_coat,
         input_avoidance: settings.input_avoidance,
         auto_effects: settings.auto_effects,
         realistic_default_applied: true,
@@ -461,6 +499,8 @@ struct TrayState {
     accessory: Mutex<String>,
     camera: Mutex<String>,
     render_style: Mutex<String>,
+    kitten_model: Mutex<String>,
+    kitten_coat: Mutex<String>,
     input_avoidance: AtomicBool,
     auto_effects: auto_effects::AutoEffects,
     voice: Mutex<voice::VoiceSettings>,
@@ -612,6 +652,20 @@ impl TrayState {
         self.persist();
     }
 
+    fn apply_kitten_model(&self, app: &tauri::AppHandle, model: &str) {
+        let model = if KNOWN_KITTEN_MODELS.contains(&model) { model } else { DEFAULT_KITTEN_MODEL };
+        *self.kitten_model.lock().unwrap() = model.to_string();
+        let _ = app.emit("set-kitten-model", model);
+        self.persist();
+    }
+
+    fn apply_kitten_coat(&self, app: &tauri::AppHandle, coat: &str) {
+        let coat = if is_valid_kitten_coat(coat) { coat } else { DEFAULT_KITTEN_COAT };
+        *self.kitten_coat.lock().unwrap() = coat.to_string();
+        let _ = app.emit("set-kitten-coat", coat);
+        self.persist();
+    }
+
     fn apply_accessory(&self, app: &tauri::AppHandle, accessory: &str) {
         let accessory = if KNOWN_ACCESSORIES.contains(&accessory) { accessory } else { DEFAULT_ACCESSORY };
         *self.accessory.lock().unwrap() = accessory.to_string();
@@ -647,6 +701,8 @@ impl TrayState {
             accessory: self.accessory.lock().unwrap().clone(),
             camera: self.camera.lock().unwrap().clone(),
             render_style: self.render_style.lock().unwrap().clone(),
+            kitten_model: self.kitten_model.lock().unwrap().clone(),
+            kitten_coat: self.kitten_coat.lock().unwrap().clone(),
             input_avoidance: self.input_avoidance.load(Ordering::Relaxed),
             auto_effects: self.auto_effects.enabled(),
             realistic_default_applied: true,
@@ -771,6 +827,16 @@ fn set_render_style(app: tauri::AppHandle, state: State<TrayState>, style: Strin
 }
 
 #[tauri::command]
+fn set_kitten_model(app: tauri::AppHandle, state: State<TrayState>, model: String) {
+    state.apply_kitten_model(&app, &model);
+}
+
+#[tauri::command]
+fn set_kitten_coat(app: tauri::AppHandle, state: State<TrayState>, coat: String) {
+    state.apply_kitten_coat(&app, &coat);
+}
+
+#[tauri::command]
 fn set_accessory(app: tauri::AppHandle, state: State<TrayState>, accessory: String) {
     state.apply_accessory(&app, &accessory);
 }
@@ -814,6 +880,9 @@ fn get_status(app: tauri::AppHandle, state: State<TrayState>, power: State<Power
         "camera": *state.camera.lock().unwrap(),
         "knownCameras": KNOWN_CAMERAS,
         "renderStyle": *state.render_style.lock().unwrap(),
+        "kittenModel": *state.kitten_model.lock().unwrap(),
+        "kittenCoat": *state.kitten_coat.lock().unwrap(),
+        "knownKittenModels": KNOWN_KITTEN_MODELS,
         "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
         "knownRenderStyles": KNOWN_RENDER_STYLES,
@@ -977,10 +1046,47 @@ fn set_auto_effects(app: tauri::AppHandle, state: State<TrayState>, enabled: boo
     let _ = app.emit("auto-effects-enabled", enabled);
 }
 
+fn resolve_action_alias(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    match trimmed {
+        "打招呼" | "招手" | "挥手" | "wave" | "wave-paw" | "hi" | "hello" => "paw-wave",
+        "问好" => "greeting",
+        "看着你" | "look" => "look-at-you",
+        "点头" | "同意" | "好的" | "nod" | "yes" => "nod-yes",
+        "摇头" | "拒绝" | "不要" | "shake" | "no" => "shake-head",
+        "鞠躬" | "致谢" | "谢谢" | "thanks" => "bow",
+        "欢呼" | "举爪" | "庆祝" | "celebrate" => "cheer",
+        "转圈" | "转一圈" | "开心转圈" | "twirl" => "spin",
+        "探头" | "偷看" | "peek" => "peek-curious",
+        "歪头" | "tilt" => "curious-tilt",
+        "坐下" | "端坐" => "sit",
+        "趴下" | "揣手" | "母鸡蹲" => "loaf",
+        "站起来" | "站起" | "stand" => "stand-alert",
+        "睡觉" | "打盹" | "sleep" | "nap" => "curled-sleep",
+        "伸懒腰" | "伸展" | "stretch" => "stretch-front",
+        "翻肚皮" | "翻身" | "belly" | "roll" => "belly-up",
+        "打滚" => "roll-right",
+        "踩奶" => "knead",
+        "蹭蹭" => "head-bump",
+        "贴贴" | "撒娇" => "affection",
+        "呼噜" => "purr-settle",
+        "舔爪" => "lick-paw",
+        "洗脸" | "groom" => "wash-face",
+        "喵" | "叫一声" => "meow",
+        "哈欠" | "打哈欠" => "yawn",
+        "扑" => "pounce",
+        "潜伏" => "stalk-crouch",
+        "拍爪" | "swat" => "toy-swat",
+        "跳" | "jump" => "hop-catch",
+        _ => trimmed,
+    }
+}
+
 /// 调试台: play one action clip right now. Same path an agent's `POST /action` takes.
 #[tauri::command]
 fn play_action(app: tauri::AppHandle, id: String) {
-    let _ = app.emit("play-action", serde_json::json!({ "id": id }));
+    let resolved = resolve_action_alias(&id);
+    let _ = app.emit("play-action", serde_json::json!({ "id": resolved }));
 }
 
 /// 调试台: hold one expression. `hold_ms` is a duration, not a latch - an expression that
@@ -3799,9 +3905,10 @@ fn apply_control_command(
     let stage_preflight_rejected: Vec<String> = if wants_stage {
         let mut problems: Vec<String> = Vec::new();
         if let Some(action) = command.get("action").and_then(|v| v.as_str()) {
-            if action.trim().is_empty() {
+            let resolved = resolve_action_alias(action);
+            if resolved.is_empty() {
                 problems.push("action: empty id".to_string());
-            } else if let Err(message) = check_known(&caps, "actions", "id", action, "action") {
+            } else if let Err(message) = check_known(&caps, "actions", "id", resolved, "action") {
                 problems.push(message);
             }
         }
@@ -3996,13 +4103,14 @@ fn apply_control_command(
     // had made the cat wave. Nothing downstream reports back, so the forward is the ONLY place
     // this can be caught.
     if let Some(action) = command.get("action").and_then(|v| v.as_str()) {
-        if action.trim().is_empty() {
+        let resolved = resolve_action_alias(action);
+        if resolved.is_empty() {
             rejected.push("action: empty id".to_string());
         } else {
-            match check_known(&caps, "actions", "id", action, "action") {
+            match check_known(&caps, "actions", "id", resolved, "action") {
                 Ok(()) => {
-                    let _ = app.emit("play-action", serde_json::json!({ "id": action }));
-                    applied.push(format!("action={action}"));
+                    let _ = app.emit("play-action", serde_json::json!({ "id": resolved }));
+                    applied.push(format!("action={resolved}"));
                 }
                 Err(message) => rejected.push(message),
             }
@@ -6857,6 +6965,8 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
         accessory: Mutex::new(DEFAULT_ACCESSORY.to_string()),
         camera: Mutex::new(DEFAULT_CAMERA.to_string()),
         render_style: Mutex::new(DEFAULT_RENDER_STYLE.to_string()),
+        kitten_model: Mutex::new(DEFAULT_KITTEN_MODEL.to_string()),
+        kitten_coat: Mutex::new(DEFAULT_KITTEN_COAT.to_string()),
         input_avoidance: AtomicBool::new(true),
         auto_effects: auto_effects::AutoEffects::default(),
         voice: Mutex::new(voice::VoiceSettings::default()),
@@ -7202,6 +7312,8 @@ pub fn run() {
             set_accessory,
             set_camera,
             set_render_style,
+            set_kitten_model,
+            set_kitten_coat,
             open_management,
             set_voice_settings,
             voice_status,
@@ -7353,7 +7465,14 @@ pub fn run() {
                 state.apply_skin(handle, &saved.skin);
                 state.apply_accessory(handle, &saved.accessory);
                 state.apply_camera(handle, &saved.camera);
-                state.apply_render_style(handle, &saved.render_style);
+                state.apply_kitten_model(handle, &saved.kitten_model);
+                state.apply_kitten_coat(handle, &saved.kitten_coat);
+                let restored_style = if saved.render_style == "kitten" && kitten::availability(handle) != "available" {
+                    "voxel"
+                } else {
+                    saved.render_style.as_str()
+                };
+                state.apply_render_style(handle, restored_style);
                 state.apply_voice(handle, saved.voice.clone());
                 if !saved.visible {
                     // Same code path as the runtime tray toggle. The companion window
@@ -8972,22 +9091,28 @@ command = "node"
     }
 
     #[test]
-    fn an_older_setting_moves_to_the_fluffy_cat_once_and_a_later_choice_sticks() {
+    fn an_older_setting_migrates_retired_styles_to_kitten_and_keeps_voxel() {
         let path = temp_settings_path("style-default");
-        // written before fluffy became the default: moves onto fluffy once
-        let body = serde_json::json!({
-            "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "stylized",
-            "realistic_default_applied": true, "stylized_default_applied": true
-        });
-        std::fs::write(&path, body.to_string()).unwrap();
-        assert_eq!(load_persisted_settings(Some(&path)).render_style, "fluffy");
-        // after the move, choosing voxel or stylized is kept
+        // retired styles (fluffy, stylized, realistic) migrate cleanly onto kitten
+        for retired in ["fluffy", "stylized", "realistic"] {
+            let body = serde_json::json!({
+                "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": retired,
+                "realistic_default_applied": true, "stylized_default_applied": true, "fluffy_default_applied": true
+            });
+            std::fs::write(&path, body.to_string()).unwrap();
+            assert_eq!(load_persisted_settings(Some(&path)).render_style, "kitten");
+        }
+        // choosing voxel is kept across restarts
         let body = serde_json::json!({
             "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "voxel",
+            "kitten_model": "c", "kitten_coat": "28",
             "fluffy_default_applied": true
         });
         std::fs::write(&path, body.to_string()).unwrap();
-        assert_eq!(load_persisted_settings(Some(&path)).render_style, "voxel");
+        let loaded = load_persisted_settings(Some(&path));
+        assert_eq!(loaded.render_style, "voxel");
+        assert_eq!(loaded.kitten_model, "c");
+        assert_eq!(loaded.kitten_coat, "28");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -9066,7 +9191,9 @@ command = "node"
             skin: "silver-brook".to_string(),
             accessory: "sprout".to_string(),
             camera: "eye-level".to_string(),
-            render_style: "fluffy".to_string(),
+            render_style: "kitten".to_string(),
+            kitten_model: "c".to_string(),
+            kitten_coat: "27".to_string(),
             input_avoidance: false,
             auto_effects: true,
             realistic_default_applied: true,

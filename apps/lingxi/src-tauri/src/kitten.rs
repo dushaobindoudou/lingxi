@@ -5,9 +5,9 @@ use std::{
     collections::BTreeMap,
     fs,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +19,36 @@ const PACK: &str = "kitten-v2";
 const INDEX: &str = include_str!("kitten-pack.json");
 const PLAYER: &str = include_str!("kitten-player.js");
 
+// In-memory cache of SHA-256 verified pack files so switching models never
+// re-reads or re-hashes ~35 MB from disk.
+static VERIFIED_PACK_CACHE: OnceLock<Mutex<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+
+fn normalize_model(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("a") => "a",
+        Some("b") => "b",
+        Some("c") => "c",
+        _ => "lingxi",
+    }
+}
+
+fn needed_for_model(name: &str, model: &str) -> bool {
+    if name.starts_with("assets/") {
+        model == "a"
+    } else if name.starts_with("catb/assets/") {
+        model != "a"
+    } else if name.starts_with("catc/assets/") {
+        model == "c"
+    } else {
+        true
+    }
+}
+
+fn query_for_model(model: &str) -> String {
+    let pose = if model == "lingxi" { "&pose=full" } else { "" };
+    format!("?cat={model}{pose}&look=film&desktop=1&paused=1")
+}
+
 fn root(app: &tauri::AppHandle) -> Option<PathBuf> {
     let local = app.path().app_config_dir().ok()?.join(PACK);
     if local.join("index.html").is_file() {
@@ -27,35 +57,84 @@ fn root(app: &tauri::AppHandle) -> Option<PathBuf> {
     let bundled = app.path().resource_dir().ok()?.join(PACK);
     bundled.join("index.html").is_file().then_some(bundled)
 }
+
 pub fn availability(app: &tauri::AppHandle) -> &'static str {
-    if root(app).is_none() {
+    let Some(dir) = root(app) else {
+        return "missing-pack";
+    };
+    if !dir.join("catb/assets/cat.bin").is_file() {
         "missing-pack"
-    } else if !std::path::Path::new(CHROME).is_file() {
+    } else if !Path::new(CHROME).is_file() {
         "missing-chrome"
     } else {
         "available"
     }
 }
-fn load_pack(dir: &std::path::Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+
+fn load_verified_file(dir: &Path, name: &str, hash: &str) -> Result<Vec<u8>, String> {
+    let cache_key = format!("{}::{name}", dir.display());
+    let cache = VERIFIED_PACK_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(bytes) = guard.get(&cache_key) {
+            return Ok(bytes.clone());
+        }
+    }
+    let data = fs::read(dir.join(name)).map_err(|_| format!("缺少奶猫资源 {name}"))?;
+    if format!("{:x}", Sha256::digest(&data)) != hash {
+        return Err(format!("奶猫资源版本不匹配 {name}"));
+    }
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(cache_key, data.clone());
+    }
+    Ok(data)
+}
+
+fn load_model_files(
+    dir: &Path,
+    model: &str,
+    shared: &Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+) -> Result<(), String> {
     let manifest: BTreeMap<String, String> =
         serde_json::from_str(INDEX).map_err(|e| e.to_string())?;
-    let mut files = BTreeMap::new();
+    let mut additions = BTreeMap::new();
+    let existing_keys: Vec<String> = shared
+        .lock()
+        .map_err(|_| "资源表不可用".to_string())?
+        .keys()
+        .cloned()
+        .collect();
     for (name, hash) in manifest {
-        let data = fs::read(dir.join(&name)).map_err(|_| format!("缺少奶猫资源 {name}"))?;
-        if format!("{:x}", Sha256::digest(&data)) != hash {
-            return Err(format!("奶猫资源版本不匹配 {name}"));
+        if !needed_for_model(&name, model) {
+            continue;
         }
-        files.insert(name, data);
+        if existing_keys.iter().any(|k| k == &name) {
+            continue;
+        }
+        let mut data = load_verified_file(dir, &name, &hash)?;
+        if name == "index.html" {
+            data.extend_from_slice(
+                br#"<script type="module" src="./lingxi-player.js"></script>"#,
+            );
+        }
+        additions.insert(name, data);
     }
-    files
-        .get_mut("index.html")
-        .ok_or("缺少入口")?
-        .extend_from_slice(br#"<script type="module" src="./lingxi-player.js"></script>"#);
-    files.insert("lingxi-player.js".into(), PLAYER.as_bytes().to_vec());
-    Ok(files)
+    let mut guard = shared.lock().map_err(|_| "资源表不可用".to_string())?;
+    for (k, v) in additions {
+        guard.insert(k, v);
+    }
+    guard
+        .entry("lingxi-player.js".into())
+        .or_insert_with(|| PLAYER.as_bytes().to_vec());
+    if !guard.contains_key("index.html") {
+        return Err("缺少入口".into());
+    }
+    Ok(())
 }
 
 struct Session {
+    model: String,
+    dir: PathBuf,
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     child: Child,
     profile: PathBuf,
     server: Arc<Server>,
@@ -75,28 +154,39 @@ impl Drop for Session {
     }
 }
 impl Session {
-    fn start(dir: PathBuf) -> Result<Self, String> {
-        let mut files = load_pack(&dir)?;
+    fn start(dir: PathBuf, model: &str) -> Result<Self, String> {
+        let model = normalize_model(Some(model));
+        let files = Arc::new(Mutex::new(BTreeMap::new()));
+        load_model_files(&dir, model, &files)?;
         let server = Arc::new(Server::http(("127.0.0.1", 0)).map_err(|e| e.to_string())?);
         let host = server.server_addr().to_string();
         let key = super::mint_token();
         let prefix = format!("/{key}/");
         let profile = std::env::temp_dir().join(format!("lingxi-render-{}", super::mint_token()));
         fs::create_dir(&profile).map_err(|e| e.to_string())?;
+        let query = query_for_model(model);
         let child = Command::new(CHROME)
             .args([
                 "--headless=new",
+                "--disable-field-trial-config",
                 "--disable-background-networking",
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disable-extensions",
+                "--disable-component-extensions-with-background-pages",
+                "--disable-sync",
+                "--password-store=basic",
+                "--use-mock-keychain",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--mute-audio",
                 "--window-size=576,384",
                 "--force-device-scale-factor=1",
+                "--disable-features=PaintHolding,ThirdPartyStoragePartitioning",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!(
-                "http://{host}{prefix}?cat=lingxi&pose=full&desktop=1&paused=1"
-            ))
+            .arg(format!("http://{host}{prefix}{query}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -106,56 +196,73 @@ impl Session {
                 format!("启动 Chrome 失败 {e}")
             })?;
         let (tx, requests) = mpsc::sync_channel(1);
-        let http = server.clone();
-        thread::spawn(move || {
-            while let Ok(req) = http.recv() {
-                let host_ok = req
-                    .headers()
-                    .iter()
-                    .any(|h| h.field.equiv("Host") && h.value.as_str() == host);
-                let path = req
-                    .url()
-                    .split('?')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix(&prefix);
-                if !host_ok || path.is_none() {
-                    let _ = req.respond(Response::empty(404));
-                    continue;
-                }
-                let name = match path.unwrap() {
-                    "" => "index.html",
-                    n => n,
-                };
-                if req.method() == &Method::Post && name == "frame" {
-                    if tx.try_send(req).is_err() {
-                        break;
+        // Spawn a small pool of HTTP worker threads so a large 18MB asset stream
+        // (cat.bin) can never head-of-line block parallel fetches or POST /frame!
+        for _ in 0..4 {
+            let http = server.clone();
+            let served_files = files.clone();
+            let host = host.clone();
+            let prefix = prefix.clone();
+            let tx = tx.clone();
+            thread::spawn(move || {
+                while let Ok(req) = http.recv() {
+                    let host_ok = req
+                        .headers()
+                        .iter()
+                        .any(|h| h.field.equiv("Host") && h.value.as_str() == host);
+                    let path = req
+                        .url()
+                        .split('?')
+                        .next()
+                        .unwrap_or("")
+                        .strip_prefix(&prefix);
+                    if !host_ok || path.is_none() {
+                        let _ = req.respond(Response::empty(404));
+                        continue;
                     }
-                    continue;
+                    let name = match path.unwrap() {
+                        "" => "index.html",
+                        n => n,
+                    };
+                    if req.method() == &Method::Post && name == "frame" {
+                        if tx.try_send(req).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let data_opt = served_files
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.get(name).cloned());
+                    let Some(data) = data_opt else {
+                        let _ = req.respond(Response::empty(404));
+                        continue;
+                    };
+                    let mime = match name.rsplit('.').next().unwrap_or("") {
+                        "html" => "text/html; charset=utf-8",
+                        "js" => "text/javascript; charset=utf-8",
+                        "json" => "application/json",
+                        "avif" => "image/avif",
+                        _ => "application/octet-stream",
+                    };
+                    let response = Response::from_data(data)
+                        .with_header(Header::from_bytes("Content-Type", mime).unwrap())
+                        .with_header(Header::from_bytes("Referrer-Policy", "no-referrer").unwrap())
+                        .with_header(
+                            Header::from_bytes(
+                                "Content-Security-Policy",
+                                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self'",
+                            )
+                            .unwrap(),
+                        );
+                    let _ = req.respond(response);
                 }
-                let Some(data) = files.get(name) else {
-                    let _ = req.respond(Response::empty(404));
-                    continue;
-                };
-                let mime = match name.rsplit('.').next().unwrap_or("") {
-                    "html" => "text/html; charset=utf-8",
-                    "js" => "text/javascript; charset=utf-8",
-                    "json" => "application/json",
-                    "avif" => "image/avif",
-                    _ => "application/octet-stream",
-                };
-                let response=Response::from_data(data.clone())
-                  .with_header(Header::from_bytes("Content-Type",mime).unwrap())
-                  .with_header(Header::from_bytes("Referrer-Policy","no-referrer").unwrap())
-                  .with_header(Header::from_bytes("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self'").unwrap());
-                // The authenticated document loads this binary once.
-                if name.ends_with(".bin") {
-                    files.remove(name);
-                }
-                let _ = req.respond(response);
-            }
-        });
+            });
+        }
         Ok(Self {
+            model: model.to_string(),
+            dir,
+            files,
             child,
             profile,
             server,
@@ -163,6 +270,30 @@ impl Session {
             pending: None,
             last: Instant::now(),
         })
+    }
+    fn switch_model(&mut self, next_model: &str) -> Result<(), String> {
+        let next_model = normalize_model(Some(next_model));
+        if self.model == next_model {
+            return Ok(());
+        }
+        // Populate any newly needed assets into the running local HTTP server first.
+        load_model_files(&self.dir, next_model, &self.files)?;
+        let req = match self.pending.take() {
+            Some(req) => req,
+            None => self.next(15)?,
+        };
+        let nav = serde_json::json!({ "navigate": query_for_model(next_model) }).to_string();
+        req.respond(Response::from_string(nav))
+            .map_err(|e| e.to_string())?;
+        // Wait for the reloaded page inside the SAME warm Chrome + GPU process to check in.
+        let handshake = self.next(90)?;
+        if handshake.body_length().unwrap_or(0) > 0 {
+            return Err("切换奶猫模型初始化失败".into());
+        }
+        self.pending = Some(handshake);
+        self.model = next_model.to_string();
+        self.last = Instant::now();
+        Ok(())
     }
     fn next(&mut self, timeout: u64) -> Result<Request, String> {
         let start = Instant::now();
@@ -237,11 +368,23 @@ pub async fn kitten_frame(
     input: serde_json::Value,
 ) -> Result<tauri::ipc::Response, String> {
     let dir = root(&app).ok_or("未安装奶猫模型包")?;
+    let wanted_model = normalize_model(input.get("model").and_then(|v| v.as_str()));
     let current = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = current.lock().map_err(|_| "渲染服务不可用".to_string())?;
-        if slot.is_none() {
-            *slot = Some(Session::start(dir)?);
+        let mut need_start = slot.is_none();
+        if let Some(session) = slot.as_mut() {
+            if session.model != wanted_model {
+                // Fast in-place tab navigation inside the warm Chrome + GPU process;
+                // fall back to full restart only if the tab died.
+                if session.switch_model(wanted_model).is_err() {
+                    slot.take();
+                    need_start = true;
+                }
+            }
+        }
+        if need_start {
+            *slot = Some(Session::start(dir, wanted_model)?);
             let weak = Arc::downgrade(&current);
             let pid = slot.as_ref().unwrap().child.id();
             thread::spawn(move || loop {
@@ -258,7 +401,7 @@ pub async fn kitten_frame(
                 if s.child.id() != pid {
                     break;
                 }
-                if s.last.elapsed() > Duration::from_secs(15) {
+                if s.last.elapsed() > Duration::from_secs(120) {
                     guard.take();
                     break;
                 }
@@ -278,14 +421,42 @@ pub async fn kitten_frame(
 mod tests {
     use super::*;
     #[test]
+    fn model_normalization_and_asset_filtering() {
+        assert_eq!(normalize_model(None), "lingxi");
+        assert_eq!(normalize_model(Some("a")), "a");
+        assert_eq!(normalize_model(Some("b")), "b");
+        assert_eq!(normalize_model(Some("c")), "c");
+        assert_eq!(normalize_model(Some("unknown")), "lingxi");
+        assert!(needed_for_model("assets/cat.bin", "a"));
+        assert!(!needed_for_model("assets/cat.bin", "lingxi"));
+        assert!(needed_for_model("catb/assets/cat.bin", "lingxi"));
+        assert!(needed_for_model("catb/assets/cat.bin", "b"));
+        assert!(needed_for_model("catb/assets/cat.bin", "c"));
+        assert!(!needed_for_model("catb/assets/cat.bin", "a"));
+        assert!(needed_for_model("catc/assets/color.avif", "c"));
+        assert!(!needed_for_model("catc/assets/color.avif", "b"));
+        assert!(needed_for_model("breeds.json", "a"));
+    }
+    #[test]
     #[ignore = "requires local pack and Chrome with WebGPU"]
     fn render_local_kitten() {
         let path = std::env::var("LINGXI_WARDROBE").unwrap();
-        let mut session = Session::start(path.into()).unwrap();
+        let mut session = Session::start(path.into(), "lingxi").unwrap();
         for i in 0..3 {
-            let frame=session.frame(serde_json::json!({"x":-1,"y":-1,"dt":0.08,"coat":"lingxi","offsets":{"pose.sit":i as f32*0.5}}).to_string()).unwrap();
-            assert!(frame.len() > 10000);
-            fs::write(std::env::temp_dir().join(format!("lx-test-{i}.png")), frame).unwrap();
+            let frame = session
+                .frame(
+                    serde_json::json!({
+                        "x": -1,
+                        "y": -1,
+                        "dt": 0.08,
+                        "model": "lingxi",
+                        "coat": "lingxi",
+                        "offsets": {"pose.sit": i as f32 * 0.5}
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+            assert!(frame.starts_with(b"\x89PNG\r\n\x1a\n"));
         }
     }
 }

@@ -103,5 +103,5 @@ test('unknown notifications get no reply; tools/list still works end to end', as
   assert.equal(frames.length, 1);
   assert.equal(frames[0].id, 9);
   assert.ok(Array.isArray(frames[0].result?.tools));
-  assert.equal(frames[0].result.tools.length, 13);
+  assert.equal(frames[0].result.tools.length, 14);
 });

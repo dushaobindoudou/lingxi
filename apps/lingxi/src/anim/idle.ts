@@ -40,30 +40,36 @@ export function createIdleAnimator(rig: Rig): IdleAnimator {
     strideVoxels: gait.strideVoxels,
 
     update(rig, elapsed, dt, cycles, walkAmount) {
-      // --- breathing: joint rotation only, never torso scale (principle one) ---
+      const walkCycle = cycles * Math.PI * 2;
+      // --- breathing & walking torso linkage: joint rotation only, never torso scale ---
       const breath = Math.sin(elapsed * BREATH_HZ * Math.PI * 2);
+      const walkPitch2 = walkAmount * 0.022 * Math.sin(2 * walkCycle - 0.6);
+      const walkPitch1 = walkAmount * 0.026 * Math.sin(2 * walkCycle - 1.35);
+      const walkYaw = walkAmount * 0.036 * Math.sin(walkCycle);
+      const walkRoll = walkAmount * 0.032 * Math.sin(walkCycle - 0.25);
       // Rest-relative, like the tail and legs below: a bare assignment here would silently
       // discard whatever curve skeleton.json's restPose authored into the spine and neck.
-      rig.node('spine2').rotation.x = rig.restRotation('spine2')[0] + breath * 0.002;
-      rig.node('spine1').rotation.x = rig.restRotation('spine1')[0] + breath * 0.003;
-      // Neck counter-rotates so the head doesn't nod along with the ribcage.
-      rig.node('neck2').rotation.x = rig.restRotation('neck2')[0] - breath * 0.004;
+      rig.node('spine2').rotation.x = rig.restRotation('spine2')[0] + breath * 0.002 + walkPitch2;
+      rig.node('spine1').rotation.x = rig.restRotation('spine1')[0] + breath * 0.003 + walkPitch1;
+      rig.node('spine2').rotation.y = rig.restRotation('spine2')[1] + walkYaw;
+      rig.node('spine1').rotation.y = rig.restRotation('spine1')[1] - walkYaw * 1.15;
+      rig.node('spine2').rotation.z = rig.restRotation('spine2')[2] + walkRoll * 0.55;
+      rig.node('spine1').rotation.z = rig.restRotation('spine1')[2] - walkRoll * 0.65;
+      // Neck counter-rotates so the head stays level and steady while the ribcage glides.
+      rig.node('neck2').rotation.x = rig.restRotation('neck2')[0] - breath * 0.004 - (walkPitch1 + walkPitch2) * 0.85;
+      rig.node('neck2').rotation.z = rig.restRotation('neck2')[2] + walkRoll * 0.1;
 
       // --- tail: per-segment delay. Segment n chases segment n-1's CURRENT value, with
       // stiffness falling off down the chain, so one driver produces a travelling wave. ---
+      // When walking, sync the tail wave to the gait cycle so it counterbalances the stride.
       const quietPhase = elapsed % 12;
       const tailEnvelope = quietPhase < 3 ? Math.sin(quietPhase / 3 * Math.PI) ** 2 : 0;
-      // Amplitudes are divided by the segment count because these rotations COMPOUND: every
-      // segment is a child of the one before it, and in steady state they all settle near the
-      // same driven value, so the tip's angle is roughly the sum of all seven. The original
-      // per-segment 0.08/0.10 therefore produced ~0.7rad (40 degrees) of sweep at the tip. The
-      // tail stands straight up, so that sweep sits at the very top of the silhouette and reads
-      // as the whole cat swaying side to side ("还会有左右摇晃的感觉") even though the body and
-      // head are provably motionless. These constants are the intended TIP amplitude.
       const TAIL_TIP_SWAY_IDLE = 0.13;
-      const TAIL_TIP_SWAY_WALK = 0.26;
-      const perSegment = (TAIL_TIP_SWAY_IDLE * tailEnvelope + walkAmount * TAIL_TIP_SWAY_WALK) / TAIL_SEGMENTS.length;
-      const tailDrive = Math.sin(elapsed * TAIL_HZ * Math.PI * 2) * perSegment;
+      const TAIL_TIP_SWAY_WALK = 0.30;
+      const idleDrive = Math.sin(elapsed * TAIL_HZ * Math.PI * 2) * (TAIL_TIP_SWAY_IDLE * tailEnvelope);
+      const walkDrive = Math.sin(walkCycle - 0.45) * (walkAmount * TAIL_TIP_SWAY_WALK);
+      const tailDrive = (idleDrive * (1 - walkAmount) + walkDrive) / TAIL_SEGMENTS.length;
+      const tailBounce = walkAmount * 0.018 * Math.sin(2 * walkCycle - 0.8);
       for (let i = 0; i < TAIL_SEGMENTS.length; i += 1) {
         const t = i / (TAIL_SEGMENTS.length - 1);
         const k = THREE.MathUtils.lerp(SPRING_TUNING.tailRoot.k, SPRING_TUNING.tailTip.k, t);
@@ -72,9 +78,8 @@ export function createIdleAnimator(rig: Rig): IdleAnimator {
         const value = stepSpring(tailSprings[i], target, k, d, dt);
         const node = rig.node(TAIL_SEGMENTS[i]);
         node.rotation.y = value;
-        // Sway rides on top of the authored arc rather than replacing it - the curve lives
-        // in skeleton.json's restPose, not as literals here.
-        node.rotation.x = rig.restRotation(TAIL_SEGMENTS[i])[0] + value * 0.2;
+        // Sway and gentle stride bounce ride on top of the authored arc in skeleton.json.
+        node.rotation.x = rig.restRotation(TAIL_SEGMENTS[i])[0] + value * 0.2 + tailBounce * (0.4 + 0.6 * t);
       }
 
       // --- blink: random interval, short duration. Eye boxes squash in Y; that is the voxel

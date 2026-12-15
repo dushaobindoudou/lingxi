@@ -1,11 +1,12 @@
 // Warm frosted-glass floating quick-action menu right next to the desktop cat (right-click).
 // Lets users feed treats, pet, toss toys, swap accessories, or open the Cozy Home in one click
 // without hunting for the menu bar icon.
-import { ACCESSORIES, type AccessoryId } from '../rig/stylized-accessories.ts';
+import { type AccessoryId } from '../rig/stylized-accessories.ts';
 import { uiIcon, type IconName } from './icons.ts';
 
 export type QuickAction =
   | 'kitten-coat'
+  | 'kitten-model'
   | 'kitten-exit'
   | 'feed'
   | 'pet'
@@ -173,7 +174,6 @@ export function createDesktopQuickMenu(
   }
 
   function open(at: { x: number; y: number }, state: QuickMenuState) {
-    const acc = ACCESSORIES.find((a) => a.id === state.accessory) ?? ACCESSORIES[0];
     root.replaceChildren();
 
     const head = document.createElement('div');
@@ -184,27 +184,16 @@ export function createDesktopQuickMenu(
     const grid = document.createElement('div');
     grid.className = 'lx-qm-grid';
 
-    const isFluffy = state.renderStyle === 'fluffy';
     const items: { action: QuickAction; icon: IconName; label: string; active?: boolean; wide?: boolean }[] = state.renderStyle === 'kitten'
       ? [
+          { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: state.activeToy === 'feather' ? '收起逗猫棒' : '全局逗猫棒', active: state.activeToy === 'feather' },
+          { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: state.activeToy === 'yarn' ? '收起毛线球' : '物理毛线球', active: state.activeToy === 'yarn' },
+          { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: state.activeToy === 'laser' ? '收起激光笔' : '激光笔', active: state.activeToy === 'laser' },
           { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
+          { action: 'pose-belly', icon: 'heart', label: '翻肚皮' },
+          { action: 'feed', icon: 'fish', label: '喂小鱼干' },
+          { action: 'kitten-model', icon: 'cat', label: '换个体型' },
           { action: 'kitten-coat', icon: 'sparkles', label: '换个花色' },
-          { action: 'pose-sleep', icon: 'moon', label: '打个盹' },
-          { action: 'feed', icon: 'fish', label: '喂小鱼干' },
-          { action: state.activeToy === 'yarn' ? 'clear-toy':'yarn', icon: 'yarn', label:'毛线球' },
-          { action: state.activeToy === 'feather' ? 'clear-toy':'feather', icon: 'feather', label:'逗猫棒' },
-          { action: state.activeToy === 'laser' ? 'clear-toy':'laser', icon: 'target', label:'激光笔' },
-          { action: 'toggle-sfx', icon:'volume-2',label:state.sfxEnabled?'关闭音效':'开启音效' },
-          { action: 'open-home', icon: 'house', label: '打开猫咪小窝', wide:true },
-        ]
-      : isFluffy
-      ? [
-          { action: 'feed', icon: 'fish', label: '喂小鱼干' },
-          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
-          { action: 'pose-belly', icon: 'paw-print', label: '翻肚皮' },
-          { action: 'pose-sleep', icon: 'moon', label: '蜷团睡' },
-          { action: 'pose-groom', icon: 'droplets', label: '洗脸舔爪' },
-          { action: 'cute', icon: 'sparkles', label: '卖个萌' },
           {
             action: 'toggle-sfx',
             icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
@@ -221,7 +210,6 @@ export function createDesktopQuickMenu(
           { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: '逗猫棒', active: state.activeToy === 'feather' },
           { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: '激光笔', active: state.activeToy === 'laser' },
           { action: 'cute', icon: 'sparkles', label: '卖个萌' },
-          { action: 'cycle-accessory', icon: acc.icon, label: `换配饰 · ${acc.name}`, wide: true },
           {
             action: 'toggle-sfx',
             icon: state.sfxEnabled ? 'volume-2' : 'volume-x',

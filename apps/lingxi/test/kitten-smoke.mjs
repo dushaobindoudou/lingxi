@@ -42,7 +42,7 @@ try {
   const before = await pixels();
   assert.ok(before.edge>100 && before.body>10000);
   if (process.env.KITTEN_CAPTURE) await page.screenshot({path:process.env.KITTEN_CAPTURE,omitBackground:true});
-  await page.evaluate(() => window.__lingxi.renderer.setSkin('ink-sesame'));
+  await page.evaluate(() => window.__lingxi.renderer.setKittenCoat('2'));
   await advance();
   const after = await pixels();
   assert.ok(before.red - after.red > 10);
