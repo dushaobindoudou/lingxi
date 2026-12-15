@@ -307,6 +307,47 @@ function buildTools(ctx) {
       },
     }),
     tool({
+      name: 'lingxi_act',
+      description: '一步组合动作（支持中文和英文别名）、表情、说话和屏幕移动。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+          expression: { type: 'string' },
+          say: { type: 'string' },
+          moveTo: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+          seconds: { type: 'number' },
+          priority: { type: 'string', enum: PRIORITIES },
+        },
+      },
+      execute: async function ({ action, expression, say, moveTo, seconds, priority }) {
+        if (!action && !expression && !say && !moveTo) return { ok: false, error: 'Provide at least one of action, expression, say, or moveTo.' };
+        if (moveTo && (!Number.isFinite(moveTo.x) || !Number.isFinite(moveTo.y))) {
+          return { ok: false, error: 'moveTo requires finite x and y coordinates.' };
+        }
+        const holdMs = Math.round((seconds ?? 4) * 1000);
+        const applied = [];
+        if (action || expression || say) {
+          const result = await withIdentity(ctx, () => callBridge(ctx, 'POST', '/control', {
+            ...(action ? { action } : {}),
+            ...(expression ? { expression, holdMs } : {}),
+            ...(say ? { say, sayMs: Math.min(8000, Math.max(1800, holdMs)) } : {}),
+            agent: AGENT_ID, priority: priorityOf({ priority }, 'status'),
+          }));
+          if (bridgeFailed(result)) return result;
+          if (Array.isArray(result.applied)) applied.push(...result.applied);
+        }
+        if (moveTo) {
+          const result = await callBridge(ctx, 'POST', '/intent', {
+            targetPoint: { x: moveTo.x, y: moveTo.y }, holdMs,
+          });
+          if (bridgeFailed(result)) return { ...result, applied };
+          applied.push('moveTo');
+        }
+        return { ok: true, applied };
+      },
+    }),
+    tool({
       name: 'lingxi_express',
       description:
         '直接设一个表情或播一个动作片段。名字必须来自 lingxi_capabilities。任务结果优先用 lingxi_task，让猫自己选反应；这个工具只用于打招呼、庆祝这类直接表演。以前的名字是 lingxi_react。',
