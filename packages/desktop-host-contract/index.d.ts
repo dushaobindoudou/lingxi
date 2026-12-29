@@ -102,6 +102,17 @@ export interface ToyInteraction {
 
 export type PettingRegion = 'head' | 'body' | 'belly';
 
+export interface BehaviorProfile {
+  preset?: 'quiet' | 'balanced' | 'lively' | string;
+  personality?: {
+    independence?: number;
+    curiosity?: number;
+    gentleness?: number;
+    playfulness?: number;
+    sleepiness?: number;
+  };
+}
+
 export interface Renderer {
   /** Surface hit on the posed cat; no screen-box approximation. */
   pettingHitTest?(point: { x: number; y: number }, bellyExposed: boolean): PettingRegion | null;
@@ -126,6 +137,10 @@ export interface Renderer {
   setKittenModel?(model: string): void;
   /** Switch the 3D fluffy kitten procedural coat (lingxi / original / 0..35). Optional. */
   setKittenCoat?(coat: string): void;
+  /** Switch the humanoid companion model (keqing / huangquan / jinliu / yaemiko / raiden / furina). Optional. */
+  setHumanModel?(model: string): void;
+  /** Apply humanoid look options (outfit, hair, hosiery, lighting). Optional. */
+  setHumanLooks?(looks: Record<string, string>): void;
   /** Switch the wearable accessory ("配饰") by id. Optional: ignored by renderers without accessories. */
   setAccessory?(id: string): void;
   /**
@@ -165,12 +180,16 @@ export interface Renderer {
    * also survives a camera change and a custom skin with different proportions.
    */
   setPerformanceScale?(heightFraction: number | null, seconds?: number): void;
+  /** Update the renderer's autonomous idle behavior profile from Main UI preset & personality sliders. */
+  setBehaviorProfile?(profile: BehaviorProfile): void;
   /**
    * Play a named action clip right now, ahead of whatever the renderer's own scheduler would
    * have chosen. Returns false for an unknown id. Optional: a renderer with no clip library
    * has nothing to play.
    */
   playAction?(id: string): boolean;
+  /** Immediately interrupt the current action clip (e.g. so the cat bolts after a moving laser or rolling yarn ball). */
+  cancelAction?(): void;
   /** Hold a named expression for `holdMs` (renderer's choice of default). False if unknown. */
   playExpression?(name: string, holdMs?: number): boolean;
   /**
@@ -178,10 +197,12 @@ export interface Renderer {
    * keep the character still for the clip's duration - an action and locomotion both want the
    * body, and a cat that walks out from under its own grooming animation reads as broken.
    */
-  readonly playingAction?: { id: string; remainingMs: number; legFree: boolean } | null;
+  readonly playingAction?: { id: string; remainingMs: number; legFree: boolean; priority?: string } | null;
   /** Ground the character covered by itself since last asked (logical px) - a pounce that has landed - for the host to
    *  move the simulation on by (life engine `lunge`); null when there is none. Asked once a frame, after render. */
   takeLunge?(): { x: number; y: number } | null;
+  /** Live rendered screen anchor (logical CSS px) of the cat's feet when decoupled from engine.position. */
+  visualPosition?(): { x: number; y: number } | null;
   /** Where the character's head currently is on screen, for anchoring overlays like a speech
    *  bubble. Same logical pixel space as resize/render. */
   headScreenPoint?(): { x: number; y: number };

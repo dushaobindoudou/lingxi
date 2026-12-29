@@ -213,19 +213,17 @@ const DEFAULTS = Object.freeze({
   traitInfluence: [0.6, 1.6],
 
   // --- toys (see TOY_KINDS) -------------------------------------------------------------
-  toyChaseSpeedMultiplier: 3.2, // a cat going after a toy sprints; this is not a stroll
+  toyChaseSpeedMultiplier: 3.4, // a cat going after a toy sprints; this is not a stroll
   toyReach: 34, // how close the cat's anchor gets before it can bat the toy
-  toyBatCooldownMs: 520, // one swat per approach, not one per frame
-  // The paw goes up before the ball goes anywhere: the cat stops on the ball, draws back and strikes, and the ball
-  // leaves as the paw comes down. Launched on contact, the ball flew off before any paw had moved and the play read as
-  // a ball bouncing off a running cat ("看不到他玩的动作，也不会踢球").
-  toySwatWindupMs: 200,
-  toyBatSpeed: 520, // px/s imparted to the yarn ball by a swat
-  // Most strikes are taps that roll the ball a paw's reach or two (toyTapSpeed, px/s), so the cat plays with it where
-  // it lies - batting it about, after it, batting again - and only now and then sends it flying. Every swat a full
-  // toyBatSpeed sent the ball ~270px off, and the game was the cat running after it ("应该把玩，用脚拍，追逐").
-  toyTapChance: 0.7,
-  toyTapSpeed: 200,
+  toyBatCooldownMs: 380, // snappy rally rhythm: one swat/kick/stomp per approach
+  // The paw goes up before the ball goes anywhere: brief crisp wind-up so the kick/tap lands visually on contact.
+  toySwatWindupMs: 150,
+  toyStompHoldMs: 340, // brief paw-pin stomp on the yarn ball before pushing/kicking it rolling again
+  toyBatSpeed: 640, // px/s imparted to the yarn ball by a full kick
+  // Mix of light paws-between taps (roll < 0.30), playful stomp-and-push (0.30..0.52), and big kicks (>= 0.52)
+  // so the cat kicks the ball far across the screen, stomps/pins it, and excitedly chases after it!
+  toyTapChance: 0.52,
+  toyTapSpeed: 195,
   toyFriction: 1.9, // per-second exponential decay of the yarn ball's speed
   toyRestSpeed: 12, // below this the ball counts as stopped
   toyBounceLoss: 0.62, // speed kept after bouncing off a screen edge
@@ -629,8 +627,10 @@ export function createLifeEngine(config = {}) {
   let pointerEngaged = false;
   let toy = null; // { kind, position:{x,y}, velocity:{x,y} } | null - see TOY_KINDS
   let lastBatAt = -Infinity;
-  let swatLaunchAt = null; // the wound-up swat's strike, while the paw is up
-  let batThisTick = false; // one-frame flag the renderer turns into a pounce/swat clip
+  let swatLaunchAt = null; // the wound-up swat/kick/stomp strike timestamp
+  let pendingBatKind = null; // 'tap' | 'stomp' | 'kick'
+  let batThisTick = false; // one-frame flag the renderer turns into a kick/stomp/swat clip
+  let batKindThisTick = null; // 'tap' | 'stomp' | 'kick' | null
   let toyHoldUntil = 0;
   let petting = false;
   let holdUntil = 0; // stand still until this timestamp - see hold()
@@ -906,6 +906,7 @@ export function createLifeEngine(config = {}) {
     };
     lastBatAt = -Infinity;
     swatLaunchAt = null;
+    pendingBatKind = null;
     charge = null;
     // The yarn ball arrives in your hand; the other props are cursor-driven.
     toyHeld = kind === 'yarn';
@@ -937,6 +938,8 @@ export function createLifeEngine(config = {}) {
     if (!isFinitePoint(velocity)) return;
     charge = null;
     toyHeld = false;
+    swatLaunchAt = null;
+    pendingBatKind = null;
     toy.velocity = { x: velocity.x, y: velocity.y };
   }
 
@@ -1079,11 +1082,21 @@ export function createLifeEngine(config = {}) {
   /** The cat's half of the game: run the toy down, and swat it when in reach. */
   function chaseToy(now, deltaSeconds, previousPosition, previousPetPosition) {
     state = 'play_toy';
-    // Paw up over the ball: hold still, ball held under it, and strike on time.
+    // Paw up over (or stomping down on) the ball: trap/slow the rolling ball under the paw, then kick/push on time!
     if (swatLaunchAt != null) {
-      if (toy.kind !== 'yarn' || toyHeld || charge) { swatLaunchAt = null; }
-      else if (now < swatLaunchAt) { toy.velocity = { x: 0, y: 0 }; return; }
-      else { swatLaunchAt = null; launchYarn(); return; }
+      if (toy.kind !== 'yarn' || toyHeld || charge) { swatLaunchAt = null; pendingBatKind = null; }
+      else if (now < swatLaunchAt) {
+        const damp = Math.exp(-deltaSeconds * (pendingBatKind === 'stomp' ? 28 : 16));
+        toy.velocity = { x: toy.velocity.x * damp, y: toy.velocity.y * damp };
+        return;
+      }
+      else {
+        const kind = pendingBatKind ?? 'tap';
+        swatLaunchAt = null;
+        pendingBatKind = null;
+        launchYarn(kind);
+        return;
+      }
     }
     const interaction = () => toyInteraction?.({
       kind: toy.kind, position: { ...toy.position }, previousPosition,
@@ -1120,11 +1133,23 @@ export function createLifeEngine(config = {}) {
       if (toy.kind === 'yarn' && isFinitePoint(contact?.contactPosition)) toy.position = { ...contact.contactPosition };
       lastBatAt = now;
       batThisTick = true;
-      // Only the yarn ball can actually be sent flying. Swatting the wand or the laser plays
-      // the swat animation and achieves nothing, which is correct and is the joke.
+      // Only the yarn ball can actually be kicked/stomped/tapped. Swatting the wand or the laser plays
+      // the strike animation without moving it.
       if (toy.kind === 'yarn') {
-        toy.velocity = { x: 0, y: 0 };
-        swatLaunchAt = now + cfg.toySwatWindupMs;
+        const roll = random();
+        const kind = roll < cfg.toyTapChance * 0.58
+          ? 'tap'
+          : roll < cfg.toyTapChance
+            ? 'stomp'
+            : 'kick';
+        pendingBatKind = kind;
+        batKindThisTick = kind;
+        toy.velocity = kind === 'stomp'
+          ? { x: toy.velocity.x * 0.08, y: toy.velocity.y * 0.08 }
+          : { x: toy.velocity.x * 0.25, y: toy.velocity.y * 0.25 };
+        swatLaunchAt = now + (kind === 'stomp' ? cfg.toyStompHoldMs : cfg.toySwatWindupMs);
+      } else {
+        batKindThisTick = 'tap';
       }
     } else if (touching() && toy.kind === 'yarn' && isFinitePoint(contact?.contactPosition)) {
       // Prevent a thrown yarn ball from clipping straight through the cat's body during bat cooldown.
@@ -1146,18 +1171,27 @@ export function createLifeEngine(config = {}) {
     }
   }
 
-  /** The swat lands: the ball away from the cat. */
-  function launchYarn() {
-    // Away from the cat, with a wide random spread so the rally never turns into the ball
-    // shuttling along one line forever.
+  /** The swat/stomp/kick lands: send the yarn ball rolling or flying away so the cat can chase it! */
+  function launchYarn(kind = 'tap') {
     const dx = toy.position.x - position.x;
     const dy = toy.position.y - position.y;
     const base = Math.hypot(dx, dy) < 1e-6 ? rand(0, Math.PI * 2) : Math.atan2(dy, dx);
-    const tap = random() < cfg.toyTapChance;
-    // a tap goes off to the side as often as ahead: batted between the paws, not punted
-    const angle = base + (tap ? rand(-1.4, 1.4) : rand(-0.9, 0.9));
-    const speed = tap ? cfg.toyTapSpeed * rand(0.8, 1.25) : cfg.toyBatSpeed * rand(0.65, 1);
-    toy.velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+    if (kind === 'kick') {
+      // Strong athletic kick: drives the yarn ball far across the desktop so the cat sprints after it!
+      const angle = base + rand(-0.72, 0.72);
+      const speed = cfg.toyBatSpeed * rand(0.88, 1.18);
+      toy.velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+    } else if (kind === 'stomp') {
+      // After briefly pinning/stomping the ball under both paws, flick it out at medium-brisk speed to restart the chase!
+      const angle = base + rand(-1.05, 1.05);
+      const speed = cfg.toyTapSpeed * rand(1.65, 2.25);
+      toy.velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+    } else {
+      // Light playful paw tap between paws
+      const angle = base + rand(-1.35, 1.35);
+      const speed = cfg.toyTapSpeed * rand(0.78, 1.15);
+      toy.velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+    }
   }
 
   function shortestAngle(radians) {
@@ -1429,6 +1463,11 @@ export function createLifeEngine(config = {}) {
    */
   function hold(ms, now, includeToy = false) {
     if (!Number.isFinite(ms)) return;
+    if (ms <= 0) {
+      holdUntil = 0;
+      if (includeToy) toyHoldUntil = 0;
+      return;
+    }
     holdUntil = Math.max(holdUntil, now + clamp(ms, 0, cfg.maxHoldMs));
     if (includeToy) toyHoldUntil = Math.max(toyHoldUntil, now + clamp(ms, 0, cfg.maxHoldMs));
   }
@@ -1643,6 +1682,7 @@ export function createLifeEngine(config = {}) {
     // interval just ended, which is the interval the drain applies to.
     updateVitals(now, elapsedMs, state === 'wander' || state === 'play_toy' || state === 'ai_directed');
     batThisTick = false;
+    batKindThisTick = null;
     turning = 0; // set by moveToward when it actually steers this tick
     chargeAmount = charge ? Math.min(1, (now - charge.since) / cfg.toyChargeMaxMs) : 0;
     updatePointerInitiative(cursor, deltaSeconds, pointerOnPet);
@@ -1938,6 +1978,7 @@ export function createLifeEngine(config = {}) {
         : null,
       /** True for exactly the one frame the cat swats the toy - drives the swat animation. */
       batted: batThisTick,
+      batKind: batKindThisTick,
       /**
        * The slow-moving inner state: what makes 14:00 different from 04:00, and hour six of a
        * session different from hour one.
