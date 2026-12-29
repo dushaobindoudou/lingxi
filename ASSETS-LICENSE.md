@@ -38,10 +38,12 @@
 - 上游 `three/assets/tex` 的公开织物贴图（`fiber.png`、`floral.png`、`jacquard.png`、`laceborder.png`、
   `mesh-knit.png`）同样来自该公开仓库，按 MIT 引用；如权利人另行说明其素材不在 MIT 范围内，应移除并替换。
 
-## 3. 字体
+## 3. 字体与音效
 
 - `apps/lingxi/public/fonts/LXGW-WenKai-*.woff2`：霞鹜文楷（LXGW WenKai），SIL Open Font License 1.1。
   许可证副本见同目录 `LXGW-WenKai-OFL.txt`。
+- `apps/lingxi/public/sfx/cat/*.mp3`：精选自 Mixkit 的真实猫叫/呼噜录音（Mixkit Free License，允许在项目中
+  免费使用，禁止把原始音频单独再分发）。来源索引见 `apps/lingxi/src/voice.ts` 中的注释。
 
 ## 4. 本项目原创素材
 
