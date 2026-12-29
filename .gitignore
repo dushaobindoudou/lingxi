@@ -68,3 +68,29 @@ apps/lingxi/public/characters/lingxi-realistic/
 assets/characters/**/v5-texdev/
 assets/characters/**/v5-imagegen-sources/
 assets/characters/**/v5-calib/
+
+# Local character lab: authorized third-party demo assets (Silk & Shade) kept on this machine
+# only. index.local.html + unpacked/ are derived local copies; never commit them.
+characters-lab/
+
+# --- third-party character data -----------------------------------------------------------
+# Character GLBs (keqing / furina / raiden / yaemiko / jinliu / huangquan), their avatars and
+# extracted SFX belong to their original rights holders. They are local development material:
+# not in git, not in the repository, and excluded from release builds by default
+# (vite.config.ts skips them unless LINGXI_INCLUDE_THIRD_PARTY=1). See ASSETS-LICENSE.md.
+apps/lingxi/public/human-models/
+
+# --- generated / dependency directories of the auxiliary apps -----------------------------
+apps/silk-studio/node_modules/
+apps/silk-studio/dist/
+apps/silk-studio/public/assets/
+apps/silk-studio/wasm-physics/target/
+apps/site/node_modules/
+apps/site/dist/
+apps/site/.wrangler/
+# Marketing render sheets (large PNGs, regenerated from code, kept beside the checkout)
+assets/marketing/
+
+# Local per-machine agent settings and symlinked local skills
+.claude/
+.workbuddy/skills/
