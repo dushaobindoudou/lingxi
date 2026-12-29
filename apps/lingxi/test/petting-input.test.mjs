@@ -10,7 +10,7 @@ function fixture(cursor, captured, coarseHit = true) {
   const session = createPettingSession(); session.setEnabled(true);
   const handlers = {};
   const domHandlers = source.slice(source.indexOf("  window.addEventListener('mousedown',"),
-    source.indexOf('  // Double-click is'));
+    source.indexOf("  window.addEventListener('dblclick',"));
   const setup = new Function('window', 'petting', 'renderer', 'engineRecorder', 'cursor', 'isCaptured', 'performance', 'host', 'markInteresting', `
     let lastPettingPointerAt = -Infinity;
     let isMouseDown = false, isChargingToy = false;

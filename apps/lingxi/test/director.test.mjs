@@ -127,3 +127,29 @@ test('priority queue plays multi-step sequences with pauses and respects priorit
   assert.equal(director.currentAction?.id, 'paw-wave');
   assert.equal(director.activePriority, 'command');
 });
+
+test('behavior preset and personality traits meaningfully shape autonomous idle actions', () => {
+  const runWith = (profile, seed = 19, seconds = 1800) => withSeed(seed, () => {
+    const director = createDirector(nodeIds);
+    director.setBehaviorProfile(profile);
+    const started = [];
+    let previous = null;
+    for (let t = 0; t < seconds; t += 0.1) {
+      director.update(0.1, 'idle', false);
+      const now = director.currentAction?.id ?? null;
+      if (now && now !== previous) started.push(now);
+      previous = now;
+    }
+    return started;
+  });
+
+  const quiet = runWith({ preset: 'quiet', personality: { sleepiness: 0.9, playfulness: 0.1 } });
+  const lively = runWith({ preset: 'lively', personality: { curiosity: 0.95, playfulness: 0.95, sleepiness: 0.1 } });
+  assert.ok(quiet.length < lively.length * 0.75, `expected quiet (${quiet.length}) to fire far fewer clips than lively (${lively.length})`);
+  assert.equal(quiet.includes('belly-up'), false, 'quiet preset should not randomly flip belly-up');
+
+  const sleepyActs = new Set(['yawn', 'loaf', 'purr-settle', 'sleepy-nod', 'curled-sleep', 'side-nap']);
+  const quietSleepRatio = quiet.filter((id) => sleepyActs.has(id)).length / Math.max(1, quiet.length);
+  const livelySleepRatio = lively.filter((id) => sleepyActs.has(id)).length / Math.max(1, lively.length);
+  assert.ok(quietSleepRatio > livelySleepRatio, `expected sleepy quiet ratio (${quietSleepRatio.toFixed(2)}) > lively (${livelySleepRatio.toFixed(2)})`);
+});

@@ -89,9 +89,14 @@ function renderActions(capabilities: Capabilities) {
       const grid = el('div', 'card-grid');
       for (const action of group) {
         const button = el('button', 'card');
+        const label = action.name || (action as unknown as { label?: string }).label || action.id;
+        const dur = typeof action.duration === 'number' && Number.isFinite(action.duration)
+          ? `${action.duration.toFixed(1)}s`
+          : '—';
+        const expr = action.expression || '安然';
         button.append(
-          el('b', undefined, action.name),
-          el('span', undefined, `${action.duration.toFixed(1)}s · ${action.expression}`),
+          el('b', undefined, label),
+          el('span', undefined, `${dur} · ${expr}`),
           el('span', 'muted', action.description || action.id),
         );
         button.addEventListener('click', () => {
@@ -115,7 +120,8 @@ function renderExpressions(capabilities: Capabilities) {
   const host = document.getElementById('expression-grid');
   if (!host) return;
   host.replaceChildren(
-    ...(capabilities.expressions ?? []).map((entry) => {
+    ...(capabilities.expressions ?? []).map((raw) => {
+      const entry = typeof raw === 'string' ? { name: raw, source: 'builtin' } : raw;
       const chip = el('button', `chip${entry.source === 'custom' ? ' chip-custom' : ''}`, entry.name);
       if (entry.source === 'custom') chip.title = '自定义表情';
       chip.addEventListener('click', () => {

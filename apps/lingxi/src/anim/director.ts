@@ -16,6 +16,17 @@ export type PetState = 'idle' | 'dragged' | 'ai_directed' | 'wander' | 'play_toy
 
 export type ActionPriority = 'ambient' | 'idle' | 'reaction' | 'command';
 
+export interface DirectorBehaviorProfile {
+  preset?: 'quiet' | 'balanced' | 'lively' | string;
+  personality?: {
+    independence?: number;
+    curiosity?: number;
+    gentleness?: number;
+    playfulness?: number;
+    sleepiness?: number;
+  };
+}
+
 const PRIORITY_RANK: Record<ActionPriority, number> = {
   ambient: 0,
   idle: 1,
@@ -55,13 +66,14 @@ const CATEGORY_WEIGHT: Record<string, number> = {
 };
 
 /**
- * Clips that force the 3D kitten back onto all four paws from a seated rest.
- * Never picked right after sitting down so the cat doesn't sit-then-pop-up!
+ * Clips that force the 3D kitten back onto all four paws or rock/roll across the floor from a seated rest.
+ * Never picked randomly right after sitting down so the cat doesn't sit-then-pop-up or wobble sideways!
  */
 const EARLY_IDLE_DISRUPTIVE = new Set([
   'stand-alert', 'spin', 'bow', 'play-bow', 'stretch-front', 'stretch-back',
   'sniff-floor', 'shake-fur', 'stalk-crouch', 'tail-greeting', 'tail-alert',
   'potty-pee', 'potty-dig', 'potty-squat', 'potty-poop',
+  'roll-left', 'roll-right', 'rear-up', 'paw-reach',
 ]);
 
 /**
@@ -132,6 +144,15 @@ const IDLE_SEQUENCES: readonly { id: string; weight: number; steps: readonly Act
       { id: 'slow-blink', pauseAfterSec: 2.2 },
     ],
   },
+  {
+    id: 'playful-chat',
+    weight: 1.4,
+    steps: [
+      { id: 'paw-wave', pauseAfterSec: 1.3 },
+      { id: 'curious-tilt', pauseAfterSec: 1.5 },
+      { id: 'tail-sweep', pauseAfterSec: 1.8 },
+    ],
+  },
 ];
 
 /**
@@ -139,8 +160,16 @@ const IDLE_SEQUENCES: readonly { id: string; weight: number; steps: readonly Act
  */
 const LOCOMOTION_JOINTS = /^(thigh|shin|foot|paw|upper|lower|scap|hip)/;
 
+/** Clips that perform a full-body grounded posture in 3D even if their voxel tracks only touch the spine/head. */
+const NON_LEGFREE_ACTIONS = new Set([
+  'bow', 'play-bow', 'stalk-crouch', 'loaf', 'curled-sleep', 'side-nap', 'purr-settle',
+  'belly-up', 'roll-left', 'roll-right', 'sit', 'pounce', 'hop-catch',
+  'potty-pee', 'potty-poop', 'potty-squat', 'potty-dig', 'stretch-front', 'stretch-back',
+]);
+
 /** True if this clip leaves the legs and the body's height alone. */
 function isLegFree(motion: Motion): boolean {
+  if (NON_LEGFREE_ACTIONS.has(motion.id)) return false;
   return motion.tracks.every((track) => {
     const [id, kind] = track.channel.split('.');
     if (id === 'pose') return false;
@@ -185,6 +214,8 @@ export interface Director {
   readonly playing: { id: string; remainingMs: number; legFree: boolean; priority: ActionPriority } | null;
   /** Play a single clip with priority (defaults to 'command' for explicit caller/user/agent actions). */
   play(id: string, priority?: ActionPriority): boolean;
+  /** Immediately cancel the currently playing action clip (e.g. when a chased toy moves away). */
+  cancel(): void;
   /** Queue a multi-step choreography sequence with priority and inter-step breathing pauses. */
   enqueue(steps: readonly ActionQueueStep[], priority?: ActionPriority): boolean;
   /** Clear pending queued steps at or below `maxPriority` (defaults to 'idle'). */
@@ -193,6 +224,8 @@ export interface Director {
   readonly queueLength: number;
   /** Priority of the currently playing clip, if any. */
   readonly activePriority: ActionPriority | null;
+  /** Sync autonomous idle pacing and action weights with Main UI behavior preset & personality sliders. */
+  setBehaviorProfile(profile: DirectorBehaviorProfile): void;
   playExpression(name: string, holdMs?: number): boolean;
   readonly actions: readonly Motion[];
   readonly expressionNames: readonly string[];
@@ -245,10 +278,82 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
   let nextBlink = 2.4 + Math.random() * 3.8;
   let clock = 0;
 
+  // Main UI behavior profile: defaults match neutral balanced behavior so unit tests stay deterministic.
+  let preset: 'quiet' | 'balanced' | 'lively' = 'balanced';
+  const traits = {
+    independence: 0.5,
+    curiosity: 0.5,
+    gentleness: 0.5,
+    playfulness: 0.5,
+    sleepiness: 0.5,
+  };
+
+  function clamp01(value: number | undefined, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+  }
+
   function rollGap(movingNow: boolean) {
-    const lo = movingNow ? WALK_AMBIENT_GAP_MIN : IDLE_GAP_MIN;
-    const hi = movingNow ? WALK_AMBIENT_GAP_MAX : IDLE_GAP_MAX;
-    return lo + Math.random() * (hi - lo);
+    let lo = movingNow ? WALK_AMBIENT_GAP_MIN : IDLE_GAP_MIN;
+    let hi = movingNow ? WALK_AMBIENT_GAP_MAX : IDLE_GAP_MAX;
+    if (preset === 'quiet') {
+      lo = movingNow ? 11.5 : 12.0;
+      hi = movingNow ? 20.0 : 23.0;
+    } else if (preset === 'lively') {
+      lo = movingNow ? 4.8 : 4.2;
+      hi = movingNow ? 9.6 : 8.8;
+    }
+    // High curiosity/playfulness quickens small actions; high independence/sleepiness slows them down.
+    const activeDrive = 1 - ((traits.curiosity + traits.playfulness) / 2 - 0.5) * 0.34;
+    const calmDrive = 1 + ((traits.independence + traits.sleepiness) / 2 - 0.5) * 0.28;
+    const scale = Math.max(0.65, Math.min(1.55, activeDrive * calmDrive));
+    return (lo + Math.random() * (hi - lo)) * scale;
+  }
+
+  function sequenceWeight(id: string, baseWeight: number): number {
+    let w = baseWeight;
+    switch (id) {
+      case 'cozy-loaf':
+        w *= (0.45 + 1.15 * traits.sleepiness) * (preset === 'quiet' ? 1.45 : preset === 'lively' ? 0.72 : 1);
+        break;
+      case 'cinnamon-nap':
+        w *= (traits.sleepiness < 0.35 ? 0.22 : 0.35 + 1.45 * traits.sleepiness)
+          * (preset === 'quiet' ? 1.35 : preset === 'lively' ? 0.65 : 1);
+        break;
+      case 'lazy-lounge':
+        w *= (0.55 + 0.9 * traits.sleepiness) * (0.7 + 0.6 * traits.gentleness);
+        break;
+      case 'groom-calm':
+      case 'side-groom':
+        w *= (0.65 + 0.75 * traits.independence) * (0.75 + 0.5 * traits.gentleness);
+        break;
+      case 'curious-watch':
+        w *= (0.35 + 1.45 * traits.curiosity) * (preset === 'lively' ? 1.4 : preset === 'quiet' ? 0.55 : 1);
+        break;
+      case 'cozy-belly':
+        if (preset === 'quiet' || traits.playfulness < 0.35) return 0;
+        w *= (0.4 + 1.2 * traits.playfulness) * (0.65 + 0.7 * traits.gentleness);
+        break;
+      case 'playful-chat':
+        if (preset === 'quiet' || (preset === 'balanced' && traits.playfulness < 0.55)) return 0;
+        w *= (0.45 + 1.4 * traits.playfulness) * (1.25 - 0.55 * traits.independence) * (preset === 'lively' ? 1.35 : 0.85);
+        break;
+      default:
+        break;
+    }
+    return Math.max(0, w);
+  }
+
+  function clipWeight(action: Motion): number {
+    const cat = action.category ?? '';
+    let w = CATEGORY_WEIGHT[cat] ?? 1;
+    if (cat === '休息') w *= (0.45 + 1.2 * traits.sleepiness) * (preset === 'quiet' ? 1.4 : preset === 'lively' ? 0.72 : 1);
+    else if (cat === '探索') w *= (0.4 + 1.4 * traits.curiosity) * (preset === 'lively' ? 1.35 : preset === 'quiet' ? 0.6 : 1);
+    else if (cat === '玩耍') {
+      if (preset === 'quiet') return 0;
+      w *= (0.35 + 1.4 * traits.playfulness) * (preset === 'lively' ? 1.4 : 1);
+    } else if (cat === '清洁') w *= 0.65 + 0.75 * traits.independence;
+    else if (cat === '互动') w *= (0.65 + 0.75 * traits.gentleness) * (1.15 - 0.35 * traits.independence);
+    return Math.max(0, w);
   }
 
   function start(motion: Motion, priority: ActionPriority, pauseAfterSec = 0) {
@@ -278,28 +383,31 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
   }
 
   function pickIdleSequence(): readonly ActionQueueStep[] | null {
-    const valid = IDLE_SEQUENCES.filter((seq) =>
-      seq.id !== lastSequenceId
-      && seq.steps.length > 0
-      && seq.steps.every((s) => {
-        const m = byId.get(s.id);
-        return Boolean(m && !leavesFloor(m));
-      }),
-    );
+    const valid = IDLE_SEQUENCES
+      .map((seq) => ({ seq, w: sequenceWeight(seq.id, seq.weight) }))
+      .filter(({ seq, w }) =>
+        w > 0
+        && seq.id !== lastSequenceId
+        && seq.steps.length > 0
+        && seq.steps.every((s) => {
+          const m = byId.get(s.id);
+          return Boolean(m && !leavesFloor(m));
+        }),
+      );
     if (!valid.length) return null;
     let total = 0;
-    for (const seq of valid) total += seq.weight;
+    for (const item of valid) total += item.w;
     let roll = Math.random() * total;
-    for (const seq of valid) {
-      roll -= seq.weight;
+    for (const item of valid) {
+      roll -= item.w;
       if (roll <= 0) {
-        lastSequenceId = seq.id;
-        return seq.steps;
+        lastSequenceId = item.seq.id;
+        return item.seq.steps;
       }
     }
     const last = valid[valid.length - 1];
-    lastSequenceId = last.id;
-    return last.steps;
+    lastSequenceId = last.seq.id;
+    return last.seq.steps;
   }
 
   function pickSingle(petState: PetState, movingNow: boolean): Motion | null {
@@ -309,19 +417,20 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
     if (movingNow) {
       pool = pool.filter((action) => legFree.get(action.id));
     } else if (petState === 'idle') {
-      // Keep autonomous seated idle calm: never pop up onto all four paws unprompted!
+      // Keep autonomous seated idle calm: never pop up onto all four paws or roll across the floor unprompted!
       const calm = pool.filter((action) => !EARLY_IDLE_DISRUPTIVE.has(action.id));
       if (calm.length) pool = calm;
     }
-    if (!pool.length) return null;
+    const weighted = pool.map((action) => ({ action, w: clipWeight(action) })).filter((item) => item.w > 0);
+    if (!weighted.length) return null;
     let total = 0;
-    for (const action of pool) total += CATEGORY_WEIGHT[action.category ?? ''] ?? 1;
+    for (const item of weighted) total += item.w;
     let roll = Math.random() * total;
-    for (const action of pool) {
-      roll -= CATEGORY_WEIGHT[action.category ?? ''] ?? 1;
-      if (roll <= 0) return action;
+    for (const item of weighted) {
+      roll -= item.w;
+      if (roll <= 0) return item.action;
     }
-    return pool[pool.length - 1];
+    return weighted[weighted.length - 1].action;
   }
 
   function startFromQueueIfReady(movingNow: boolean): boolean {
@@ -392,6 +501,12 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
       return true;
     },
 
+    cancel() {
+      active = null;
+      interStepPauseRemaining = 0;
+      queue = [];
+    },
+
     enqueue(steps: readonly ActionQueueStep[], priority: ActionPriority = 'idle') {
       const resolved: QueuedStep[] = [];
       for (const s of steps) {
@@ -427,6 +542,26 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
 
     clearQueue(maxPriority: ActionPriority = 'idle') {
       clearQueueAtOrBelow(maxPriority);
+    },
+
+    setBehaviorProfile(profile: DirectorBehaviorProfile) {
+      if (!profile) return;
+      if (profile.preset === 'quiet' || profile.preset === 'balanced' || profile.preset === 'lively') {
+        const changed = profile.preset !== preset;
+        preset = profile.preset;
+        if (changed) {
+          if (preset === 'quiet') clearQueueAtOrBelow('idle');
+          gap = rollGap(false);
+        }
+      }
+      const p = profile.personality;
+      if (p) {
+        traits.independence = clamp01(p.independence, traits.independence);
+        traits.curiosity = clamp01(p.curiosity, traits.curiosity);
+        traits.gentleness = clamp01(p.gentleness, traits.gentleness);
+        traits.playfulness = clamp01(p.playfulness, traits.playfulness);
+        traits.sleepiness = clamp01(p.sleepiness, traits.sleepiness);
+      }
     },
 
     update(dt, rawState, moving) {
@@ -492,14 +627,18 @@ export function createDirector(nodeIds: readonly string[], custom?: readonly Mot
           if (settledSeconds >= SETTLE_GRACE_SEC) {
             sinceAction += dt;
             if (sinceAction >= gap) {
-              // 75% curated multi-step calm routine, 25% varied single calm/playful clip
-              const seq = Math.random() < 0.75 ? pickIdleSequence() : null;
+              // Quiet preset favors gentle single clips; balanced/lively favor curated mini-routines.
+              const seqChance = preset === 'quiet' ? 0.35 : preset === 'lively' ? 0.65 : 0.68;
+              const seq = Math.random() < seqChance ? pickIdleSequence() : null;
               if (seq) {
-                const resolved: QueuedStep[] = seq
+                // Keep autonomous routines compact (max 2 steps in quiet/lively) so lively cats
+                // stay snappy and responsive to wandering instead of staying pinned for 20s.
+                const steps = preset === 'balanced' ? seq : seq.slice(0, 2);
+                const resolved: QueuedStep[] = steps
                   .map((s) => ({
                     motion: byId.get(s.id)!,
                     priority: 'idle' as const,
-                    pauseAfterSec: s.pauseAfterSec ?? 1.5,
+                    pauseAfterSec: (s.pauseAfterSec ?? 1.5) * (preset === 'quiet' ? 1.4 : 1),
                   }))
                   .filter((s) => Boolean(s.motion));
                 if (resolved.length) {

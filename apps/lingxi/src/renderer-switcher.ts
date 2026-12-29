@@ -7,15 +7,17 @@
 // A switch prepares the new implementation while the old one keeps drawing, brings it to the host's current size,
 // scale and camera, and only swaps once its first frame rendered. A failure leaves the old cat on screen and says why;
 // a request overtaken by a newer one is disposed when it lands, never applied.
-import type { Renderer, RendererCapabilities } from '../../../packages/desktop-host-contract/index.d.ts';
+import type { BehaviorProfile, Renderer, RendererCapabilities } from '../../../packages/desktop-host-contract/index.d.ts';
+import type { HumanInteractiveBridge } from './human-renderer.ts';
 
-export type RenderStyle = 'fluffy' | 'stylized' | 'voxel' | 'realistic' | 'kitten';
-type Factory = () => Renderer & { readonly ready?: Promise<void> };
+export type RenderStyle = 'fluffy' | 'stylized' | 'voxel' | 'realistic' | 'kitten' | 'human';
+type Factory = () => Renderer & { readonly ready?: Promise<void>; readonly humanInteractive?: HumanInteractiveBridge };
 type FrameState = Parameters<Renderer['render']>[0];
 
 export interface RendererSwitcher extends Renderer {
   readonly activeStyle: RenderStyle;
   readonly requestedStyle: RenderStyle;
+  readonly humanInteractive?: HumanInteractiveBridge;
   switchStyle(style: RenderStyle): Promise<{ applied: boolean; error?: string }>;
 }
 
@@ -31,8 +33,12 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
   let skin: string | null = null;
   let kittenModel: string | null = null;
   let kittenCoat: string | null = null;
+  let humanModel: string | null = null;
+  let humanLooks: Record<string, string> | null = null;
   let accessory: string | null = null;
   let camera: string | null = null;
+  let behaviorProfile: BehaviorProfile | null = null;
+  let customAssetsPayload: unknown = undefined;
   let lastFrame: { state: FrameState; cursor: { x: number; y: number } | null } | null = null;
   let pendingStyle: RenderStyle | null = null;
 
@@ -58,7 +64,11 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
       if (skin != null) next.setSkin?.(skin);
       if (kittenModel != null) next.setKittenModel?.(kittenModel);
       if (kittenCoat != null) next.setKittenCoat?.(kittenCoat);
+      if (humanModel != null) next.setHumanModel?.(humanModel);
+      if (humanLooks != null) next.setHumanLooks?.(humanLooks);
       if (accessory != null) next.setAccessory?.(accessory);
+      if (customAssetsPayload !== undefined) next.applyCustomAssets?.(customAssetsPayload);
+      if (behaviorProfile != null) next.setBehaviorProfile?.(behaviorProfile);
       if (lastFrame) next.render(lastFrame.state, 0, lastFrame.cursor);
       const old = active;
       active = next;
@@ -76,6 +86,7 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
   return {
     get activeStyle() { return activeStyle; },
     get requestedStyle() { return pendingStyle ?? activeStyle; },
+    get humanInteractive() { return (active as { humanInteractive?: HumanInteractiveBridge }).humanInteractive; },
     switchStyle,
     get capabilities(): RendererCapabilities { return active.capabilities; },
     pettingHitTest: (point, exposed) => active.pettingHitTest?.(point, exposed) ?? null,
@@ -87,15 +98,31 @@ export function createRendererSwitcher(factories: Partial<Record<RenderStyle, Fa
     setSkin(id) { skin = id; active.setSkin?.(id); },
     setKittenModel(model) { kittenModel = model; active.setKittenModel?.(model); },
     setKittenCoat(coat) { kittenCoat = coat; active.setKittenCoat?.(coat); },
+    setHumanModel(model) { humanModel = model; active.setHumanModel?.(model); },
+    setHumanLooks(looks) { humanLooks = { ...looks }; active.setHumanLooks?.(humanLooks); },
     setAccessory(id) { accessory = id; active.setAccessory?.(id); },
-    applyCustomAssets: (payload) => active.applyCustomAssets?.(payload) ?? [],
+    applyCustomAssets(payload) {
+      customAssetsPayload = payload;
+      return active.applyCustomAssets?.(payload) ?? [];
+    },
     get customBubbleStyle() { return active.customBubbleStyle ?? null; },
     setCameraPreset(id) { camera = id; active.setCameraPreset?.(id); },
+    setBehaviorProfile(profile) {
+      behaviorProfile = {
+        preset: profile.preset ?? behaviorProfile?.preset,
+        personality: profile.personality
+          ? { ...behaviorProfile?.personality, ...profile.personality }
+          : behaviorProfile?.personality,
+      };
+      active.setBehaviorProfile?.(behaviorProfile);
+    },
     setPerformanceScale: (fraction, seconds) => active.setPerformanceScale?.(fraction, seconds),
     playAction: (id) => active.playAction?.(id) ?? false,
+    cancelAction: () => active.cancelAction?.(),
     playExpression: (name, holdMs) => active.playExpression?.(name, holdMs) ?? false,
     get playingAction() { return active.playingAction ?? null; },
     takeLunge: () => active.takeLunge?.() ?? null,
+    visualPosition: () => active.visualPosition?.() ?? null,
     headScreenPoint: () => active.headScreenPoint?.() ?? { x: lastFrame?.state.position.x ?? 0, y: lastFrame?.state.position.y ?? 0 },
     rumpScreenPoint: (onGround?: boolean) => active.rumpScreenPoint?.(onGround) ?? { x: lastFrame?.state.position.x ?? 0, y: (lastFrame?.state.position.y ?? 0) - (onGround ? 0 : (active.screenExtent?.().above ?? 120) * 0.35) },
     screenExtent: () => active.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 },

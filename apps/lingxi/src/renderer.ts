@@ -11,7 +11,7 @@
 //   6. placement               - screen position and facing, applied last because reset()
 //                                zeroes the root transform
 import * as THREE from 'three';
-import type { Renderer, RendererCapabilities } from '../../../packages/desktop-host-contract/index.d.ts';
+import type { BehaviorProfile, Renderer, RendererCapabilities } from '../../../packages/desktop-host-contract/index.d.ts';
 import { buildRig, type Rig, type SkeletonData } from './rig/skeleton.ts';
 import skeletonData from './data/skeleton.json';
 import catalogue from './data/skins.json';
@@ -268,6 +268,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
   const bodyFlex = createBodyFlex();
   const nodeIds = SKELETON.nodes.map((node) => node.id);
   let director = createDirector(nodeIds);
+  let behaviorProfile: BehaviorProfile = {};
   // Recorded HERE, at construction, from the bundled library - NOT lazily on the first
   // describeCapabilities() call. Custom assets are loaded during startup, before anything asks
   // for capabilities, so a lazy seed would sample the already-merged list and label every one
@@ -944,6 +945,7 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
       else resetExpressions();
       try {
         director = createDirector(nodeIds, loaded.actions);
+        director.setBehaviorProfile(behaviorProfile);
       } catch (error) {
         setExpressions(previousExpressions);
         const message = error instanceof Error ? error.message : String(error);
@@ -1025,6 +1027,16 @@ export function createThreeRenderer(options: ThreeRendererOptions = {}): Rendere
      *  CAMERA_EASE_SECONDS by render(), never cut. */
     setCameraPreset(id: string) {
       cameraId = CAMERA_PRESETS.some((preset) => preset.id === id) ? id : DEFAULT_CAMERA_ID;
+    },
+
+    setBehaviorProfile(profile: BehaviorProfile) {
+      behaviorProfile = {
+        preset: profile.preset ?? behaviorProfile.preset,
+        personality: profile.personality
+          ? { ...behaviorProfile.personality, ...profile.personality }
+          : behaviorProfile.personality,
+      };
+      director.setBehaviorProfile(behaviorProfile);
     },
 
     // --- direct drive, for the debug console and external agents -------------------------

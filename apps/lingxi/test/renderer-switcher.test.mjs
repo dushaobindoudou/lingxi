@@ -87,3 +87,28 @@ test('stylized style forwards accessory changes and switches smoothly to voxel a
   assert.ok(calls.some((c) => c[0] === 'stylized' && c[1] === 'accessory' && c[2] === 'sprout'));
   switcher.dispose();
 });
+
+test('renderer switcher replays custom assets and behavior profile across style switches', async () => {
+  const calls = [];
+  const make = (style) => ({
+    capabilities: { style },
+    mount() {},
+    resize() {},
+    setScale() {},
+    applyCustomAssets(payload) { calls.push([style, 'customAssets', payload]); return []; },
+    setBehaviorProfile(profile) { calls.push([style, 'behaviorProfile', profile]); },
+    render() {},
+    dispose() {},
+  });
+  const switcher = createRendererSwitcher({
+    voxel: () => make('voxel'),
+    kitten: () => make('kitten'),
+  }, 'voxel');
+  const assets = { available: true, actions: '[]' };
+  switcher.applyCustomAssets(assets);
+  switcher.setBehaviorProfile({ preset: 'quiet', personality: { sleepiness: 0.8 } });
+  assert.deepEqual(await switcher.switchStyle('kitten'), { applied: true });
+  assert.ok(calls.some((c) => c[0] === 'kitten' && c[1] === 'customAssets' && c[2] === assets));
+  assert.ok(calls.some((c) => c[0] === 'kitten' && c[1] === 'behaviorProfile' && c[2].preset === 'quiet'));
+  switcher.dispose();
+});

@@ -182,15 +182,22 @@ const DEFAULT_ACCESSORY: &str = "bell-collar";
 const KNOWN_CAMERAS: [&str; 6] = ["look-up", "eye-level", "game", "shoulder", "overhead", "auto"];
 const DEFAULT_CAMERA: &str = "game";
 
-/// "外观 / 风格": which character renderer draws the cat - the 3D fluffy WebGPU cat (`kitten`, default)
-/// or the classic voxel cat (`voxel`). Legacy styles (`fluffy`, `stylized`, `realistic`) migrate to `kitten`.
-const KNOWN_RENDER_STYLES: [&str; 2] = ["kitten", "voxel"];
+/// "外观 / 风格": real 3D WebGPU fluffy cat (`kitten`) only; legacy styles (`voxel`, `fluffy`,
+/// `stylized`, `realistic`) all migrate cleanly onto `kitten`.
+const KNOWN_RENDER_STYLES: [&str; 1] = ["kitten"];
 const DEFAULT_RENDER_STYLE: &str = "kitten";
 
 /// 绒毛 3D 奶猫专属模型体型与花色（与方块猫的 skins 隔离）.
-const KNOWN_KITTEN_MODELS: [&str; 4] = ["lingxi", "a", "b", "c"];
+const KNOWN_KITTEN_MODELS: [&str; 5] = ["lingxi", "a", "b", "c", "e"];
 const DEFAULT_KITTEN_MODEL: &str = "lingxi";
 const DEFAULT_KITTEN_COAT: &str = "lingxi";
+
+/// 伙伴形态："cat" 猫 / "human" 真人。对应前端 management.ts 的 CompanionForm。
+const KNOWN_FORMS: [&str; 2] = ["cat", "human"];
+const DEFAULT_FORM: &str = "cat";
+/// 真人角色目录，与 apps/lingxi/src/data/human-catalogue.ts 保持一致。
+const KNOWN_HUMAN_MODELS: [&str; 6] = ["keqing", "huangquan", "jinliu", "yaemiko", "raiden", "furina"];
+const DEFAULT_HUMAN_MODEL: &str = "keqing";
 
 fn is_valid_kitten_coat(coat: &str) -> bool {
     if coat == "lingxi" || coat == "original" {
@@ -306,6 +313,12 @@ struct PersistedSettings {
     kitten_model: String,
     #[serde(default = "default_kitten_coat")]
     kitten_coat: String,
+    #[serde(default = "default_form", alias = "companionForm")]
+    form: String,
+    #[serde(default = "default_human_model", alias = "humanModel")]
+    human_model: String,
+    #[serde(default, alias = "humanLooks")]
+    human_looks: HashMap<String, HashMap<String, String>>,
     #[serde(default = "default_input_avoidance")]
     input_avoidance: bool,
     #[serde(default)]
@@ -363,6 +376,14 @@ fn default_kitten_coat() -> String {
     DEFAULT_KITTEN_COAT.to_string()
 }
 
+fn default_form() -> String {
+    DEFAULT_FORM.to_string()
+}
+
+fn default_human_model() -> String {
+    DEFAULT_HUMAN_MODEL.to_string()
+}
+
 impl PersistedSettings {
     fn defaults() -> Self {
         Self {
@@ -381,6 +402,9 @@ impl PersistedSettings {
             render_style: default_render_style(),
             kitten_model: default_kitten_model(),
             kitten_coat: default_kitten_coat(),
+            form: default_form(),
+            human_model: default_human_model(),
+            human_looks: HashMap::new(),
             input_avoidance: true,
             auto_effects: false,
             realistic_default_applied: true,
@@ -440,6 +464,12 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
     } else {
         default_kitten_coat()
     };
+    let form = if KNOWN_FORMS.contains(&settings.form.as_str()) { settings.form } else { default_form() };
+    let human_model = if KNOWN_HUMAN_MODELS.contains(&settings.human_model.as_str()) {
+        settings.human_model
+    } else {
+        default_human_model()
+    };
     PersistedSettings {
         version: 1,
         scale: if known_scale { settings.scale } else { SCALE_LARGE },
@@ -456,6 +486,9 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         render_style,
         kitten_model,
         kitten_coat,
+        form,
+        human_model,
+        human_looks: settings.human_looks,
         input_avoidance: settings.input_avoidance,
         auto_effects: settings.auto_effects,
         realistic_default_applied: true,
@@ -501,6 +534,9 @@ struct TrayState {
     render_style: Mutex<String>,
     kitten_model: Mutex<String>,
     kitten_coat: Mutex<String>,
+    form: Mutex<String>,
+    human_model: Mutex<String>,
+    human_looks: Mutex<HashMap<String, HashMap<String, String>>>,
     input_avoidance: AtomicBool,
     auto_effects: auto_effects::AutoEffects,
     voice: Mutex<voice::VoiceSettings>,
@@ -528,7 +564,7 @@ impl TrayState {
                 let _ = window.hide();
             }
         }
-        let _ = self.toggle_visibility.set_text(if next_visible { "隐藏猫咪" } else { "显示猫咪" });
+        let _ = self.toggle_visibility.set_text(if next_visible { "隐藏形象" } else { "显示形象" });
         let _ = app.emit("companion-visibility", next_visible);
         self.persist();
         self.refresh_status(app);
@@ -666,6 +702,22 @@ impl TrayState {
         self.persist();
     }
 
+    /// 伙伴形态（猫 / 真人）：整个主界面、配色与互动页都跟着切。
+    fn apply_form(&self, app: &tauri::AppHandle, form: &str) {
+        let form = if KNOWN_FORMS.contains(&form) { form } else { DEFAULT_FORM };
+        *self.form.lock().unwrap() = form.to_string();
+        let _ = app.emit("set-form", form);
+        self.persist();
+    }
+
+    /// 真人角色：换角色同时换主题色、台词与造型。
+    fn apply_human_model(&self, app: &tauri::AppHandle, model: &str) {
+        let model = if KNOWN_HUMAN_MODELS.contains(&model) { model } else { DEFAULT_HUMAN_MODEL };
+        *self.human_model.lock().unwrap() = model.to_string();
+        let _ = app.emit("set-human-model", model);
+        self.persist();
+    }
+
     fn apply_accessory(&self, app: &tauri::AppHandle, accessory: &str) {
         let accessory = if KNOWN_ACCESSORIES.contains(&accessory) { accessory } else { DEFAULT_ACCESSORY };
         *self.accessory.lock().unwrap() = accessory.to_string();
@@ -703,6 +755,9 @@ impl TrayState {
             render_style: self.render_style.lock().unwrap().clone(),
             kitten_model: self.kitten_model.lock().unwrap().clone(),
             kitten_coat: self.kitten_coat.lock().unwrap().clone(),
+            form: self.form.lock().unwrap().clone(),
+            human_model: self.human_model.lock().unwrap().clone(),
+            human_looks: self.human_looks.lock().unwrap().clone(),
             input_avoidance: self.input_avoidance.load(Ordering::Relaxed),
             auto_effects: self.auto_effects.enabled(),
             realistic_default_applied: true,
@@ -716,6 +771,7 @@ impl TrayState {
         }
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, body).is_ok() {
+            tighten_unix_mode(&tmp, 0o600);
             let _ = std::fs::rename(&tmp, path);
         }
     }
@@ -755,19 +811,54 @@ fn append_frontend_log(dir: &std::path::Path, message: &str) {
         .and_then(|mut file| file.write_all(line.as_bytes()));
 }
 
+/// Tighten private directory/file permissions on Unix so logs and settings are owner-only.
+fn tighten_unix_mode(path: &std::path::Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+    }
+}
+
+/// Redact free-form user/work text before writing to disk logs unless LINGXI_DEBUG_LOG_CONTENT=1.
+fn redact_log_text(text: &str) -> String {
+    if std::env::var("LINGXI_DEBUG_LOG_CONTENT").as_deref() == Ok("1") {
+        return text.to_string();
+    }
+    let chars = text.chars().count();
+    if chars == 0 {
+        return String::new();
+    }
+    // Lightweight FNV-1a 32-bit fingerprint for correlating identical strings without leaking content
+    let mut hash: u32 = 0x811c9dc5;
+    for b in text.as_bytes() {
+        hash ^= *b as u32;
+        hash = hash.wrapping_mul(0x01000193);
+    }
+    format!("<redacted:{chars}c #{hash:08x}>")
+}
+
 const MOTION_DIAG_CAP_BYTES: u64 = 512 * 1024;
 static MOTION_DIAG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Lightweight structured motion telemetry (`<app config>/logs/motion-diag.jsonl`)
-/// for diagnosing 3D kitten gait, bodyYaw turning, alignment, and toy contact over time.
+/// Gated behind debug builds or LINGXI_MOTION_DIAG=1 so production never streams 5Hz coordinates to disk.
 #[tauri::command]
 fn log_motion_diag(app: tauri::AppHandle, line: String) {
+    if !cfg!(debug_assertions) && std::env::var("LINGXI_MOTION_DIAG").as_deref() != Ok("1") {
+        return;
+    }
     use std::io::Write;
     let Some(dir) = app.path().app_config_dir().ok().map(|d| d.join("logs")) else { return };
     let _guard = MOTION_DIAG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
+    tighten_unix_mode(&dir, 0o700);
     let path = dir.join("motion-diag.jsonl");
     if std::fs::metadata(&path).map(|m| m.len() > MOTION_DIAG_CAP_BYTES).unwrap_or(false) {
         let _ = std::fs::rename(&path, dir.join("motion-diag.jsonl.1"));
@@ -778,6 +869,7 @@ fn log_motion_diag(app: tauri::AppHandle, line: String) {
         .append(true)
         .open(&path)
         .and_then(|mut file| file.write_all(single.as_bytes()));
+    tighten_unix_mode(&path, 0o600);
 }
 
 #[tauri::command]
@@ -862,6 +954,36 @@ fn set_kitten_coat(app: tauri::AppHandle, state: State<TrayState>, coat: String)
 }
 
 #[tauri::command]
+fn set_form(app: tauri::AppHandle, state: State<TrayState>, form: String) {
+    state.apply_form(&app, &form);
+}
+
+#[tauri::command]
+fn set_human_model(app: tauri::AppHandle, state: State<TrayState>, model: String) {
+    state.apply_human_model(&app, &model);
+}
+
+#[tauri::command]
+fn set_human_looks(
+    app: tauri::AppHandle,
+    state: State<TrayState>,
+    model: String,
+    looks: HashMap<String, String>,
+) {
+    let model = if KNOWN_HUMAN_MODELS.contains(&model.as_str()) {
+        model
+    } else {
+        DEFAULT_HUMAN_MODEL.to_string()
+    };
+    {
+        let mut map = state.human_looks.lock().unwrap();
+        map.insert(model.clone(), looks.clone());
+    }
+    let _ = app.emit("set-human-looks", serde_json::json!({ "model": model, "looks": looks }));
+    state.persist();
+}
+
+#[tauri::command]
 fn set_accessory(app: tauri::AppHandle, state: State<TrayState>, accessory: String) {
     state.apply_accessory(&app, &accessory);
 }
@@ -908,6 +1030,10 @@ fn get_status(app: tauri::AppHandle, state: State<TrayState>, power: State<Power
         "kittenModel": *state.kitten_model.lock().unwrap(),
         "kittenCoat": *state.kitten_coat.lock().unwrap(),
         "knownKittenModels": KNOWN_KITTEN_MODELS,
+        "form": *state.form.lock().unwrap(),
+        "humanModel": *state.human_model.lock().unwrap(),
+        "humanLooks": *state.human_looks.lock().unwrap(),
+        "knownHumanModels": KNOWN_HUMAN_MODELS,
         "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
         "knownRenderStyles": KNOWN_RENDER_STYLES,
@@ -1023,6 +1149,7 @@ fn host_display_name(id: &str) -> &str {
         "workbuddy" => "WorkBuddy",
         "doubao" => "豆包",
         "dsh" => "DSH",
+        "agy" => "Antigravity",
         other => other,
     }
 }
@@ -1034,11 +1161,15 @@ fn host_display_name(id: &str) -> &str {
 /// them to `GET /capabilities` when the webview isn't in the loop.
 struct CapabilitiesState {
     latest: Mutex<serde_json::Value>,
+    updated_at: Mutex<u64>,
+    version: std::sync::atomic::AtomicU64,
 }
 
 #[tauri::command]
 fn report_capabilities(state: State<CapabilitiesState>, capabilities: serde_json::Value) {
     *state.latest.lock().unwrap() = capabilities;
+    *state.updated_at.lock().unwrap() = now_millis();
+    state.version.fetch_add(1, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -1049,6 +1180,18 @@ fn get_capabilities(state: State<CapabilitiesState>, tray: State<TrayState>) -> 
 fn capabilities_snapshot(state: &CapabilitiesState, tray: &TrayState) -> serde_json::Value {
     let mut value = state.latest.lock().unwrap().clone();
     if !value.is_object() { value = serde_json::json!({}); }
+    let active_form = tray.form.lock().unwrap().clone();
+    let active_human_model = tray.human_model.lock().unwrap().clone();
+    let cap_style = value.get("style").and_then(|v| v.as_str()).unwrap_or("");
+    let expected_style = if active_form == "human" { "human" } else { "kitten" };
+    let stale = !cap_style.is_empty() && cap_style != expected_style;
+    value["updatedAt"] = serde_json::json!(*state.updated_at.lock().unwrap());
+    value["version"] = serde_json::json!(state.version.load(Ordering::SeqCst));
+    value["expectedForm"] = serde_json::json!(active_form);
+    if active_form == "human" {
+        value["expectedHumanModel"] = serde_json::json!(active_human_model);
+    }
+    value["stale"] = serde_json::json!(stale);
     value["autoEffects"] = serde_json::to_value(tray.auto_effects.status(std::time::Instant::now())).unwrap();
     value
 }
@@ -5026,6 +5169,8 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                         "catName": *state.cat_name.lock().unwrap(),
                         "activeAgent": *state.active_agent.lock().unwrap(),
                         "behaviorPreset": preset,
+                        "form": *state.form.lock().unwrap(),
+                        "humanModel": *state.human_model.lock().unwrap(),
                         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
                     });
                     json_response(200, body.to_string())
@@ -5308,7 +5453,8 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                                         "provider": event.provider, "sourceId": event.source_id,
                                         "taskId": event.task_id, "state": event.state,
                                         "kind": event.kind, "mood": event.mood,
-                                        "summary": event.summary, "label": event.label,
+                                        "summary": redact_log_text(&event.summary),
+                                        "label": event.label.as_deref().map(redact_log_text),
                                         "resultChars": event.result.as_ref().map(|r| r.chars().count()),
                                     },
                                 }),
@@ -5470,7 +5616,10 @@ impl MemoryState {
         let Some(dir) = &self.dir else { return };
         let _ = std::fs::create_dir_all(dir);
         if let Ok(body) = serde_json::to_string_pretty(&*self.memory.lock().unwrap()) {
-            let _ = std::fs::write(dir.join("memory.json"), body);
+            let p = dir.join("memory.json");
+            if std::fs::write(&p, body).is_ok() {
+                tighten_unix_mode(&p, 0o600);
+            }
         }
     }
 
@@ -5478,7 +5627,10 @@ impl MemoryState {
         let Some(dir) = &self.dir else { return };
         let _ = std::fs::create_dir_all(dir);
         if let Ok(body) = serde_json::to_string_pretty(&*self.reminders.lock().unwrap()) {
-            let _ = std::fs::write(dir.join("reminders.json"), body);
+            let p = dir.join("reminders.json");
+            if std::fs::write(&p, body).is_ok() {
+                tighten_unix_mode(&p, 0o600);
+            }
         }
     }
 
@@ -6053,6 +6205,7 @@ fn append_task_event(dir: &std::path::Path, entry: &mut serde_json::Value) {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
+    tighten_unix_mode(dir, 0o700);
     let path = dir.join("task-events.log");
     if std::fs::metadata(&path).map(|m| m.len() > TASK_EVENT_LOG_CAP_BYTES).unwrap_or(false) {
         let _ = std::fs::rename(&path, dir.join("task-events.log.1"));
@@ -6066,6 +6219,7 @@ fn append_task_event(dir: &std::path::Path, entry: &mut serde_json::Value) {
         .append(true)
         .open(&path)
         .and_then(|mut file| file.write_all(line.as_bytes()));
+    tighten_unix_mode(&path, 0o600);
 }
 
 /// What a raw payload carried, without what it said: every key with its type, and for text its
@@ -6100,10 +6254,13 @@ fn payload_shape(raw: &serde_json::Value) -> serde_json::Value {
     serde_json::Value::Object(shape)
 }
 
-/// A session that ended takes its 主界面 row with it, and its progress memory.
+/// A session that ended takes its 主界面 row with it, plus its progress, mood & completion dedupe state.
 fn forget_session(app: &tauri::AppHandle, event: &TaskEvent) {
     app.state::<ActivityState>().by_provider.lock().unwrap().remove(&activity_key(event));
-    app.state::<TaskProgressState>().seen.lock().unwrap().remove(&event.task_id);
+    let progress = app.state::<TaskProgressState>();
+    progress.seen.lock().unwrap().remove(&event.task_id);
+    progress.moods.lock().unwrap().remove(&event.task_id);
+    progress.completed_ids.lock().unwrap().remove(&event.task_id);
     update_tray_attention(app);
 }
 
@@ -6344,6 +6501,8 @@ struct TaskProgressState {
     seen: Mutex<HashMap<String, f64>>,
     /// the last mood each task reacted with (should_react)
     moods: Mutex<HashMap<String, String>>,
+    /// task IDs already counted in MemoryState.completed_tasks (dedupes repeat/echo completions)
+    completed_ids: Mutex<std::collections::HashSet<String>>,
 }
 
 /// What each agent is doing RIGHT NOW, as opposed to what has happened.
@@ -6563,11 +6722,10 @@ fn react_to_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
             command["__label"] = serde_json::json!(label);
         }
         if priority == "alert" && cat_hidden(app) {
-            let who = match (&label, event.provider.as_str()) {
-                (Some(label), "claude") => format!("Claude Code · {label}"),
-                (Some(label), provider) => format!("{provider} · {label}"),
-                (None, "claude") => "Claude Code".to_string(),
-                (None, provider) => provider.to_string(),
+            let host = host_display_name(event.provider.as_str());
+            let who = match &label {
+                Some(label) => format!("{host} · {label}"),
+                None => host.to_string(),
             };
             system_notify(app, &format!("灵犀 · {who}"), &report_line);
         }
@@ -6582,10 +6740,11 @@ fn react_to_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
             app,
             serde_json::json!({
                 "dir": "react", "taskId": event.task_id, "state": event.state,
-                "outcome": "spoke", "agent": agent, "label": label,
+                "outcome": "spoke", "agent": agent,
+                "label": label.as_deref().map(redact_log_text),
                 "expression": expression, "action": action,
-                // A line made from the reply is shown, not kept: only its length reaches disk.
-                "say": if from_result { serde_json::json!(format!("<from reply: {} chars>", report_line.chars().count())) } else { serde_json::json!(report_line) },
+                // Never persist user/reply bubble text verbatim to disk unless explicitly enabled.
+                "say": if from_result { serde_json::json!(format!("<from reply: {} chars>", report_line.chars().count())) } else { serde_json::json!(redact_log_text(&report_line)) },
                 "applied": applied, "rejected": rejected, "detail": detail,
             }),
         );
@@ -6598,10 +6757,20 @@ fn react_to_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
     } else {
         log_task_event(app, serde_json::json!({ "dir": "react", "taskId": event.task_id, "state": event.state, "outcome": "silent: turn result already shown" }));
     }
-    // Every finished task is a small deposit in the relationship - see MemoryState.
-    if event.state == "completed" {
-        let state = app.state::<MemoryState>();
-        state.record_completion(app);
+    // Count each unique non-echo completed task once (avoid inflating memory.json on repeat/echo completions).
+    if event.state == "completed" && !event.echo {
+        let progress = app.state::<TaskProgressState>();
+        let is_first_completion = {
+            let mut done = progress.completed_ids.lock().unwrap();
+            if done.len() >= 512 && !done.contains(&event.task_id) {
+                done.clear();
+            }
+            done.insert(event.task_id.clone())
+        };
+        if is_first_completion {
+            let state = app.state::<MemoryState>();
+            state.record_completion(app);
+        }
     }
 }
 
@@ -6918,7 +7087,7 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
     toy_entries.push(&clear_toy);
     let toy_submenu = Submenu::with_items(app, "玩具", true, &toy_entries)?;
     let main_window = MenuItem::with_id(app, "main-window", "打开主界面…", true, None::<&str>)?;
-    let toggle_visibility = MenuItem::with_id(app, "toggle-visibility", "隐藏猫咪", true, None::<&str>)?;
+    let toggle_visibility = MenuItem::with_id(app, "toggle-visibility", "隐藏形象", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出灵犀", true, None::<&str>)?;
 
     let menu = Menu::with_items(
@@ -6957,7 +7126,7 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
                 "size-medium" => state.apply_scale(app, SCALE_MEDIUM),
                 "size-large" => state.apply_scale(app, SCALE_LARGE),
                 "main-window" => open_or_focus_management_window(app),
-                "attention-summary" => open_management_at(app, Some("home".into())),
+                "attention-summary" => open_management_at(app, Some("home:journal".into())),
                 "clear-toy" => { let _ = app.emit("clear-toy", ()); }
                 id if id.starts_with("toy:") => {
                     let kind = &id["toy:".len()..];
@@ -6992,6 +7161,9 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
         render_style: Mutex::new(DEFAULT_RENDER_STYLE.to_string()),
         kitten_model: Mutex::new(DEFAULT_KITTEN_MODEL.to_string()),
         kitten_coat: Mutex::new(DEFAULT_KITTEN_COAT.to_string()),
+        form: Mutex::new(DEFAULT_FORM.to_string()),
+        human_model: Mutex::new(DEFAULT_HUMAN_MODEL.to_string()),
+        human_looks: Mutex::new(HashMap::new()),
         input_avoidance: AtomicBool::new(true),
         auto_effects: auto_effects::AutoEffects::default(),
         voice: Mutex::new(voice::VoiceSettings::default()),
@@ -7340,6 +7512,9 @@ pub fn run() {
             set_render_style,
             set_kitten_model,
             set_kitten_coat,
+            set_form,
+            set_human_model,
+            set_human_looks,
             open_management,
             set_voice_settings,
             voice_status,
@@ -7493,12 +7668,10 @@ pub fn run() {
                 state.apply_camera(handle, &saved.camera);
                 state.apply_kitten_model(handle, &saved.kitten_model);
                 state.apply_kitten_coat(handle, &saved.kitten_coat);
-                let restored_style = if saved.render_style == "kitten" && kitten::availability(handle) != "available" {
-                    "voxel"
-                } else {
-                    saved.render_style.as_str()
-                };
-                state.apply_render_style(handle, restored_style);
+                state.apply_form(handle, &saved.form);
+                state.apply_human_model(handle, &saved.human_model);
+                *state.human_looks.lock().unwrap() = saved.human_looks.clone();
+                state.apply_render_style(handle, DEFAULT_RENDER_STYLE);
                 state.apply_voice(handle, saved.voice.clone());
                 if !saved.visible {
                     // Same code path as the runtime tray toggle. The companion window
@@ -7512,7 +7685,11 @@ pub fn run() {
             spawn_focused_input_poller(app.handle().clone(), scale_factor);
 
             app.manage(PerceptionState { latest_snapshot: Mutex::new(serde_json::json!({})) });
-            app.manage(CapabilitiesState { latest: Mutex::new(serde_json::json!({})) });
+            app.manage(CapabilitiesState {
+                latest: Mutex::new(serde_json::json!({})),
+                updated_at: Mutex::new(0),
+                version: std::sync::atomic::AtomicU64::new(0),
+            });
             app.manage(AssetErrorState { errors: Mutex::new(Vec::new()) });
             app.manage(AgentRegistry::default());
             // After the registry it drains, not before: the drain reads it on its very first pass
@@ -7566,16 +7743,15 @@ pub fn run() {
             if let tauri::RunEvent::Exit = &event {
                 app.state::<kitten::Runtime>().close();
             }
-            // macOS Dock icon click (LaunchServices "reopen"): the pet is the app's only
-            // visible surface, so a reopen means "make the pet visible again" - either it
-            // was hidden via the tray, or it is already on screen and a focus attempt is
-            // harmless. Same TrayState path as the tray's 显示/隐藏 item, so the tray
-            // label and checkmarks stay in sync.
+            // macOS Dock icon click (LaunchServices "reopen"): clicking the Dock icon both
+            // ensures the pet is visible if it was hidden AND opens/focuses the main management
+            // window ("主界面") so the user has an immediate one-click way back into settings.
             if let tauri::RunEvent::Reopen { .. } = event {
                 let state = app.state::<TrayState>();
                 if !state.visible.load(Ordering::SeqCst) {
                     state.set_visible(app, true);
                 }
+                open_or_focus_management_window(app);
             }
         });
 }
@@ -9117,28 +9293,21 @@ command = "node"
     }
 
     #[test]
-    fn an_older_setting_migrates_retired_styles_to_kitten_and_keeps_voxel() {
+    fn an_older_setting_migrates_retired_styles_including_voxel_to_kitten() {
         let path = temp_settings_path("style-default");
-        // retired styles (fluffy, stylized, realistic) migrate cleanly onto kitten
-        for retired in ["fluffy", "stylized", "realistic"] {
+        // All retired styles (voxel, fluffy, stylized, realistic) migrate cleanly onto kitten
+        for retired in ["voxel", "fluffy", "stylized", "realistic"] {
             let body = serde_json::json!({
                 "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": retired,
+                "kitten_model": "c", "kitten_coat": "28",
                 "realistic_default_applied": true, "stylized_default_applied": true, "fluffy_default_applied": true
             });
             std::fs::write(&path, body.to_string()).unwrap();
-            assert_eq!(load_persisted_settings(Some(&path)).render_style, "kitten");
+            let loaded = load_persisted_settings(Some(&path));
+            assert_eq!(loaded.render_style, "kitten");
+            assert_eq!(loaded.kitten_model, "c");
+            assert_eq!(loaded.kitten_coat, "28");
         }
-        // choosing voxel is kept across restarts
-        let body = serde_json::json!({
-            "version": 1, "scale": SCALE_LARGE, "visible": true, "mode": MODE_FREE, "render_style": "voxel",
-            "kitten_model": "c", "kitten_coat": "28",
-            "fluffy_default_applied": true
-        });
-        std::fs::write(&path, body.to_string()).unwrap();
-        let loaded = load_persisted_settings(Some(&path));
-        assert_eq!(loaded.render_style, "voxel");
-        assert_eq!(loaded.kitten_model, "c");
-        assert_eq!(loaded.kitten_coat, "28");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -9220,6 +9389,9 @@ command = "node"
             render_style: "kitten".to_string(),
             kitten_model: "c".to_string(),
             kitten_coat: "27".to_string(),
+            form: "human".to_string(),
+            human_model: "furina".to_string(),
+            human_looks: HashMap::new(),
             input_avoidance: false,
             auto_effects: true,
             realistic_default_applied: true,

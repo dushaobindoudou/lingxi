@@ -84,9 +84,51 @@ const ACTION_ALIASES: Record<string, string> = {
   'swat': 'toy-swat',
   'jump': 'hop-catch',
   '跳': 'hop-catch',
+
+  // WorkBuddy integration action fallbacks when custom pack isn't loaded
+  'wb-wave-flag': 'cheer',
+  'wb-deploy': 'stretch-front',
+  'wb-review': 'curious-tilt',
+  'wb-suspend': 'loaf',
 };
 
 export function resolveActionAlias(raw: string): string {
   const key = raw.trim().toLowerCase();
   return ACTION_ALIASES[key] ?? ACTION_ALIASES[raw.trim()] ?? raw.trim();
+}
+
+const EXPRESSION_ALIASES: Record<string, string> = {
+  '收工': '得意',
+  '待你确认': '好奇',
+  '汇报': '认真',
+  '思考': '认真',
+  '专注': '认真',
+  '完成': '开心',
+  '疑惑': '困惑',
+  '迷茫': '困惑',
+  '享受': '陶醉',
+  '舒服': '陶醉',
+  '难过': '委屈',
+  '伤心': '委屈',
+  '委屈巴巴': '委屈',
+  '惊喜': '闪亮',
+  '兴奋': '闪亮',
+  '眨眼': '左眼眨',
+  'wink': '左眼眨',
+  'happy': '开心',
+  'curious': '好奇',
+  'sleepy': '困困',
+  'angry': '生气',
+  'shy': '害羞',
+  'proud': '得意',
+  'calm': '安然',
+  'love': '撒娇',
+  'purr': '陶醉',
+};
+
+export function resolveExpressionAlias(raw: string, available?: readonly string[]): string {
+  const trimmed = raw.trim();
+  if (available?.includes(trimmed)) return trimmed;
+  const key = trimmed.toLowerCase();
+  return EXPRESSION_ALIASES[trimmed] ?? EXPRESSION_ALIASES[key] ?? trimmed;
 }

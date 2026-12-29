@@ -60,3 +60,29 @@ test('speech carries its icon even after pending attribution expires', t => {
     globalThis.document = previous;
   }
 });
+
+test('new bubble anchors immediately via getBubbleAnchor and never flashes at (0,0)', () => {
+  const previous = globalThis.document;
+  globalThis.document = { getElementById: () => ({}), createElement: () => new Element() };
+  const container = new Element();
+  let anchor = { x: 420, y: 260 };
+  const fx = createStageFx({ getBubbleAnchor: () => anchor });
+  try {
+    fx.mount(container);
+    fx.say('喵～我在呢！', 2400, null);
+    const bubble = container.children[0]?.children[0];
+    assert.ok(bubble, 'bubble should be appended');
+    assert.equal(bubble.style.visibility, undefined, 'bubble with live anchor should be immediately visible');
+    assert.equal(bubble.style.left, '420px');
+    assert.equal(bubble.style.top, '260px');
+    // Cat moves elsewhere before next line: second bubble must spawn at NEW anchor immediately.
+    anchor = { x: 780, y: 310 };
+    fx.say('小鱼干真好吃～', 2400, null);
+    const bubble2 = container.children[0]?.children[0];
+    assert.equal(bubble2.style.left, '780px');
+    assert.equal(bubble2.style.top, '310px');
+  } finally {
+    fx.hush();
+    globalThis.document = previous;
+  }
+});

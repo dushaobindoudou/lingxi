@@ -7,7 +7,6 @@ import { uiIcon, type IconName } from './icons.ts';
 export type QuickAction =
   | 'kitten-coat'
   | 'kitten-model'
-  | 'kitten-exit'
   | 'feed'
   | 'pet'
   | 'yarn'
@@ -18,6 +17,22 @@ export type QuickAction =
   | 'pose-belly'
   | 'pose-sleep'
   | 'pose-groom'
+  | 'human-greet'
+  | 'human-wave'
+  | 'human-cheer'
+  | 'human-bow'
+  | 'human-think'
+  | 'human-spin'
+  | 'human-dance'
+  | 'human-entrance'
+  | 'human-prop-butterfly'
+  | 'human-prop-touch'
+  | 'human-prop-breeze'
+  | 'human-prop-rain'
+  | 'human-prop-clear'
+  | 'human-cycle-hosiery'
+  | 'human-next-character'
+  | 'switch-to-cat'
   | 'toggle-sfx'
   | 'cute'
   | 'open-home';
@@ -25,8 +40,10 @@ export type QuickAction =
 export interface QuickMenuState {
   petting: boolean;
   activeToy: string | null;
+  humanProp?: string | null;
   accessory: AccessoryId;
   catName: string;
+  form?: 'cat' | 'human';
   renderStyle?: string;
   sfxEnabled?: boolean;
 }
@@ -176,20 +193,62 @@ export function createDesktopQuickMenu(
   function open(at: { x: number; y: number }, state: QuickMenuState) {
     root.replaceChildren();
 
+    const isHuman = state.form === 'human' || state.renderStyle === 'human';
     const head = document.createElement('div');
     head.className = 'lx-qm-head';
-    head.innerHTML = `<span class="lx-qm-head-title"><span class="lx-qm-ico">${uiIcon('paw-print')}</span><span>${escapeHtml(state.catName)}</span></span><span>随手互动</span>`;
+    head.innerHTML = `<span class="lx-qm-head-title"><span class="lx-qm-ico">${uiIcon(isHuman ? 'sparkles' : 'paw-print')}</span><span>${escapeHtml(state.catName)}</span></span><span>随手互动</span>`;
     root.append(head);
 
     const grid = document.createElement('div');
     grid.className = 'lx-qm-grid';
 
-    const items: { action: QuickAction; icon: IconName; label: string; active?: boolean; wide?: boolean }[] = state.renderStyle === 'kitten'
+    const items: { action: QuickAction; icon: IconName; label: string; active?: boolean; wide?: boolean }[] = isHuman
       ? [
+          {
+            action: state.humanProp === 'butterfly' ? 'human-prop-clear' : 'human-prop-butterfly',
+            icon: 'sparkles',
+            label: state.humanProp === 'butterfly' ? '收起光蝶' : '光蝶引路',
+            active: state.humanProp === 'butterfly',
+          },
+          {
+            action: state.humanProp === 'touch' ? 'human-prop-clear' : 'human-prop-touch',
+            icon: 'hand',
+            label: state.humanProp === 'touch' ? '结束轻抚' : '轻抚与织物',
+            active: state.humanProp === 'touch',
+          },
+          {
+            action: state.humanProp === 'breeze' ? 'human-prop-clear' : 'human-prop-breeze',
+            icon: 'feather',
+            label: state.humanProp === 'breeze' ? '停下微风' : '清风拂发',
+            active: state.humanProp === 'breeze',
+          },
+          {
+            action: state.humanProp === 'rain' ? 'human-prop-clear' : 'human-prop-rain',
+            icon: 'target',
+            label: state.humanProp === 'rain' ? '雨停放晴' : '星光雨幕',
+            active: state.humanProp === 'rain',
+          },
+          { action: 'human-greet', icon: 'heart', label: '打个招呼' },
+          { action: 'human-dance', icon: 'sparkles', label: '查尔斯顿舞' },
+          { action: 'human-entrance', icon: 'sparkles', label: '再次登场' },
+          { action: 'human-spin', icon: 'sparkles', label: '优雅转身' },
+          { action: 'human-cycle-hosiery', icon: 'palette', label: '切换丝袜' },
+          { action: 'human-next-character', icon: 'palette', label: '切换伙伴' },
+          { action: 'switch-to-cat', icon: 'cat', label: '换回灵犀猫', wide: true },
+          {
+            action: 'toggle-sfx',
+            icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
+            label: state.sfxEnabled ? '互动音效：已开启' : '开启互动音效',
+            active: state.sfxEnabled === true,
+            wide: true,
+          },
+          { action: 'open-home', icon: 'house', label: '打开灵犀主界面', wide: true },
+        ]
+      : [
           { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: state.activeToy === 'feather' ? '收起逗猫棒' : '全局逗猫棒', active: state.activeToy === 'feather' },
           { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: state.activeToy === 'yarn' ? '收起毛线球' : '物理毛线球', active: state.activeToy === 'yarn' },
           { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: state.activeToy === 'laser' ? '收起激光笔' : '激光笔', active: state.activeToy === 'laser' },
-          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
+          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束抚摸' : '摸摸头', active: state.petting },
           { action: 'pose-belly', icon: 'heart', label: '翻肚皮' },
           { action: 'feed', icon: 'fish', label: '喂小鱼干' },
           { action: 'kitten-model', icon: 'cat', label: '换个体型' },
@@ -197,27 +256,11 @@ export function createDesktopQuickMenu(
           {
             action: 'toggle-sfx',
             icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
-            label: state.sfxEnabled ? '呼噜与喵声：已开启' : '开启呼噜与喵声',
+            label: state.sfxEnabled ? '互动音效：已开启' : '开启互动音效',
             active: state.sfxEnabled === true,
             wide: true,
           },
-          { action: 'open-home', icon: 'house', label: '打开猫咪小窝', wide: true },
-        ]
-      : [
-          { action: 'feed', icon: 'fish', label: '喂小鱼干' },
-          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
-          { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: '毛线球', active: state.activeToy === 'yarn' },
-          { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: '逗猫棒', active: state.activeToy === 'feather' },
-          { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: '激光笔', active: state.activeToy === 'laser' },
-          { action: 'cute', icon: 'sparkles', label: '卖个萌' },
-          {
-            action: 'toggle-sfx',
-            icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
-            label: state.sfxEnabled ? '呼噜与喵声：已开启' : '开启呼噜与喵声',
-            active: state.sfxEnabled === true,
-            wide: true,
-          },
-          { action: 'open-home', icon: 'house', label: '打开猫咪小窝', wide: true },
+          { action: 'open-home', icon: 'house', label: '打开灵犀主界面', wide: true },
         ];
 
     for (const item of items) {

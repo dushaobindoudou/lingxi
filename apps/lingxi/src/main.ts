@@ -8,7 +8,6 @@
 // see packages/perception-contract and docs/16-desktop-shell-prototype.md.
 import './styles.css';
 import { createTauriDesktopHost } from './desktop-host.ts';
-import { createThreeRenderer } from './renderer.ts';
 import {
   DEFAULT_KITTEN_COAT,
   DEFAULT_KITTEN_MODEL,
@@ -20,12 +19,36 @@ import {
   normalizeKittenModel,
   type KittenModelId,
 } from './data/kitten-catalogue.ts';
+import {
+  DEFAULT_HUMAN_MODEL,
+  HUMAN_MODELS,
+  findHumanModel,
+  normalizeHumanModel,
+  type HumanModelId,
+} from './data/human-catalogue.ts';
+import {
+  DEFAULT_HOSIERY_PRESET_BY_MODEL,
+  HOSIERY_DESIGN_NAMES,
+  HOSIERY_PATTERN_NAMES,
+  HOSIERY_PRESETS,
+  denierForDensity,
+  glossPctForGloss,
+} from './data/hosiery-presets.ts';
+import { createHumanRenderer } from './human-renderer.ts';
+import { getHumanPersonaLine, type HumanPropMode } from './human-interactions.ts';
+import { createHumanPropsLayer } from './fx/human-props.ts';
+import {
+  isAbstractAction,
+  resolveCompanionAction,
+  type AbstractActionId,
+} from './anim/companion-actions.ts';
 import { frameDelta } from './animation-clock.ts';
 import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx, type BubbleAttribution } from './fx/stage-fx.ts';
+import { resolveBubbleStyle } from './ui/human-bubble-themes.ts';
 import { createDesktopToys } from './fx/desktop-toys.ts';
-import { yarnBallRadiusForWidth } from './kitten-toy-contact.ts';
+import { GROUNDED_PIN_ACTIONS, LYING_ACTIONS, yarnBallRadiusForWidth } from './kitten-toy-contact.ts';
 import { resolveActionAlias } from './anim/action-aliases.ts';
 import { agentLook } from './ui/icons.ts';
 import { createPerformanceGate } from './fx/performance-gate.ts';
@@ -85,8 +108,21 @@ const TOY_CATALOGUE = [
 ];
 
 const LAUNCH_STYLE_KEY = 'lingxi.launch-style';
-function parseRenderStyle(value: string | null | undefined): RenderStyle {
-  if (value === 'kitten' || value === 'voxel') return value;
+const HUMAN_LOOKS_STORAGE_KEY = 'lingxi.human.looks.v1';
+
+function loadSavedHumanLooks(modelId: HumanModelId): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(HUMAN_LOOKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Record<string, string>>;
+    return parsed && typeof parsed === 'object' && parsed[modelId] ? { ...parsed[modelId] } : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseRenderStyle(_value: string | null | undefined, form?: string | null): RenderStyle {
+  if (form === 'human') return 'human';
   return 'kitten';
 }
 
@@ -110,30 +146,82 @@ async function main() {
   // 风格: one facade for the life of the window; the voxel or the realistic cat behind it (renderer-switcher.ts).
   // The window opens on the style it closed on (the realistic cat unless the user picked the voxel one), so the voxel
   // cat no longer flashes up first while Rust's settings are on their way.
-  const preview = await import('./kitten-renderer.ts');
-  // Never persist the experimental style. Keep the current renderer mounted
-  // until the first transparent frame passes its silhouette check.
-  let tryKitten = import.meta.env.DEV && import.meta.env.VITE_LINGXI_KITTEN === '1';
-  let originalStyle: RenderStyle | undefined;
-  let currentKittenModel: KittenModelId = DEFAULT_KITTEN_MODEL;
-  let currentKittenCoat = DEFAULT_KITTEN_COAT;
-  const stationary = (_style: RenderStyle) => false;
-  const launchStyle: RenderStyle = 'voxel';
-  const renderer = createRendererSwitcher({
-    kitten: preview ? () => preview.createKittenRenderer((error) => {
-      console.warn('[kitten] stopped', error);
-      tryKitten = false;
-      if (renderer.requestedStyle === 'kitten') fallbackKitten('voxel');
-    }, { model: currentKittenModel, coat: currentKittenCoat }) : undefined,
-    voxel: () => createThreeRenderer({ fitCanvasToCat: true }),
-  }, launchStyle);
-  function fallbackKitten(style: RenderStyle) {
-    tryKitten = false;
-    const next: RenderStyle = style === 'kitten' ? 'voxel' : style;
-    void invoke('set_render_style', { style: next }).catch(() => {});
-    void emit('kitten-error', '绒毛 3D 奶猫加载失败，已自动切回方块猫。请检查本地模型包与 Chrome 的 WebGPU 支持。');
-    applyRenderStyle(next);
+  interface HostStatus {
+    scale: number;
+    visible: boolean;
+    mode: string;
+    catName: string;
+    activeAgent: string;
+    behaviorPreset?: string;
+    avoidRadius: number;
+    skin: string;
+    accessory?: string;
+    camera: string;
+    renderStyle?: string;
+    kittenModel?: string;
+    kittenCoat?: string;
+    form?: string;
+    humanModel?: string;
+    humanLooks?: Record<string, Record<string, string>>;
+    inputAvoidance?: boolean;
+    autoEffects?: { enabled: boolean };
+    /** The five sliders from 主界面. The engine reads these - see applyStatus. */
+    personalityTraits?: Partial<Personality>;
+    voice?: VoiceSettings;
   }
+
+  // Query Rust's authoritative settings BEFORE creating the renderer so the companion boots
+  // directly into the user's saved character (3D cat or Silk & Shade humanoid companion).
+  const initialStatus = await invoke<HostStatus>('get_status').catch(() => null);
+  const preview = await import('./kitten-renderer.ts');
+  let currentForm: 'cat' | 'human' = initialStatus?.form === 'human' ? 'human' : 'cat';
+  let currentKittenModel: KittenModelId = normalizeKittenModel(initialStatus?.kittenModel ?? DEFAULT_KITTEN_MODEL);
+  let currentKittenCoat = normalizeKittenCoat(initialStatus?.kittenCoat ?? DEFAULT_KITTEN_COAT);
+  let currentHumanModel: HumanModelId = normalizeHumanModel(initialStatus?.humanModel ?? DEFAULT_HUMAN_MODEL);
+  let allHumanLooks: Record<string, Record<string, string>> = { ...(initialStatus?.humanLooks ?? {}) };
+  let currentHumanLooks: Record<string, string> = {
+    ...loadSavedHumanLooks(currentHumanModel),
+    ...(allHumanLooks[currentHumanModel] ?? {}),
+  };
+  let currentScale = typeof initialStatus?.scale === 'number' && Number.isFinite(initialStatus.scale)
+    ? initialStatus.scale
+    : 0.5;
+  const stationary = (_style: RenderStyle) => false;
+  const launchStyle: RenderStyle = parseRenderStyle(initialStatus?.renderStyle, currentForm);
+  try { localStorage.setItem(LAUNCH_STYLE_KEY, launchStyle); } catch { /* storage optional */ }
+  const initialKittenBootRef: { active: boolean; ready: Promise<void> | null } = {
+    active: true,
+    ready: null,
+  };
+  const reportKittenError = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.warn('[kitten] render error:', detail);
+    void emit('kitten-error', `3D 真实猫咪渲染异常（${detail}），请检查本地模型包与 Chrome 的 WebGPU 支持。`);
+  };
+  const renderer = createRendererSwitcher({
+    kitten: () => {
+      const created = preview.createKittenRenderer((error) => {
+        reportKittenError(error);
+      }, { model: currentKittenModel, coat: currentKittenCoat, scale: currentScale });
+      if (initialKittenBootRef.active) {
+        initialKittenBootRef.active = false;
+        initialKittenBootRef.ready = created.ready;
+      }
+      return created;
+    },
+    human: () => {
+      const created = createHumanRenderer((error) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.warn('[human] render error:', detail);
+        void invoke('debug_log', { message: `[human] render error (${currentHumanModel}): ${detail}` }).catch(() => {});
+      }, { model: currentHumanModel, looks: currentHumanLooks, scale: currentScale });
+      if (initialKittenBootRef.active) {
+        initialKittenBootRef.active = false;
+        initialKittenBootRef.ready = created.ready;
+      }
+      return created;
+    },
+  }, launchStyle);
   let styleMorphEl: HTMLDivElement | null = null;
   function setStyleMorphOverlay(active: boolean) {
     if (!active) {
@@ -196,35 +284,91 @@ async function main() {
     styleMorphEl.hidden = false;
   }
 
-  function applyRenderStyle(style: string | undefined): void {
-    const saved = parseRenderStyle(style);
-    originalStyle ??= saved;
-    if (saved !== originalStyle) tryKitten = false;
-    const wanted = tryKitten ? 'kitten' : saved;
-    try { localStorage.setItem(LAUNCH_STYLE_KEY, saved); } catch { /* storage optional */ }
-    void invoke('debug_log', { message: `[style] requested ${style} -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
-    if (wanted === renderer.requestedStyle) return;
-    if (wanted === 'kitten') setStyleMorphOverlay(true);
+  let modelLoadingLocked = initialKittenBootRef.ready !== null;
+  let modelLoadingLockDeadline = initialKittenBootRef.ready !== null ? performance.now() + 25000 : 0;
+  let switchLockUntil = 0;
+
+  if (initialKittenBootRef.ready) {
+    setStyleMorphOverlay(true);
+    const bootMeta = launchStyle === 'human' ? currentHumanModel : `${currentKittenModel}/${currentKittenCoat}`;
+    void invoke('debug_log', { message: `[style] cold-boot ${launchStyle} (${bootMeta})` }).catch(() => {});
+    void initialKittenBootRef.ready.then(() => {
+      setStyleMorphOverlay(false);
+      modelLoadingLocked = false;
+      modelLoadingLockDeadline = 0;
+      const now = performance.now();
+      switchLockUntil = now + 800;
+      engine.hold(800, now, true);
+      void invoke('debug_log', { message: `render style ${launchStyle} (cold-boot): {"applied":true}` }).catch(() => {});
+      syncFormLocomotionPolicy();
+      syncMargins();
+      publishCapabilities();
+    }).catch((error: unknown) => {
+      setStyleMorphOverlay(false);
+      modelLoadingLocked = false;
+      modelLoadingLockDeadline = 0;
+      switchLockUntil = 0;
+      const msg = error instanceof Error ? error.message : String(error);
+      void invoke('debug_log', { message: `render style ${launchStyle} (cold-boot): {"applied":false,"error":${JSON.stringify(msg)}}` }).catch(() => {});
+      if (launchStyle === 'kitten') reportKittenError(error);
+    });
+  }
+
+  function applyRenderStyle(style: string | undefined, formOverride?: 'cat' | 'human'): void {
+    const effectiveForm = formOverride ?? currentForm;
+    const wanted = parseRenderStyle(style, effectiveForm);
+    try { localStorage.setItem(LAUNCH_STYLE_KEY, wanted); } catch { /* storage optional */ }
+    if (wanted === 'human') {
+      renderer.setHumanModel?.(currentHumanModel);
+      renderer.setHumanLooks?.(currentHumanLooks);
+    }
+    if (wanted === renderer.requestedStyle) {
+      modelLoadingLocked = false;
+      modelLoadingLockDeadline = 0;
+      // Always republish capabilities when confirming style so Rust/MCP never serve stale snapshots
+      if (wanted === renderer.activeStyle) publishCapabilities();
+      return;
+    }
+    void invoke('debug_log', { message: `[style] requested ${style} (form=${effectiveForm}) -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
+    setStyleMorphOverlay(true);
     void renderer.switchStyle(wanted).then((result) => {
       setStyleMorphOverlay(false);
-      // Not dlog (dev only): a style that fails to load in the shipped app must leave a trace.
+      modelLoadingLocked = false;
+      modelLoadingLockDeadline = 0;
       void invoke('debug_log', { message: `render style ${wanted}: ${JSON.stringify(result)}` }).catch(() => {});
-      if (wanted === 'kitten' && result.error && renderer.requestedStyle===renderer.activeStyle) {
-        console.warn('[kitten] keeping previous cat', result.error);
-        fallbackKitten(renderer.activeStyle);
-      }
+      if (result.error && wanted === 'kitten') reportKittenError(result.error);
       if (result.applied) {
-        if (stationary(wanted)) {
-          // Fluffy mode is stationary & toy-free: clear any active physical toy cleanly.
-          if (engine.toy && engine.toy.kind !== 'pet') {
-            engine.clearToy();
-            void emit('play-mode', { kind: null });
-          }
-          engine.setAvoidRadius(0);
+        const now = performance.now();
+        switchLockUntil = now + 900;
+        engine.hold(900, now, true);
+        if (wanted === 'human') {
+          petting.setEnabled(false);
+          engine.setPetting(false);
+          engine.clearToy();
+          void emit('play-mode', { kind: null });
+          renderer.setHumanModel?.(currentHumanModel);
+          renderer.setHumanLooks?.(currentHumanLooks);
+          renderer.humanInteractive?.setPropEnvironment({
+            breezeBoost: 0,
+            forceRain: humanProps.mode === 'rain',
+            sfxEnabled: currentVoiceSettings.sfx,
+          });
+          renderer.playAction?.('wave');
+        } else {
+          humanProps.setMode(null);
         }
+        syncFormLocomotionPolicy();
         syncMargins();
         publishCapabilities();
+      } else {
+        switchLockUntil = 0;
       }
+    }).catch((error: unknown) => {
+      setStyleMorphOverlay(false);
+      modelLoadingLocked = false;
+      modelLoadingLockDeadline = 0;
+      switchLockUntil = 0;
+      if (wanted === 'kitten') reportKittenError(error);
     });
   }
   let lastVoicedClip: string | undefined;
@@ -240,20 +384,37 @@ async function main() {
     warm: () => invoke<void>('voice_warm'),
     log: dlog,
   });
-  const fx = createStageFx({ onSay: (text) => voice.speak(text) });
+  const fx = createStageFx({
+    onSay: (text) => voice.speak(text),
+    getBubbleAnchor: () => {
+      const head = renderer.headScreenPoint?.();
+      return head ? { x: head.x, y: head.y - 18 } : null;
+    },
+  });
   const desktopToys = createDesktopToys();
+  const humanProps = createHumanPropsLayer();
   // what it says over and over and the pack does not have (another voice, a line added since): fetched ahead
   voice.prewarm(FIXED_LINES);
   desktopToys.mount(stage);
+  humanProps.mount(stage);
   fx.mount(stage);
+  function syncBubbleTheme(): void {
+    fx.setBubbleStyle(resolveBubbleStyle({
+      form: currentForm,
+      humanModel: currentHumanModel,
+      customStyle: renderer.customBubbleStyle,
+    }));
+  }
+  syncBubbleTheme();
   dlog('renderer + fx layer mounted');
 
   let workArea: WorkArea = await host.ready();
   dlog(`workArea ready: ${JSON.stringify(workArea)}`);
   const workLogical = logicalSize(workArea);
-  const startPos = tryKitten
-    ? { x: Math.max(180, workLogical.width - 455), y: Math.max(200, workLogical.height - 28) }
-    : { x: workLogical.width / 2, y: workLogical.height / 2 };
+  const startPos = {
+    x: workLogical.width / 2,
+    y: launchStyle === 'human' ? Math.round(workLogical.height * 0.86) : workLogical.height / 2,
+  };
   const engine = createLifeEngine({
     bounds: workLogical,
     position: startPos,
@@ -261,6 +422,7 @@ async function main() {
   });
   renderer.resize(logicalSize(workArea).width, logicalSize(workArea).height);
   desktopToys.resize(logicalSize(workArea).width, logicalSize(workArea).height);
+  humanProps.resize(logicalSize(workArea).width, logicalSize(workArea).height);
   dlog(`resized to ${JSON.stringify(logicalSize(workArea))}`);
 
   /**
@@ -296,51 +458,58 @@ async function main() {
     const height = above + below;
     if (!(height > 0) || !(halfWidth > 0)) return;
 
+    const wl = logicalSize(workArea);
+    // Humanoid companions roam naturally along the lower desktop horizon strip (never climbing
+    // vertically up the screen border like a floating spider!), while still allowing the user
+    // to drag and place them anywhere on screen.
+    const isHumanNow = renderer.activeStyle === 'human' || renderer.requestedStyle === 'human';
+    const roamTop = isHumanNow
+      ? Math.max(above, Math.round(wl.height * 0.72))
+      : above;
+
     engine.setMargins({
-      // Hard limit: the anchor may travel until half the body has left the screen. Sideways the
-      // anchor is already centred in the body, so "half off" is the anchor sitting exactly on
-      // the edge - hence 0. Vertically the anchor is at the feet, so the same rule lands
-      // somewhere quite different at each end, which is the whole reason these are measured.
       left: 0,
       right: 0,
       top: above - height * 0.5,
       bottom: below - height * 0.5,
       roam: {
-        left: EDGE_MARGIN,
-        right: EDGE_MARGIN,
-        // Large, and that is the point: the anchor has to sit a whole body-height down from the
-        // top for the ears to clear it.
-        top: above,
+        left: isHumanNow ? Math.max(EDGE_MARGIN, Math.round(halfWidth * 0.7)) : EDGE_MARGIN,
+        right: isHumanNow ? Math.max(EDGE_MARGIN, Math.round(halfWidth * 0.7)) : EDGE_MARGIN,
+        top: Math.min(roamTop, Math.max(above, wl.height - below - 40)),
         bottom: below,
       },
     });
   }
+
+  const isWindows = navigator.userAgent.includes('Windows');
+  function syncFormLocomotionPolicy() {
+    const isHumanNow = renderer.activeStyle === 'human' || renderer.requestedStyle === 'human';
+    if (isHumanNow) {
+      // Strongly prefer horizontal strolling along the desktop floor horizon
+      engine.setEdgePreference({
+        bottom: 6.5,
+        right: 0.25,
+        left: 0.25,
+        top: 0.0,
+        worstCorner: { x: 0, y: 0 },
+      });
+    } else {
+      engine.setEdgePreference(
+        isWindows
+          ? { right: 1.2, left: 1.6, bottom: 0.2, top: 0.6, worstCorner: { x: 1, y: 0 } }
+          : { right: 1.6, left: 1.15, bottom: 0.7, top: 0.25, worstCorner: { x: 0, y: 0 } },
+      );
+    }
+  }
   syncMargins();
 
-  // Which screen edges the cat is welcome on. The engine has no idea where the menu bar, Dock or
-  // taskbar are; this layer does, and it is platform-specific.
-  //
-  // macOS: the right edge is the emptiest strip on a desktop, the left nearly as free, the
-  // bottom has the Dock, and the top is the worst by a distance - the menu bar runs the whole
-  // way across it and the window controls sit at its LEFT end, which is why that corner is
-  // called out separately.
-  //
-  // Windows is a different shape and is left here rather than in a comment elsewhere, so that
-  // whoever ports it has the reasoning next to the numbers: the taskbar is usually along the
-  // bottom (often with the clock and tray at bottom-right), and the window controls are at the
-  // TOP RIGHT - so the bottom becomes the worst edge and the worst corner moves to top-right.
   function applyBehaviorPresetIdleRange(preset?: string) {
     if (preset === 'quiet') engine.setIdleRange(12000, 26000);
     else if (preset === 'lively') engine.setIdleRange(4500, 10000);
     else engine.setIdleRange(7500, 17000);
   }
   applyBehaviorPresetIdleRange('balanced');
-  const isWindows = navigator.userAgent.includes('Windows');
-  engine.setEdgePreference(
-    isWindows
-      ? { right: 1.2, left: 1.6, bottom: 0.2, top: 0.6, worstCorner: { x: 1, y: 0 } }
-      : { right: 1.6, left: 1.15, bottom: 0.7, top: 0.25, worstCorner: { x: 0, y: 0 } },
-  );
+  syncFormLocomotionPolicy();
 
   // Pull the Rust-side current state once at startup instead of relying only on
   // broadcast events: persisted settings are restored (and the tray's checkmarks
@@ -383,39 +552,8 @@ async function main() {
     void emit('companion-stats', companionStats);
   }
 
-  interface HostStatus {
-    scale: number;
-    visible: boolean;
-    mode: string;
-    catName: string;
-    activeAgent: string;
-    behaviorPreset?: string;
-    avoidRadius: number;
-    skin: string;
-    accessory?: string;
-    camera: string;
-    renderStyle?: string;
-    kittenModel?: string;
-    kittenCoat?: string;
-    inputAvoidance?: boolean;
-    autoEffects?: { enabled: boolean };
-    /** The five sliders from 主界面. The engine reads these - see applyStatus. */
-    personalityTraits?: Partial<Personality>;
-    voice?: VoiceSettings;
-  }
-
-  /**
-   * Bring the renderer in line with the Rust side's authoritative settings.
-   *
-   * Called at startup AND periodically (see the reconcile timer below), because the tray's
-   * effects reach here as broadcast events and an event is a one-shot: if the webview is not in
-   * a state to process it - the compositor suspends webviews it considers not worth drawing,
-   * which is the same condition the frame watchdog exists for - the click is simply lost, and
-   * the user sees "sometimes the tray menu needs clicking twice". Rust already holds the truth
-   * and persists it, so the robust fix is to stop depending on the delivery of any one event
-   * and reconcile against that truth instead.
-   */
   function applyStatus(status: HostStatus): void {
+    currentScale = status.scale;
     renderer.setScale(status.scale);
     currentSkinId = status.skin;
     renderer.setSkin?.(status.skin);
@@ -426,14 +564,31 @@ async function main() {
     if (status.kittenModel) {
       currentKittenModel = normalizeKittenModel(status.kittenModel);
       renderer.setKittenModel?.(currentKittenModel);
+      voice.setCatModel?.(currentKittenModel);
     }
     if (status.kittenCoat) {
       currentKittenCoat = normalizeKittenCoat(status.kittenCoat);
       renderer.setKittenCoat?.(currentKittenCoat);
     }
+    if (status.humanLooks) {
+      allHumanLooks = { ...status.humanLooks };
+    }
+    if (status.humanModel) {
+      currentHumanModel = normalizeHumanModel(status.humanModel);
+      currentHumanLooks = {
+        ...loadSavedHumanLooks(currentHumanModel),
+        ...(allHumanLooks[currentHumanModel] ?? {}),
+      };
+      renderer.setHumanModel?.(currentHumanModel);
+      renderer.setHumanLooks?.(currentHumanLooks);
+    }
+    if (status.form === 'human' || status.form === 'cat') {
+      currentForm = status.form;
+    }
     userCamera = status.camera;
     renderer.setCameraPreset?.(status.camera);
-    applyRenderStyle(status.renderStyle);
+    applyRenderStyle(status.renderStyle, currentForm);
+    syncBubbleTheme();
     inputAvoidanceEnabled = status.inputAvoidance !== false;
     autoEffectsEnabled = status.autoEffects?.enabled === true;
     syncAutoEffects?.(autoEffectsEnabled);
@@ -451,6 +606,10 @@ async function main() {
     // else in this function: an event can be dropped while the webview is suspended, and the
     // Rust side is the one that persists the truth.
     if (status.personalityTraits) engine.setPersonality(status.personalityTraits);
+    renderer.setBehaviorProfile?.({
+      preset: status.behaviorPreset,
+      personality: status.personalityTraits,
+    });
     // catName/activeAgent ride the same argument: they also arrive as one-shot events
     // (set-cat-identity / set-active-agent), a dropped event left the perception snapshot
     // attributing the cat's state to a stale name for a whole reconcile period.
@@ -459,7 +618,7 @@ async function main() {
   }
 
   try {
-    const status = await invoke<HostStatus>('get_status');
+    const status = initialStatus ?? await invoke<HostStatus>('get_status');
     applyStatus(status);
     catName = status.catName;
     activeAgent = status.activeAgent;
@@ -480,6 +639,7 @@ async function main() {
   void listen<{ preset: string; avoidRadius: number }>('set-behavior-preset', (event) => {
     engine.setAvoidRadius(event.payload.avoidRadius);
     applyBehaviorPresetIdleRange(event.payload.preset);
+    renderer.setBehaviorProfile?.({ preset: event.payload.preset });
   });
   // The five trait sliders. These used to be persisted and broadcast and nothing more - the
   // management window said so in as many words ("行为引擎本身还没有消费它们"). The engine now
@@ -487,6 +647,7 @@ async function main() {
   // and how sleepy it has to be before it lies down.
   void listen<Partial<Personality>>('set-personality-traits', (event) => {
     engine.setPersonality(event.payload);
+    renderer.setBehaviorProfile?.({ personality: event.payload });
   });
 
   function logicalSize(area: WorkArea) {
@@ -505,6 +666,7 @@ async function main() {
     engine.setBounds(logicalSize(next));
     renderer.resize(logicalSize(next).width, logicalSize(next).height);
     desktopToys.resize(logicalSize(next).width, logicalSize(next).height);
+    humanProps.resize(logicalSize(next).width, logicalSize(next).height);
     syncMargins();
   });
 
@@ -521,6 +683,10 @@ async function main() {
   let dragStartPoint: { x: number; y: number } | null = null;
   let dragActive = false;
   let dragMoved = false;
+  let fabricPullAnchor: { x: number; y: number } | null = null;
+  let fabricPullCurrent: { x: number; y: number } | null = null;
+  let lastButterflyFollowAt = 0;
+  let lastHumanPetBubbleAt = -Infinity;
   let lastTapBubbleAt = -Infinity;
   const DRAG_THRESHOLD_PX = 6;
   // Yarn-ball wind-up state. Separate from the cat-drag state above: they are different
@@ -562,6 +728,7 @@ async function main() {
    *  the ball is small on screen and this is a game, not a precision test. */
   const TOY_GRAB_RADIUS_PX = 46;
 
+  let cursorNearPet = false;
   host.onGlobalCursorMove((point) => {
     const next = toLogicalCursor(point.x, point.y);
     const size = logicalSize(workArea);
@@ -573,6 +740,18 @@ async function main() {
     // A delivered DOM event is newer than the asynchronous native cursor relay.
     if (!(petting.pressed && performance.now() - lastPettingPointerAt < 180)) {
       cursor = withinBounds ? next : null;
+    }
+    // Wake from 10Hz idle cursor polling the instant pointer approaches or leaves the companion's aura
+    // (preserves battery while cursor is far away working, eliminates 100ms click/hover lag up close!)
+    if (cursor && lastEngineSnapshot) {
+      const p = renderer.visualPosition?.() ?? lastEngineSnapshot.position;
+      const near = Math.hypot(cursor.x - p.x, cursor.y - p.y) < 240;
+      if (near !== cursorNearPet) {
+        cursorNearPet = near;
+        if (near) markInteresting();
+      }
+    } else {
+      cursorNearPet = false;
     }
   });
 
@@ -610,8 +789,8 @@ async function main() {
       const errors = renderer.applyCustomAssets?.(payload) ?? [];
       syncMargins();
       // The bubble lives in the fx layer, which is the host's, so the renderer hands the style
-      // back rather than applying it.
-      fx.setBubbleStyle(renderer.customBubbleStyle ?? {});
+      // back rather than applying it. Human form layers per-character Liquid Glass underneath.
+      syncBubbleTheme();
       await invoke('report_asset_errors', { errors }).catch(() => {});
       // Re-publish the capability lists: a reload can add actions, expressions and themes, and
       // GET /capabilities is what an agent validates its ids against. Without this the bridge
@@ -667,9 +846,6 @@ async function main() {
 
   // 外观: theme ("主题"/皮肤) and viewing angle ("视角"). Both are live - the renderer
   // rebuilds/eases rather than requiring a restart - and both are persisted on the Rust side,
-  let modelLoadingLocked = false;
-  let switchLockUntil = 0;
-
   function lockForAppearanceSwitch(durationMs: number, isModelLoad = false) {
     const now = performance.now();
     if (dragActive) {
@@ -680,21 +856,26 @@ async function main() {
     engine.clearIntent();
     engine.hold(durationMs, now, true);
     switchLockUntil = Math.max(switchLockUntil, now + durationMs);
-    if (isModelLoad) modelLoadingLocked = true;
+    if (isModelLoad) {
+      modelLoadingLocked = true;
+      modelLoadingLockDeadline = Math.max(modelLoadingLockDeadline, now + Math.max(durationMs, 18000));
+    }
   }
 
   void listen<{ model: string; loading: boolean }>('kitten-model-loading', (event) => {
     const now = performance.now();
     if (event.payload.loading) {
       modelLoadingLocked = true;
+      modelLoadingLockDeadline = now + 20000;
       engine.clearIntent();
       engine.hold(16000, now, true);
       switchLockUntil = Math.max(switchLockUntil, now + 16000);
     } else {
       modelLoadingLocked = false;
-      // Keep a calm 1.5s showcase pause right after the new model appears so it doesn't bolt away!
-      switchLockUntil = now + 1500;
-      engine.hold(1500, now, true);
+      modelLoadingLockDeadline = 0;
+      // Keep a calm 1.2s showcase pause right after the new model appears so it doesn't bolt away!
+      switchLockUntil = now + 1200;
+      engine.hold(1200, now, true);
     }
   });
 
@@ -707,9 +888,12 @@ async function main() {
   });
   void listen<string>('set-kitten-model', (event) => {
     const next = normalizeKittenModel(event.payload);
-    if (next !== currentKittenModel) lockForAppearanceSwitch(16000, true);
+    if (next !== currentKittenModel && renderer.activeStyle === 'kitten') {
+      lockForAppearanceSwitch(16000, true);
+    }
     currentKittenModel = next;
     renderer.setKittenModel?.(currentKittenModel);
+    voice.setCatModel?.(currentKittenModel);
     syncMargins();
   });
   void listen<string>('set-kitten-coat', (event) => {
@@ -725,9 +909,57 @@ async function main() {
     syncMargins();
   });
   void listen<boolean>('input-avoidance-enabled', event => { inputAvoidanceEnabled = event.payload; });
+  void listen<string>('set-form', (event) => {
+    const nextForm: 'cat' | 'human' = event.payload === 'human' ? 'human' : 'cat';
+    const expectedStyle = parseRenderStyle(undefined, nextForm);
+    const formChanged = nextForm !== currentForm;
+    const styleMismatch = expectedStyle !== renderer.activeStyle || expectedStyle !== renderer.requestedStyle;
+    currentForm = nextForm;
+    syncBubbleTheme();
+    if (formChanged || styleMismatch) {
+      lockForAppearanceSwitch(nextForm === 'cat' ? 16000 : 1800, nextForm === 'cat');
+      applyRenderStyle(undefined, nextForm);
+    } else {
+      publishCapabilities();
+    }
+  });
+  void listen<string>('set-human-model', (event) => {
+    const next = normalizeHumanModel(event.payload);
+    currentHumanModel = next;
+    currentHumanLooks = {
+      ...loadSavedHumanLooks(next),
+      ...(allHumanLooks[next] ?? {}),
+    };
+    renderer.setHumanModel?.(next);
+    renderer.setHumanLooks?.(currentHumanLooks);
+    syncBubbleTheme();
+    if (currentForm === 'human') {
+      lockForAppearanceSwitch(1200, false);
+      renderer.playAction?.('wave');
+      syncMargins();
+      publishCapabilities();
+    }
+  });
+  function changeHumanLook(patch:Record<string,string>) {
+    currentHumanLooks = {...currentHumanLooks,...patch};
+    allHumanLooks[currentHumanModel] = {...currentHumanLooks};
+    renderer.setHumanLooks?.(currentHumanLooks);
+    void invoke('set_human_looks',{model:currentHumanModel,looks:currentHumanLooks}).catch(()=>{});
+  }
+  void listen<{ model: string; looks: Record<string, string> }>('set-human-looks', (event) => {
+    const targetModel = normalizeHumanModel(event.payload?.model);
+    allHumanLooks[targetModel] = { ...(event.payload?.looks ?? {}) };
+    if (targetModel === currentHumanModel) {
+      currentHumanLooks = { ...(event.payload?.looks ?? {}) };
+      renderer.setHumanLooks?.(currentHumanLooks);
+    }
+  });
   void listen<string>('set-render-style', (event) => {
-    lockForAppearanceSwitch(event.payload === 'kitten' ? 16000 : 2500, event.payload === 'kitten');
-    applyRenderStyle(event.payload);
+    const targetStyle = parseRenderStyle(event.payload, currentForm);
+    if (targetStyle !== renderer.activeStyle) {
+      lockForAppearanceSwitch(targetStyle === 'kitten' ? 16000 : 2500, targetStyle === 'kitten');
+    }
+    applyRenderStyle(event.payload, currentForm);
   });
   void listen<VoiceSettings>('set-voice', (event) => {
     currentVoiceSettings = { ...event.payload };
@@ -743,11 +975,64 @@ async function main() {
   // renderer, so every "do X right now" request - whether it came from the debug console's
   // buttons or from an agent's HTTP POST - arrives here as an event and is applied the same
   // way. See src-tauri's spawn_perception_server for the HTTP half.
+  function pinEngineForAction(now: number, forceIncludeToy = false) {
+    const playing = renderer.playingAction ?? null;
+    if (!playing) return;
+    // Refresh while playing. A click or drag can interrupt a long performance
+    // without leaving a hold for the unused remainder of the choreography.
+    if(renderer.activeStyle==='human' && (playing.id==='entrance'||playing.id.startsWith('dance-'))){
+      if(engine.state!=='dragged')engine.hold(220,now,true);
+      return;
+    }
+    if (!playing.legFree || GROUNDED_PIN_ACTIONS.has(playing.id)) {
+      const isPinPose = LYING_ACTIONS.has(playing.id) || GROUNDED_PIN_ACTIONS.has(playing.id);
+      const isExplicit = forceIncludeToy || playing.priority === 'command' || playing.priority === 'reaction' || isPinPose;
+      // Add +420ms settle/blend cushion so the cat finishes standing back up before locomotion can ever resume!
+      engine.hold(Math.max(playing.remainingMs + 420, 480), now, isExplicit);
+    }
+  }
+
+  function performAbstractAction(actionId: AbstractActionId, sayLine = true) {
+    const resp = resolveCompanionAction(
+      currentForm,
+      actionId,
+      currentForm === 'human' ? currentHumanModel : currentKittenModel,
+    );
+    const resolvedClip = currentForm === 'cat' ? resolveActionAlias(resp.clip) : resp.clip;
+    if (LYING_ACTIONS.has(resolvedClip) || GROUNDED_PIN_ACTIONS.has(resolvedClip)) {
+      engine.clearIntent();
+    }
+    const ok = renderer.playAction?.(resolvedClip) ?? false;
+    if (ok) pinEngineForAction(performance.now(), true);
+    renderer.playExpression?.(resp.expression, resp.expressionMs);
+    if (resp.fx === 'hearts') {
+      const head = renderer.headScreenPoint?.();
+      if (head) fx.hearts(head.x, head.y, 4);
+    }
+    if (currentForm === 'cat') {
+      if (resp.sound === 'meow') voice.meow();
+      else if (resp.sound === 'purr') lastPurrAt = performance.now();
+    }
+    if (sayLine && resp.line) {
+      fx.say(resp.line, currentForm === 'human' ? undefined : 3000, null);
+    }
+    return ok;
+  }
+
   void listen<{ id: string }>('play-action', (event) => {
     markInteresting();
-    const resolved = resolveActionAlias(event.payload.id);
+    const rawId = event.payload.id;
+    if (isAbstractAction(rawId)) {
+      performAbstractAction(rawId, true);
+      return;
+    }
+    const resolved = currentForm === 'cat' ? resolveActionAlias(rawId) : rawId;
+    if (LYING_ACTIONS.has(resolved) || GROUNDED_PIN_ACTIONS.has(resolved)) {
+      engine.clearIntent();
+    }
     const ok = renderer.playAction?.(resolved) ?? false;
-    if (!ok) dlog(`play-action: unknown clip ${event.payload.id}`);
+    if (ok) pinEngineForAction(performance.now(), true);
+    else dlog(`play-action: unknown clip ${rawId}`);
   });
   void listen<{ name: string; holdMs?: number }>('play-expression', (event) => {
     markInteresting();
@@ -779,8 +1064,11 @@ async function main() {
     renderer,
     fx,
     viewport: () => logicalSize(workArea),
-    petPosition: () => engine.position,
+    petPosition: () => renderer.visualPosition?.() ?? engine.position,
     restoreCamera: () => renderer.setCameraPreset?.(userCamera),
+    log: (entry) => {
+      void invoke('log_motion_diag', { line: JSON.stringify(entry) }).catch(() => {});
+    },
     now: () => performance.now(),
     dub: { say: (text) => voice.speak(text), sound: (name, durationMs) => voice.sound(name, durationMs) },
   });
@@ -821,6 +1109,7 @@ async function main() {
   let nextMischiefAt = Date.now() + minutes(MISCHIEF.firstMin);
   setInterval(() => {
     if (!autoEffectsEnabled || Date.now() < nextMischiefAt) return;
+    if (currentForm === 'human' || renderer.activeStyle === 'human') return;
     if ((engine.state !== 'idle' && engine.state !== 'wander') || engine.toy || performances.active || petting.enabled) return;
     nextMischiefAt = Date.now() + minutes(MISCHIEF.everyMin);
     const id = pickMischief();
@@ -855,6 +1144,9 @@ async function main() {
     petting.setEnabled(false);
     engine.setPetting(false);
     engine.setToy(kind);
+    if (kind === 'feather') { voice.sound('bell', 820); voice.sound('feather'); }
+    else if (kind === 'yarn') voice.sound('yarn_bat');
+    else if (kind === 'laser') voice.sound('laser_click');
   });
   void listen('clear-toy', () => {
     petting.setEnabled(false);
@@ -891,6 +1183,7 @@ async function main() {
 
   void listen<number>('set-scale', (event) => {
     markInteresting();
+    currentScale = event.payload;
     renderer.setScale(event.payload);
     syncMargins();
     engineRecorder.record({ type: 'scale_changed', at: performance.now(), scale: event.payload });
@@ -915,10 +1208,19 @@ async function main() {
     if (targetPoint) engine.suggestMoveTo(targetPoint, performance.now(), holdMs);
   });
 
-  // --- Healing rituals: treat feeding ("喂小鱼干"), cute moments, and desktop quick menu ---
+  // --- Healing rituals: treat feeding ("喂小鱼干" / 人形贴心鼓励), cute moments, and desktop quick menu ---
   function feedTreat() {
     markInteresting();
     performances.stop();
+    if (currentForm === 'human' || renderer.activeStyle === 'human') {
+      renderer.playAction?.('cheer');
+      renderer.playExpression?.('开心', 3200);
+      const head = renderer.headScreenPoint?.();
+      if (head) humanProps.burst(head.x, head.y, 'heart');
+      fx.say(getHumanPersonaLine(currentHumanModel, 'doubleClick'), undefined, null);
+      bumpCompanionStats({ treats: 1 });
+      return;
+    }
     renderer.playAction?.('hop-catch') || renderer.playAction?.('head-bump');
     renderer.playExpression?.('闪亮', 3200);
     const head = renderer.headScreenPoint?.();
@@ -963,14 +1265,10 @@ async function main() {
       currentKittenModel = next;
       lockForAppearanceSwitch(16000, true);
       renderer.setKittenModel?.(next);
+      voice.setCatModel?.(next);
       void invoke('set_kitten_model', { model: next }).catch(() => {});
       const spec = KITTEN_MODELS.find((item) => item.id === next);
       if (spec) fx.say(`正在切换为「${spec.name}」…`, 2600, null);
-      return;
-    }
-    if (action === 'kitten-exit') {
-      tryKitten = false;
-      void invoke('set_render_style', { style: 'voxel' });
       return;
     }
     if (action === 'feed') { feedTreat(); return; }
@@ -978,7 +1276,9 @@ async function main() {
     if (action === 'open-home') { void invoke('open_management', { route: 'home' }).catch(() => {}); return; }
     if (action === 'pose-belly') {
       performances.stop();
+      engine.clearIntent();
       renderer.playAction?.('belly-up');
+      pinEngineForAction(performance.now(), true);
       renderer.playExpression?.('开心', 4200);
       const head = renderer.headScreenPoint?.();
       if (head) fx.hearts(head.x, head.y, 5);
@@ -989,28 +1289,155 @@ async function main() {
     }
     if (action === 'pose-sleep') {
       performances.stop();
+      engine.clearIntent();
       renderer.playAction?.('curled-sleep');
+      pinEngineForAction(performance.now(), true);
       renderer.playExpression?.('闭眼休息', 5000);
       lastPurrAt = performance.now() + 1800;
-      if (renderer.activeStyle !== 'kitten') fx.say('蜷成一团小毛球打个盹…呼噜…', 2800, null);
       return;
     }
     if (action === 'pose-groom') {
       performances.stop();
-      const clip = Math.random() < 0.5 ? 'groom-paw' : 'wash-face';
+      engine.clearIntent();
+      const clip = Math.random() < 0.5 ? 'lick-paw' : 'wash-face';
       renderer.playAction?.(clip);
+      pinEngineForAction(performance.now(), true);
       renderer.playExpression?.('温柔', 3200);
-      fx.say(clip === 'groom-paw' ? '舔舔粉色小肉垫，香香的～' : '洗洗小脸，要做最精致的奶猫～', 2600, null);
+      fx.say(clip === 'lick-paw' ? '舔舔粉色小肉垫，香香的～' : '洗洗小脸，要做最精致的奶猫～', 2600, null);
+      return;
+    }
+    if (action === 'human-greet') {
+      const spec = findHumanModel(currentHumanModel);
+      renderer.playAction?.('wave');
+      renderer.playExpression?.('开心', 3200);
+      fx.say(spec.greeting, undefined, null);
+      return;
+    }
+    if (action === 'human-wave') {
+      renderer.playAction?.('wave');
+      renderer.playExpression?.('开心', 2600);
+      return;
+    }
+    if (action === 'human-cheer') {
+      renderer.playAction?.('cheer');
+      renderer.playExpression?.('开心', 2800);
+      const head = renderer.headScreenPoint?.();
+      if (head) humanProps.burst(head.x, head.y, 'heart');
+      return;
+    }
+    if (action === 'human-bow') {
+      renderer.playAction?.('bow');
+      renderer.playExpression?.('温柔', 2800);
+      return;
+    }
+    if (action === 'human-think') {
+      renderer.playAction?.('think');
+      renderer.playExpression?.('好奇', 2800);
+      return;
+    }
+    if (action === 'human-dance' || action === 'human-entrance') {
+      if(renderer.playAction?.(action === 'human-dance'?'dance-charleston':'entrance')){
+        pinEngineForAction(performance.now(),true);
+      }
+      return;
+    }
+    if (action === 'human-spin') {
+      renderer.playAction?.('spin');
+      renderer.playExpression?.('开心', 2600);
+      const head = renderer.headScreenPoint?.();
+      if (head) humanProps.burst(head.x, head.y + 40, 'sparkle');
+      return;
+    }
+    if (
+      action === 'human-prop-butterfly' ||
+      action === 'human-prop-touch' ||
+      action === 'human-prop-breeze' ||
+      action === 'human-prop-rain' ||
+      action === 'human-prop-clear'
+    ) {
+      const nextMode: HumanPropMode =
+        action === 'human-prop-butterfly' ? 'butterfly' :
+        action === 'human-prop-touch' ? 'touch' :
+        action === 'human-prop-breeze' ? 'breeze' :
+        action === 'human-prop-rain' ? 'rain' : null;
+      if(nextMode && petting.enabled) petting.setEnabled(false);
+      humanProps.setMode(nextMode);
+      renderer.humanInteractive?.setPropEnvironment({
+        breezeBoost: nextMode === 'breeze' ? 1.45 : 0,
+        forceRain: nextMode === 'rain',
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+      if (nextMode === 'butterfly') {
+        renderer.playAction?.('wink-tilt');
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propButterfly'), undefined, null);
+      } else if (nextMode === 'breeze') {
+        renderer.playExpression?.('温柔', 3000);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propBreeze'), undefined, null);
+      } else if (nextMode === 'rain') {
+        renderer.playExpression?.('温柔', 3200);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propRain'), undefined, null);
+      } else if (nextMode === 'touch') {
+        engine.hold(5000, performance.now(), false);
+        renderer.playExpression?.('害羞', 3000);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propTouch'), undefined, null);
+      } else {
+        engine.clearIntent();
+        fx.say('收好道具啦，继续安静陪着你～', undefined, null);
+      }
+      return;
+    }
+    if (action === 'human-cycle-hosiery') {
+      const cur = currentHumanLooks.hosieryPreset ?? DEFAULT_HOSIERY_PRESET_BY_MODEL[currentHumanModel] ?? 'p0';
+      const index = HOSIERY_PRESETS.findIndex((p) => p.id === cur);
+      const next = HOSIERY_PRESETS[(index + 1) % HOSIERY_PRESETS.length];
+      const off = currentHumanLooks.hosiery === 'none';
+      changeHumanLook({
+        hosieryPreset: next.id,
+        hosiery: off ? 'none' : 'on',
+        knitPattern: HOSIERY_PATTERN_NAMES[next.pattern],
+        cuffDesign: HOSIERY_DESIGN_NAMES[next.design],
+        hosieryDenier: String(denierForDensity(next.density)),
+        hosieryGloss: String(glossPctForGloss(next.gloss)),
+        tears: '[]',
+        cuffHeights: '',
+      });
+      renderer.playAction?.('spin');
+      fx.say(off ? `已选好${next.title}，穿上再看看吧～` : `换上${next.title}啦，怎么样？`, undefined, null);
+      return;
+    }
+    if (action === 'human-next-character') {
+      const idx = HUMAN_MODELS.findIndex((m) => m.id === currentHumanModel);
+      const next = HUMAN_MODELS[(idx + 1) % HUMAN_MODELS.length];
+      currentHumanModel = next.id;
+      currentHumanLooks = {
+        ...loadSavedHumanLooks(next.id),
+        ...(allHumanLooks[next.id] ?? {}),
+      };
+      void invoke('set_human_model', { model: next.id }).catch(() => {});
+      renderer.setHumanModel?.(next.id);
+      renderer.setHumanLooks?.(currentHumanLooks);
+      syncBubbleTheme();
+      renderer.playAction?.('wave');
+      fx.say(next.greeting, undefined, null);
+      return;
+    }
+    if (action === 'switch-to-cat') {
+      humanProps.setMode(null);
+      currentForm = 'cat';
+      syncBubbleTheme();
+      void invoke('set_form', { form: 'cat' }).catch(() => {});
+      applyRenderStyle('kitten', 'cat');
       return;
     }
     if (action === 'toggle-sfx') {
       const next: VoiceSettings = { ...currentVoiceSettings, sfx: !currentVoiceSettings.sfx };
       currentVoiceSettings = next;
       voice.set(next);
+      renderer.humanInteractive?.setPropEnvironment({ sfxEnabled: next.sfx });
       void invoke('set_voice_settings', { settings: next }).catch(() => {});
       if (next.sfx) {
-        voice.meow();
-        fx.say('呼噜声和奶猫叫声已开启～', 2400, null);
+        if (currentForm === 'cat') voice.meow();
+        fx.say(currentForm === 'human' ? '互动织物音效已开启～' : '呼噜声和奶猫叫声已开启～', 2400, null);
       } else {
         fx.say('已切回安静陪伴模式啦', 2200, null);
       }
@@ -1056,10 +1483,14 @@ async function main() {
     engine.setPetting(false);
     engine.setToy(action);
     if (renderer.activeStyle === 'kitten' && action === 'feather') {
-      fx.say('全局 3D 逗猫棒上线！全桌面挥动鼠标小猫就会追着扑腾啦～', 2800, null);
+      voice.sound('bell', 820);
+      voice.sound('feather');
+      fx.say('铃铛羽毛逗猫棒上线！挥动鼠标小猫就会追着扑腾啦～', 2600, null);
     } else if (renderer.activeStyle === 'kitten' && action === 'yarn') {
-      fx.say('毛线球来啦！按住鼠标可蓄力甩飞哦～', 2400, null);
+      voice.sound('yarn_bat');
+      fx.say('毛绒球来啦！按住鼠标可蓄力甩飞哦～', 2400, null);
     } else if (renderer.activeStyle === 'kitten' && action === 'laser') {
+      voice.sound('laser_click');
       fx.say('激光笔准备就绪，看看小猫扑不扑得到～', 2400, null);
     }
     void emit('play-mode', { kind: action });
@@ -1074,7 +1505,10 @@ async function main() {
   quickMenu.mount(stage);
 
   void listen('feed-treat', () => feedTreat());
-  void listen('do-cute', () => doCuteMoment());
+  void listen('do-cute', () => {
+    if (currentForm === 'human') performAbstractAction('cute', true);
+    else doCuteMoment();
+  });
 
   // Gentle 1-minute companionship ticker while visible + warm time-of-day greeting once after startup
   setInterval(() => {
@@ -1083,20 +1517,29 @@ async function main() {
   setTimeout(() => {
     if (tier !== 'dormant' && !fx.speaking && !performances.active) {
       renderer.playExpression?.('温柔', 3200);
-      fx.say(pickTimeGreeting(new Date().getHours(), catName), 3400, null);
+      if (currentForm === 'human') {
+        const spec = findHumanModel(currentHumanModel);
+        renderer.playAction?.('wave');
+        fx.say(spec.greeting, undefined, null);
+      } else {
+        fx.say(pickTimeGreeting(new Date().getHours(), catName), 3400, null);
+      }
     }
   }, 3800);
 
-  // Right-click on the cat opens the warm frosted-glass desktop quick menu
+  // Right-click on the desktop companion opens the warm frosted-glass quick menu
   window.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
     if (renderer.hitTest(point) || wasHit) {
+      const displayName = currentForm === 'human' ? findHumanModel(currentHumanModel).name : catName;
       quickMenu.open(point, {
         petting: petting.enabled,
         activeToy: engine.toy?.kind ?? null,
+        humanProp: humanProps.mode,
         accessory: currentAccessoryId,
-        catName,
+        catName: displayName,
+        form: currentForm,
         renderStyle: renderer.activeStyle,
         sfxEnabled: currentVoiceSettings.sfx,
       });
@@ -1137,6 +1580,21 @@ async function main() {
       isChargingToy = engine.beginCharge(performance.now());
       if (isChargingToy) return;
     }
+    // Keep the head and Alt-drag available for moving the whole companion.
+    if (renderer.activeStyle === 'human' && !event.altKey) {
+      const pt = { x: event.clientX, y: event.clientY };
+      const pullStart = renderer.humanInteractive?.beginFabricPull(pt);
+      if (pullStart) {
+        isMouseDown = true;
+        fabricPullAnchor = pt;
+        fabricPullCurrent = pt;
+        dragStartedAt = performance.now();
+        dragMoved = false;
+        engine.hold(4000, dragStartedAt, false);
+        markInteresting();
+        return;
+      }
+    }
     isMouseDown = true;
     markInteresting();
     dragStartedAt = performance.now();
@@ -1152,15 +1610,22 @@ async function main() {
       markInteresting();
       return;
     }
-    // Aim comes from the pointer's recent travel, so a flick throws the ball the way you
-    // flicked it. Sampled here rather than from the relayed cursor for the same latency reason
-    // the drag path documents below.
     if (isChargingToy) {
       const at = { x: event.clientX, y: event.clientY };
       if (lastAimSample) {
         aim = { x: at.x - lastAimSample.x, y: at.y - lastAimSample.y };
       }
       lastAimSample = at;
+      return;
+    }
+    if (fabricPullAnchor && isMouseDown) {
+      const at = { x: event.clientX, y: event.clientY };
+      fabricPullCurrent = at;
+      const dx = at.x - fabricPullAnchor.x;
+      const dy = at.y - fabricPullAnchor.y;
+      if (Math.hypot(dx, dy) > 4) dragMoved = true;
+      renderer.humanInteractive?.updateFabricPull(dx, dy);
+      markInteresting();
       return;
     }
     if (!isMouseDown) return;
@@ -1173,12 +1638,22 @@ async function main() {
     }
     engine.updateDrag(at);
   });
-  // Double-click is the deliberate "hello" gesture: a head bump, a burst of hearts and a
-  // short line. Distinct from a click-drag (pick the cat up) and from hovering (it notices
-  // you), so all three gestures mean different things instead of competing.
   window.addEventListener('dblclick', () => {
     if (petting.enabled) return;
     if (!isCaptured || !wasHit) return;
+    const now = performance.now();
+    if (renderer.activeStyle === 'human') {
+      const showActions = ['cheer', 'spin', 'wink-tilt'] as const;
+      renderer.playAction?.(showActions[Math.floor(Math.random() * showActions.length)]);
+      renderer.playExpression?.('开心', 3200);
+      const head = renderer.headScreenPoint?.();
+      if (head) humanProps.burst(head.x, head.y, 'heart');
+      fx.say(getHumanPersonaLine(currentHumanModel, 'doubleClick'), undefined, null);
+      lastTapBubbleAt = now;
+      bumpCompanionStats({ pets: 1 });
+      engineRecorder.record({ type: 'click_on_pet', at: now, position: cursor ?? { x: 0, y: 0 } });
+      return;
+    }
     renderer.playAction?.('head-bump');
     renderer.playExpression?.('撒娇', 2600);
     const head = renderer.headScreenPoint?.();
@@ -1186,9 +1661,9 @@ async function main() {
     lastAffectionLine = pickAffectionLine(lastAffectionLine);
     voice.meow(Math.random() < 0.5 ? 'purr_meow' : 'tender');
     fx.say(lastAffectionLine, 2100, null);
-    lastTapBubbleAt = performance.now();
+    lastTapBubbleAt = now;
     bumpCompanionStats({ pets: 1 });
-    engineRecorder.record({ type: 'click_on_pet', at: performance.now(), position: cursor ?? { x: 0, y: 0 } });
+    engineRecorder.record({ type: 'click_on_pet', at: now, position: cursor ?? { x: 0, y: 0 } });
   });
 
   window.addEventListener('mouseup', (event) => {
@@ -1198,6 +1673,41 @@ async function main() {
       isChargingToy = false;
       lastAimSample = null;
       aim = null;
+      return;
+    }
+    if (fabricPullAnchor) {
+      const dx=event.clientX-fabricPullAnchor.x, dy=event.clientY-fabricPullAnchor.y;
+      if(Math.hypot(dx,dy)>4)dragMoved=true;
+      renderer.humanInteractive?.updateFabricPull(dx,dy);
+      const pulled = renderer.humanInteractive?.endFabricPull();
+      if(pulled?.shoes)changeHumanLook({shoes:pulled.shoes});
+      const snapPos = fabricPullCurrent ?? fabricPullAnchor;
+      fabricPullAnchor = null;
+      fabricPullCurrent = null;
+      isMouseDown = false;
+      const now = performance.now();
+      if (pulled?.cuffHeights && dragMoved) changeHumanLook({cuffHeights:pulled.cuffHeights});
+      if (pulled?.tears) changeHumanLook({tears:pulled.tears});
+      if (pulled?.snapped) {
+        humanProps.burst(snapPos.x, snapPos.y, 'snap');
+        if (now - lastTapBubbleAt >= 2600) {
+          fx.say(getHumanPersonaLine(currentHumanModel, 'pullSnap'), undefined, null);
+          lastTapBubbleAt = now;
+        }
+        bumpCompanionStats({ pets: 1 });
+      } else if (!dragMoved && now - dragStartedAt < 280 && event.detail<2) {
+        const tapPoint = { x: event.clientX, y: event.clientY };
+        const reacted = renderer.humanInteractive?.interactAt(tapPoint);
+        if (reacted) {
+          if(reacted.zone==='shoes')changeHumanLook({shoes:currentHumanLooks.shoes==='off'?'on':'off'});
+          humanProps.burst(tapPoint.x, tapPoint.y, reacted.zone === 'head' ? 'heart' : 'sparkle');
+          if (now - lastTapBubbleAt >= 2600) {
+            fx.say(reacted.line, undefined, null);
+            lastTapBubbleAt = now;
+          }
+          bumpCompanionStats({ pets: 1 });
+        }
+      }
       return;
     }
     if (!isMouseDown) return;
@@ -1212,9 +1722,28 @@ async function main() {
     if (dragMoved && cursor) {
       engineRecorder.record({ type: 'drag_start', at: dragStartedAt, position: cursor });
       engineRecorder.record({ type: 'drag_end', at: now, position: cursor, durationMs: now - dragStartedAt });
-    } else if (!dragMoved && now - dragStartedAt < 280) {
-      // Tactile single-tap interaction (zero accidental drag twitch, restrained bubble frequency).
+    } else if (!dragMoved && now - dragStartedAt < 280 && event.detail < 2) {
+      // Skip 2nd click of a double-click (event.detail >= 2) so dblclick doesn't stack on top of two taps!
       fx.tapRipple?.(tapPoint.x, tapPoint.y);
+      if (renderer.activeStyle === 'human') {
+        // 3D skeletal zone interaction with character-specific responses (zero cat meow/purr!)
+        const reacted = renderer.humanInteractive?.interactAt(tapPoint);
+        if (reacted) {
+          if (reacted.zone==='shoes') changeHumanLook({shoes:currentHumanLooks.shoes==='off'?'on':'off'});
+          const head = renderer.headScreenPoint?.() ?? tapPoint;
+          humanProps.burst(
+            reacted.zone === 'head' ? head.x : tapPoint.x,
+            reacted.zone === 'head' ? head.y : tapPoint.y,
+            reacted.zone === 'head' ? 'heart' : reacted.zone === 'hosiery' ? 'snap' : 'sparkle',
+          );
+          if (now - lastTapBubbleAt >= 2800) {
+            fx.say(reacted.line, undefined, null);
+            lastTapBubbleAt = now;
+          }
+          bumpCompanionStats({ pets: 1 });
+        }
+        return;
+      }
       const hitPart = renderer.boopAt?.(tapPoint);
       const head = renderer.headScreenPoint?.() ?? tapPoint;
       const canTalk = now - lastTapBubbleAt >= 4500;
@@ -1247,10 +1776,47 @@ async function main() {
       }
     }
   });
-  window.addEventListener('blur', () => { petting.release(); quickMenu.close(); });
+  /** Guarantee a lost mouseup (Cmd+Tab, Space switch, menu bar release) can NEVER wedge click-through! */
+  function resetInteractionState() {
+    const now = performance.now();
+    petting.release();
+    if (isChargingToy) {
+      engine.releaseCharge(now, aim);
+      isChargingToy = false;
+      lastAimSample = null;
+      aim = null;
+    }
+    if (dragActive) {
+      engine.endDrag(now);
+      dragActive = false;
+    }
+    dragMoved = false;
+    dragStartPoint = null;
+    isMouseDown = false;
+    if (fabricPullAnchor) {
+      renderer.humanInteractive?.endFabricPull(true);
+      fabricPullAnchor = null;
+      fabricPullCurrent = null;
+    }
+    quickMenu.close();
+    if (isCaptured) {
+      isCaptured = false;
+      void host.setClickThrough(true);
+    }
+  }
+  window.addEventListener('blur', resetInteractionState);
+  window.addEventListener('pagehide', resetInteractionState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetInteractionState();
+  });
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (quickMenu.isOpen) { quickMenu.close(); return; }
+      if (humanProps.mode) {
+        humanProps.setMode(null);
+        renderer.humanInteractive?.setPropEnvironment({ breezeBoost: 0, forceRain: false });
+        return;
+      }
       if (petting.enabled) void emit('clear-toy');
     }
   });
@@ -1334,6 +1900,8 @@ async function main() {
   let lastRafAt = 0;
   let wasHit = false;
   let heldForAction: string | null = null;
+  let lastSprintPatterAt = 0;
+  let lastStepPos: { x: number; y: number } | null = null;
   /** The pending requestAnimationFrame, or 0. Cancelled outright while suspended. */
   let rafHandle = 0;
   /** Below the display's rate, the gap before the next rAF is waited out on this timer. */
@@ -1390,21 +1958,12 @@ async function main() {
       const pointerOnPet = cursor ? petting.enabled
         ? renderer.pettingHitTest?.(cursor, false) != null
         : renderer.hitTest(cursor, true) : false;
-      // the realistic cat's legs set its pace (a small one strolls, it does not skate); the voxel cat's legs follow any
+      // Allow the active renderer's natural pace both below AND above DEFAULT_WANDER_SPEED (90 px/s)
+      // so neither adult cats nor humanoid companions are throttled into slow-motion creeping!
       const pace = renderer.locomotionPace?.();
-      engine.setPace(pace ? Math.min(1, pace / DEFAULT_WANDER_SPEED) : 1);
-      // Dual-zone global foxtail wand in kitten mode:
-      // - When wand is close (<= 215px): hold engine in place so native 3D CatToyGame plays.
-      // - When wand moves far (> 215px): let life-engine chase the global wand across the whole desktop!
-      const wandPt = engine.toy?.kind === 'feather' ? (cursor ?? engine.toy.position) : null;
-      const nativeKittenWand =
-        renderer.activeStyle === 'kitten'
-        && engine.toy?.kind === 'feather'
-        && wandPt != null
-        && Math.hypot(wandPt.x - engine.position.x, wandPt.y - engine.position.y) <= 215;
-      if (nativeKittenWand && engine.state !== 'dragged') {
-        engine.hold(320, now, false);
-      }
+      engine.setPace(pace ? Math.max(0.35, Math.min(2.2, pace / DEFAULT_WANDER_SPEED)) : 1);
+      // Unified desktop wand chasing (no 215px engine.hold dead zone — cat smoothly stalks, sprints, and leaps!)
+      const nativeKittenWand = false;
       // Fluffy Live2D kitten stays cozy where you placed it (no walking, no toys) and lets you pet directly!
       if (stationary(renderer.activeStyle)) {
         engine.setAvoidRadius(0);
@@ -1414,16 +1973,26 @@ async function main() {
         }
         if (engine.state !== 'dragged') engine.hold(2000, now, false);
       }
+      if(fabricPullAnchor)engine.hold(350,now,true);
       const input = inputAvoidanceEnabled && now - focusedInputSeenAt < 2000 ? focusedInput : null;
       engine.setProtectedRegions(inputProtectedRegions(input, workArea,
         renderer.screenExtent?.() ?? { above: 120, below: 20, halfWidth: 80 }));
-      engine.setNaturalWander(renderer.activeStyle === 'kitten');
+      engine.setNaturalWander(renderer.activeStyle==='human');
       engine.setSprintPace(renderer.sprintPace?.() ?? null);
       // Lock cat completely in place while switching model or showcasing fresh coat/style from the box!
+      // Safety deadline guarantees a missed IPC event can never freeze the cat indefinitely.
+      if (modelLoadingLocked && modelLoadingLockDeadline > 0 && now > modelLoadingLockDeadline) {
+        modelLoadingLocked = false;
+        modelLoadingLockDeadline = 0;
+        switchLockUntil = 0;
+      }
       const switchLocked = modelLoadingLocked || now < switchLockUntil;
       if (switchLocked) {
         engine.hold(modelLoadingLocked ? 2000 : Math.max(200, switchLockUntil - now), now, true);
       }
+      // Continuously pin the life-engine BEFORE engine.tick() whenever a grounded/lying/crouching/potty
+      // action is active so there is NEVER a 1-frame gap where the cat glides while lying down!
+      pinEngineForAction(now, false);
       const snapshot = engine.tick(now, switchLocked ? null : cursor, switchLocked ? false : pointerOnPet);
       const yieldingToInput = snapshot.inputAvoidance.overlapping;
       if (yieldingToInput) performances.stop();
@@ -1456,7 +2025,7 @@ async function main() {
         deltaSeconds,
         cursor,
       );
-      // Render full-desktop physical toys (global foxtail wand, true 3D wool yarn ball scaled with cat, optical laser)
+      // Render full-desktop physical toys (boutique pastel feather wand, true 3D wool yarn ball, optical laser)
       const liveCatWidthPx = (renderer.screenExtent?.().halfWidth ?? 168) / 0.36;
       desktopToys.render(
         deltaSeconds,
@@ -1464,46 +2033,148 @@ async function main() {
         cursor,
         snapshot.position,
         renderer.activeStyle === 'kitten' && !yieldingToInput,
-        { catWidthPx: liveCatWidthPx, aim },
+        {
+          catWidthPx: liveCatWidthPx,
+          aim,
+          onToySound: (ev) => {
+            if (ev.kind === 'yarn_throw') voice.sound('yarn_throw');
+            else if (ev.kind === 'yarn_bounce') voice.sound('yarn_bounce', Math.round(ev.strength * 1000));
+            else if (ev.kind === 'bell') voice.sound('bell', Math.round(ev.strength * 1000));
+            else if (ev.kind === 'feather') voice.sound('feather');
+          },
+        },
       );
-      const clip = renderer.playingAction?.id;
-      if (clip && lastVoicedClip !== clip) {
-        if (clip === 'meow') voice.meow();
-        else if (clip === 'greeting' || clip === 'head-bump') voice.meow('trill');
-        else if ((clip === 'hop-catch' || clip === 'pounce') && Math.random() < 0.5) voice.meow('chirp');
-        else if (clip === 'startle' && Math.random() < 0.45) voice.meow('grumble');
+      // Render dedicated humanoid interactive props (spirit butterfly, breeze, rain, touch sparkles)
+      const propOut = humanProps.render(
+        deltaSeconds,
+        cursor,
+        snapshot.position,
+        renderer.activeStyle === 'human' && !yieldingToInput,
+        fabricPullAnchor && fabricPullCurrent
+          ? { from: fabricPullAnchor, to: fabricPullCurrent }
+          : null,
+      );
+      if (renderer.activeStyle === 'human') {
+        renderer.humanInteractive?.setPropEnvironment({
+          breezeBoost: propOut.breezeBoost,
+          forceRain: humanProps.mode === 'rain',
+        });
+        // Spirit butterfly gracefully guides the humanoid companion along the desktop horizon!
+        if (propOut.butterflyPos && !fabricPullAnchor && snapshot.state !== 'dragged' && now - lastButterflyFollowAt > 420) {
+          const wl = logicalSize(workArea);
+          const horizonY = Math.round(Math.max(wl.height * 0.78, Math.min(wl.height - 28, snapshot.position.y)));
+          const distX = Math.abs(propOut.butterflyPos.x - snapshot.position.x);
+          if (distX > 85) {
+            lastButterflyFollowAt = now;
+            const speedMul = distX > 260 ? 1.85 : 1.05;
+            engine.suggestMoveTo({ x: propOut.butterflyPos.x, y: horizonY }, now, 2200, speedMul);
+          }
+        }
       }
-      lastVoicedClip = clip;
-      const affection = petting.tick(cursor, touched, now);
-      // purring while a hand is on it, and a little after
-      if (affection || strokedInPassing) lastPurrAt = now;
-      voice.purr(now - lastPurrAt < 1200);
-      // the paw lands on the toy a beat after the swat starts (life-engine toySwatWindupMs)
+      const clip = renderer.playingAction?.id;
+      const affection = renderer.activeStyle !== 'human' ? petting.tick(cursor, touched, now) : null;
+      if (renderer.activeStyle !== 'human') {
+        if (clip && lastVoicedClip !== clip) {
+          if (clip === 'meow') voice.meow();
+          else if (clip === 'greeting' || clip === 'head-bump') voice.meow('trill');
+          else if ((clip === 'hop-catch' || clip === 'pounce') && Math.random() < 0.5) voice.meow('chirp');
+          else if (clip === 'stalk-crouch' && snapshot.toy && Math.random() < 0.55) voice.meow(Math.random() < 0.65 ? 'chatter' : 'chirp');
+          else if (clip === 'yawn' && Math.random() < 0.65) voice.meow('yawn_squeak');
+          else if (clip === 'startle' && Math.random() < 0.45) voice.meow('grumble');
+        }
+        lastVoicedClip = clip;
+        // purring while a hand is on it, and a little after
+        if (affection || strokedInPassing) lastPurrAt = now;
+        voice.purr(now - lastPurrAt < 1200);
+      } else {
+        voice.purr(false);
+        lastVoicedClip = clip;
+      }
+      // Per-game realistic contact foley + expressive cat actions synced 1:1 to paw impact (~150ms kick/tap, ~340ms stomp)!
       if ((snapshot as { batted?: boolean }).batted) {
         const toyAtBat = snapshot.toy;
-        const dirX = toyAtBat ? toyAtBat.position.x - snapshot.position.x : 1;
-        const dirY = toyAtBat ? toyAtBat.position.y - snapshot.position.y : 0;
+        const kindAtBat = toyAtBat?.kind;
+        const batKind = ((snapshot as { batKind?: 'kick' | 'stomp' | 'tap' | null }).batKind) ?? 'tap';
+        const fallbackDirX = toyAtBat ? toyAtBat.position.x - snapshot.position.x : 1;
+        const fallbackDirY = toyAtBat ? toyAtBat.position.y - snapshot.position.y : 0;
+        const impactDelayMs = kindAtBat === 'yarn' && batKind === 'stomp' ? 320 : 150;
         setTimeout(() => {
-          voice.tap();
-          if (toyAtBat) desktopToys.onCatBat(toyAtBat.position.x, toyAtBat.position.y, dirX, dirY);
-        }, 170);
-        if (toyAtBat?.kind === 'laser') {
-          renderer.playAction?.('pounce');
-          engine.hold(560, now, true);
-          setTimeout(() => renderer.playExpression?.('疑惑', 1800), 620);
-        } else if (toyAtBat?.kind === 'feather') {
-          renderer.playAction?.('hop-catch');
-          renderer.playExpression?.('开心', 1400);
-          engine.hold(500, now, true);
-        } else if (toyAtBat?.kind === 'yarn') {
+          if (kindAtBat === 'laser') {
+            voice.sound('laser_pounce');
+          } else if (kindAtBat === 'feather') {
+            voice.sound('bell', 950);
+            voice.sound('feather');
+          } else if (batKind === 'stomp') {
+            voice.sound('laser_pounce');
+          } else {
+            voice.sound('yarn_bat');
+          }
+          const liveToy = engine.toy;
+          const bx = liveToy ? liveToy.position.x : toyAtBat?.position.x;
+          const by = liveToy ? liveToy.position.y : toyAtBat?.position.y;
+          const vx = liveToy?.velocity && Math.hypot(liveToy.velocity.x, liveToy.velocity.y) > 10
+            ? liveToy.velocity.x
+            : fallbackDirX;
+          const vy = liveToy?.velocity && Math.hypot(liveToy.velocity.x, liveToy.velocity.y) > 10
+            ? liveToy.velocity.y
+            : fallbackDirY;
+          if (bx != null && by != null) desktopToys.onCatBat(bx, by, vx, vy, batKind);
+        }, impactDelayMs);
+        if (kindAtBat === 'laser') {
+          // Crisp pounce-swat onto the crimson dot; ONLY show curious head-tilt if the dot actually stays put!
+          // If the user moves the laser away, the frame loop below immediately cancels and chases it!
           renderer.playAction?.('toy-swat');
-          renderer.playExpression?.('好奇', 1100);
+          engine.hold(340, now, true);
+          setTimeout(() => {
+            const liveLaser = engine.toy;
+            if (liveLaser?.kind !== 'laser') return;
+            const liveCat = renderer.visualPosition?.() ?? engine.position;
+            const d = Math.hypot(liveLaser.position.x - liveCat.x, liveLaser.position.y - liveCat.y);
+            const spd = Math.hypot(liveLaser.velocity.x, liveLaser.velocity.y);
+            if (d < Math.max(70, liveCatWidthPx * 0.24) && spd < 45) {
+              renderer.playExpression?.('疑惑', 1400);
+              renderer.playAction?.('curious-tilt');
+              if (Math.random() < 0.65) voice.meow('trill');
+            }
+          }, 420);
+        } else if (kindAtBat === 'feather') {
+          const act = Math.random() < 0.65 ? 'hop-catch' : 'rear-up';
+          renderer.playAction?.(act);
+          renderer.playExpression?.('开心', 1400);
+          if (Math.random() < 0.55) voice.meow('chirp');
+          engine.hold(460, now, true);
+        } else if (kindAtBat === 'yarn') {
+          if (batKind === 'stomp') {
+            // Double-paw stomp & pin on the yarn ball, then kick/push it rolling again!
+            renderer.playAction?.('knead');
+            renderer.playExpression?.('玩心', 1100);
+            engine.hold(340, now, true);
+            if (Math.random() < 0.45) voice.meow('chirp');
+          } else if (batKind === 'kick') {
+            // Athletic single-paw kick launching the yarn ball far across the desktop!
+            renderer.playAction?.('toy-swat');
+            renderer.playExpression?.('开心', 1200);
+            engine.hold(220, now, true);
+            if (Math.random() < 0.45) voice.meow('chirp');
+          } else {
+            // Quick playful paw tap
+            renderer.playAction?.('toy-swat');
+            renderer.playExpression?.('好奇', 1000);
+            engine.hold(200, now, true);
+            if (Math.random() < 0.30) voice.meow('tiny_peep');
+          }
         }
       }
       if (affection) {
-        // Keep the belly pose while stroking it; do not interrupt the roll with a standing clip.
-        if (affection.clip && renderer.playingAction?.id !== 'belly-up') renderer.playAction?.(affection.clip);
-        renderer.playExpression?.(affection.expression, 2000);
+        // Keep the belly pose while stroking it; for 3D kitten head petting, let native pet.js
+        // drive finger-following chin/crown lean & ear folding without conflicting clip snaps.
+        const skipHeadClipForKitten = renderer.activeStyle === 'kitten' && affection.clip === 'pet-head';
+        if (affection.clip && !skipHeadClipForKitten && renderer.playingAction?.id !== 'belly-up') {
+          renderer.playAction?.(affection.clip);
+        }
+        if (renderer.activeStyle !== 'kitten' || affection.region === 'belly') {
+          renderer.playExpression?.(affection.expression, 2000);
+        }
         if (affection.region !== lastPettingRegion) {
           fx.say(PETTING_LINES[affection.region], 2000);
           lastPettingRegion = affection.region;
@@ -1532,11 +2203,12 @@ async function main() {
       // action is playing, so a continuously-playing clip is how the cat stays asleep instead
       // of being interrupted by a yawn or a grooming clip every few seconds.
       if (snapshot.state === 'sleep') {
-        if (!renderer.playingAction) renderer.playAction?.('curled-sleep');
+        if (!renderer.playingAction) {
+          renderer.playAction?.(renderer.activeStyle === 'human' ? 'relax' : 'curled-sleep');
+          if (renderer.activeStyle === 'human') renderer.playExpression?.('困倦', 6000);
+        }
       } else if (wasAsleep && !petting.enabled) {
-        // Waking up is a beat of its own. A cat that snaps from curled to walking looks
-        // teleported; one that stretches first reads as having just got up.
-        renderer.playAction?.('stretch-front');
+        renderer.playAction?.(renderer.activeStyle === 'human' ? 'relax' : 'stretch-front');
       }
       wasAsleep = snapshot.state === 'sleep';
 
@@ -1570,11 +2242,33 @@ async function main() {
             hoverMs: now - hoverSince,
             strokeDistance,
           });
-          if (reaction?.kind === 'stroke' && (renderer.activeStyle === 'realistic' || renderer.activeStyle === 'kitten' || stationary(renderer.activeStyle)) && moved > 0.5) {
+          if (reaction?.kind === 'stroke' && renderer.activeStyle === 'human' && moved > 0.5) {
+            // Effortless humanoid head-petting: gently stroking across the head/hair makes her
+            // nestle toward your hand, blush, smile & occasionally murmur a persona line!
+            hoverStrokeUntil = now + 950;
+            engine.hold(1800, now, false);
+            const head = renderer.headScreenPoint?.();
+            const side = head ? Math.max(-1, Math.min(1, (cursor.x - head.x) / 60)) : 0;
+            renderer.humanInteractive?.setPetHead(0.92, side);
+            renderer.playExpression?.('害羞', 2400);
+            if (head && now - lastHumanPetBubbleAt > 6500) {
+              lastHumanPetBubbleAt = now;
+              humanProps.burst(head.x, head.y, 'heart');
+              fx.say(getHumanPersonaLine(currentHumanModel, 'petting'), undefined, null);
+              bumpCompanionStats({ pets: 1 });
+            }
+            pointerReactionUntil = now + 220;
+          } else if (reaction?.kind === 'stroke' && (renderer.activeStyle === 'realistic' || renderer.activeStyle === 'kitten' || stationary(renderer.activeStyle)) && moved > 0.5) {
             // Direct effortless petting: moving the pointer back and forth across the kitten makes it lean in,
             // squint in pure bliss, and purr - no separate "pet mode" toggle required!
             hoverStrokeUntil = now + 950;
-            renderer.playExpression?.(reaction.expression, 2200);
+            // Hold the cat peacefully in place while being stroked so it doesn't wander off mid-pet.
+            engine.hold(1600, now, false);
+            // For 3D kitten, let native pet.js drive organic half-blink -> narrow -> closed eyelids
+            // instead of slamming lid=0.75 immediately via the '享受' expression override.
+            if (renderer.activeStyle !== 'kitten') {
+              renderer.playExpression?.(reaction.expression, 2200);
+            }
             if (stationary(renderer.activeStyle) && now >= pointerReactionUntil + 1400) {
               const head = renderer.headScreenPoint?.();
               if (head) fx.hearts(head.x, head.y, 2);
@@ -1583,8 +2277,10 @@ async function main() {
             pointerReactionUntil = now + 250;
           } else if (reaction?.kind === 'notice') {
             // Ordinary attention can acknowledge an approaching pointer.
+            // On 3D kitten, native pet.js already smoothly turns the head/eyes toward the pointer,
+            // so skip 'notice-you' which would jerk head pitch upward against natural gaze tracking.
             const movingHand = (renderer.activeStyle === 'realistic' || renderer.activeStyle === 'kitten' || stationary(renderer.activeStyle)) && strokeDistance > 24;
-            if (!movingHand) {
+            if (!movingHand && renderer.activeStyle !== 'kitten') {
               renderer.playAction?.(reaction.clip);
               renderer.playExpression?.(reaction.expression, 1800);
             }
@@ -1597,30 +2293,80 @@ async function main() {
         lastHoverSample = null;
       }
 
-      // --- toy play: stalk, spring, rear up ---------------------------------------------
+      // --- toy play: stalk, spring, rear up + whisper-soft fleshy paw patter during sprints --------
       const toyNow = snapshot.toy;
-      if (toyNow && !nativeKittenWand && snapshot.state === 'play_toy' && now >= toyReactionUntil && !performances.active) {
-        const reaction = pickToyReaction({
-          kind: toyNow.kind,
-          distance: Math.hypot((snapshot.target ?? toyNow.position).x - snapshot.position.x,
-            (snapshot.target ?? toyNow.position).y - snapshot.position.y),
-          toySpeed: Math.hypot(toyNow.velocity.x, toyNow.velocity.y),
-          held: toyNow.held,
-          playingClip: renderer.playingAction?.id,
-        });
-        if (reaction) {
-          if (reaction.clip) renderer.playAction?.(reaction.clip);
-          // the rush of air as it leaves the floor (realistic-play POUNCE.windup; the voxel clips' own take-off)
-          const takeOff = reaction.clip === 'pounce' ? (renderer.activeStyle === 'realistic' ? 1350 : 1200)
-            : reaction.clip === 'hop-catch' ? 450 : null;
-          if (takeOff != null) setTimeout(() => voice.whoosh(), takeOff);
-          toyReactionUntil = now + reaction.cooldownMs;
+      const stepSpeed = lastStepPos && deltaSeconds > 0.001
+        ? Math.hypot(snapshot.position.x - lastStepPos.x, snapshot.position.y - lastStepPos.y) / deltaSeconds
+        : 0;
+      lastStepPos = { x: snapshot.position.x, y: snapshot.position.y };
+      if (toyNow && !nativeKittenWand && snapshot.state === 'play_toy' && !performances.active) {
+        const liveCatPos = renderer.visualPosition?.() ?? snapshot.position;
+        const toyGap = Math.hypot((snapshot.target ?? toyNow.position).x - liveCatPos.x,
+          (snapshot.target ?? toyNow.position).y - liveCatPos.y);
+        const toyMoveSpeed = Math.hypot(toyNow.velocity.x, toyNow.velocity.y);
+
+        // Smart chase reflex: NEVER stand around finishing a 2-3s pose after the laser dot darts away
+        // or the yarn ball gets kicked/rolls out of paw reach — immediately cancel and sprint after it!
+        const curPlay = renderer.playingAction;
+        if (curPlay && !toyNow.held) {
+          const laserEscaped = toyNow.kind === 'laser'
+            && (toyGap > Math.max(58, liveCatWidthPx * 0.24) || toyMoveSpeed > 95);
+          const yarnRolledAway = toyNow.kind === 'yarn'
+            && toyGap > Math.max(68, liveCatWidthPx * 0.30)
+            && (curPlay.id !== 'toy-swat' || curPlay.remainingMs < 380);
+          const interruptible =
+            curPlay.id === 'pounce'
+            || curPlay.id === 'stalk-crouch'
+            || curPlay.id === 'play-bow'
+            || curPlay.id === 'curious-tilt'
+            || curPlay.id === 'knead'
+            || curPlay.id === 'toy-swat';
+          if (interruptible && (laserEscaped || yarnRolledAway)) {
+            renderer.cancelAction?.();
+            engine.hold(0, now, true);
+          }
+        }
+
+        if (stepSpeed > 165 && !toyNow.held && toyGap > 48 && !renderer.playingAction && now >= lastSprintPatterAt) {
+          const cadenceMs = stepSpeed > 260 ? 320 : 380;
+          lastSprintPatterAt = now + cadenceMs;
+          voice.sound('patter', cadenceMs - 20);
+        }
+        if (now >= toyReactionUntil) {
+          const reaction = pickToyReaction({
+            kind: toyNow.kind,
+            distance: toyGap,
+            toySpeed: toyMoveSpeed,
+            held: toyNow.held,
+            playingClip: renderer.playingAction?.id,
+          });
+          if (reaction) {
+            if (reaction.clip) {
+              renderer.playAction?.(reaction.clip);
+              // Immediately pin the engine on crouch/pounce/rear-up/hop-catch so the cat never slides while crouched!
+              pinEngineForAction(now, true);
+            }
+            // Synchronized liftoff whoosh for real 3D kitten jump clips!
+            const takeOff = reaction.clip === 'pounce' ? 560
+              : reaction.clip === 'hop-catch' ? 240 : null;
+            if (takeOff != null) {
+              setTimeout(() => {
+                if (toyNow.kind === 'feather') voice.sound('feather');
+                else voice.whoosh();
+              }, takeOff);
+            }
+            toyReactionUntil = now + reaction.cooldownMs;
+          }
         }
       }
 
-      // Anything that follows the cat - tracked speed lines, a speech bubble - is re-anchored
-      // here, once a frame, from the cat's real screen position.
-      fx.anchorEffects(snapshot.position.x, snapshot.position.y);
+      // Anything that follows the companion - tracked speed lines, a speech bubble - is re-anchored
+      // here, once a frame, from the companion's REAL visual screen position.
+      const liveAnchorPos = renderer.visualPosition?.() ?? snapshot.position;
+      fx.anchorEffects(liveAnchorPos.x, liveAnchorPos.y);
+      (window as { __LINGXI_VOICE_OPEN__?: number }).__LINGXI_VOICE_OPEN__ = fx.speaking
+        ? 0.25 + 0.55 * Math.abs(Math.sin(now * 0.015))
+        : 0;
       if (fx.speaking) {
         const head = renderer.headScreenPoint?.();
         if (head) fx.anchorBubble(head.x, head.y - 18);
@@ -1633,9 +2379,7 @@ async function main() {
       const playing = renderer.playingAction ?? null;
       if (playing && playing.id !== heldForAction) {
         heldForAction = playing.id;
-        // Only clips that need the legs pin the cat. A tail flick or a glance can happily play
-        // while it keeps walking, and holding for those would make it stop for no visible reason.
-        if (!playing.legFree) engine.hold(playing.remainingMs, now, true);
+        pinEngineForAction(now, false);
       } else if (!playing) {
         heldForAction = null;
       }
@@ -1716,7 +2460,24 @@ async function main() {
         updateSuspension();
         // Compare before applying: setSkin rebuilds the rig and repaints both atlases, so
         // calling it every 1.5s because nothing changed would be genuinely expensive.
-        const json = JSON.stringify([status.scale, status.skin, status.accessory, status.camera, status.avoidRadius, status.renderStyle, status.kittenModel, status.kittenCoat, status.inputAvoidance]);
+        const json = JSON.stringify([
+          status.scale,
+          status.skin,
+          status.accessory,
+          status.camera,
+          status.avoidRadius,
+          status.behaviorPreset,
+          status.personalityTraits,
+          status.autoEffects?.enabled === true,
+          status.voice,
+          status.renderStyle,
+          status.kittenModel,
+          status.kittenCoat,
+          status.form,
+          status.humanModel,
+          status.humanLooks,
+          status.inputAvoidance,
+        ]);
         if (json === lastStatusJson) return;
         const missed = lastStatusJson !== '';
         lastStatusJson = json;

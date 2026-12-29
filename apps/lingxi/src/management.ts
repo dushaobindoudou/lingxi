@@ -1,3 +1,4 @@
+import { tearsOf } from './human-fabric.ts';
 // Management window ("主界面"): the tray's primary entry point. Talks to the same
 // Rust-side state (TrayState in src-tauri/src/lib.rs) as the tray menu, via commands +
 // events, so changing something here updates the tray's checkmarks and vice versa.
@@ -30,8 +31,40 @@ import { BUILT_IN_EXPRESSIONS } from './rig/art.ts';
 import { ASSETS_README } from './rig/custom-assets.ts';
 import { agentChip, agentLook, agentMark, uiIcon, type AgentLook, type IconName } from './ui/icons.ts';
 import { resolveAgentHost } from './ui/agent-hosts.ts';
-import homeSceneUrl from '../../../assets/tray-menu/v1/window-desk-scene.png';
+import {
+  DEFAULT_HUMAN_MODEL,
+  HUMAN_CONFIG_CATEGORIES,
+  HUMAN_MODELS,
+  findHumanModel,
+  normalizeHumanModel,
+  type HumanConfigCategory,
+  type HumanLookGroup,
+  type HumanModelId,
+  type HumanModelSpec,
+} from './data/human-catalogue.ts';
+import {
+  HOSIERY_DESIGN_NAMES,
+  HOSIERY_PATTERN_NAMES,
+  HOSIERY_PRESETS,
+  HOSIERY_PRESET_BY_ID,
+  DEFAULT_HOSIERY_PRESET_BY_MODEL,
+  denierForDensity,
+  glossPctForGloss,
+  type HosieryPreset,
+} from './data/hosiery-presets.ts';
+import { HumanPreview } from './human-preview.ts';
+import { HUMAN_ACTIONS, HUMAN_EXPRESSIONS } from './human-rig-animator.ts';
+import {
+  ABSTRACT_ACTIONS,
+  resolveCompanionAction,
+  type AbstractActionId,
+} from './anim/companion-actions.ts';
+import './studio.css';
+import type { LookTarget } from './human-contact.ts';
+import { setSheet, setupStudio, notify } from './ui/studio.ts';
+import { setupCatPreview, type CatPreviewController } from './ui/cat-preview.ts';
 import homeCatUrl from '../../../assets/tray-menu/v1/lingxi-resting-cat.png';
+import catAvatarUrl from './assets/app-icon.png';
 // The MCP tool table is rendered from the server package's own catalogue rather than typed into
 // management.html, so the page cannot describe a tool surface that does not exist - which is
 // precisely what it did before: six invented tool names under a heading announcing that no MCP
@@ -39,66 +72,156 @@ import homeCatUrl from '../../../assets/tray-menu/v1/lingxi-resting-cat.png';
 // packages/mcp-server/test/catalogue.test.mjs pins the catalogue to the live definitions.
 import { catalogue as MCP_TOOLS } from '../../../packages/mcp-server/src/catalogue.mjs';
 
-interface SkinCard {
-  /** True for a theme that came from the user's own assets/skins.json rather than the bundle. */
-  custom?: boolean;
-  id: string;
-  name: string;
-  description: string;
-  materials: Record<string, string>;
-}
-const BUILT_IN_SKINS = skinCatalogue as SkinCard[];
-/**
- * Built-ins plus whatever the user has authored, refreshed from the running renderer.
- *
- * This page used to build its cards straight from the compile-time JSON, which by definition
- * cannot contain a theme the user wrote after the build. So "改完点重新加载即可生效" was true
- * for actions and expressions and simply false for themes: the file loaded, the id appeared in
- * GET /capabilities, and the appearance page still had no card to click. There was no entry
- * point at all - the user was told to reload, reloaded, and nothing visibly happened.
- */
-let SKINS: SkinCard[] = [...BUILT_IN_SKINS];
-/** The voxel theme in use, so a rebuild of the card list keeps the right one marked (and it is still marked after a
- *  trip to the realistic cat and back). */
-let activeSkinId = BUILT_IN_SKINS[0]?.id ?? '';
-/** The cat the 风格 cards say is chosen: the theme/coat cards are that cat's own. */
-let activeStyle = 'kitten';
+type CompanionForm = 'cat' | 'human';
+const HUMAN_LOOKS_STORAGE_KEY = 'lingxi.human.looks.v1';
+
 let activeKittenModel: KittenModelId = DEFAULT_KITTEN_MODEL;
 let activeKittenCoat = DEFAULT_KITTEN_COAT;
 let activeKittenCoatGroup = '全部';
 let kittenAvailability = 'missing-pack';
+let companionForm: CompanionForm = 'cat';
+let companionName = '灵犀';
+let activeHumanModel: HumanModelId = DEFAULT_HUMAN_MODEL;
+let activeHumanConfigCategory: HumanConfigCategory = 'wardrobe';
+let activeHumanLooks: Record<string, Record<string, string>> = loadHumanLooks();
+let catPreview: CatPreviewController | null = null;
+/** One lazily-created 3D preview per stage element (shared stage and expanded view). */
+const humanPreviews = new Map<string, HumanPreview>();
+function loadHumanLooks(): Record<string, Record<string, string>> {
+  try {
+    const raw = localStorage.getItem(HUMAN_LOOKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, Record<string, string>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveHumanLooks(): void {
+  try {
+    localStorage.setItem(HUMAN_LOOKS_STORAGE_KEY, JSON.stringify(activeHumanLooks));
+  } catch {
+    // storage quota / private mode: the look still applies for this session
+  }
+}
+
+function currentHuman(): HumanModelSpec {
+  return findHumanModel(activeHumanModel);
+}
+
+function resolvedPreset(human: HumanModelSpec): HosieryPreset {
+  const saved = activeHumanLooks[human.id]?.hosieryPreset;
+  return (saved ? HOSIERY_PRESET_BY_ID[saved] : undefined)
+    ?? HOSIERY_PRESET_BY_ID[DEFAULT_HOSIERY_PRESET_BY_MODEL[human.id] ?? 'p0']
+    ?? HOSIERY_PRESETS[0];
+}
+
+/** Preset-driven defaults for the fine-tune controls when the user never touched them. */
+function presetControlDefault(group: HumanLookGroup, preset: HosieryPreset): string | null {
+  switch (group.id) {
+    case 'knitPattern': return HOSIERY_PATTERN_NAMES[preset.pattern];
+    case 'cuffDesign': return HOSIERY_DESIGN_NAMES[preset.design];
+    case 'hosieryDenier': return String(denierForDensity(preset.density));
+    case 'hosieryGloss': return String(glossPctForGloss(preset.gloss));
+    case 'hosieryPreset': return preset.id;
+    default: return null;
+  }
+}
+
+function humanLookOption(human: HumanModelSpec, group: HumanLookGroup): string {
+  const saved = activeHumanLooks[human.id]?.[group.id];
+  if (saved == null) {
+    if (group.category === 'hosiery') {
+      const derived = presetControlDefault(group, resolvedPreset(human));
+      if (derived && (!group.options || group.options.some((o) => o.id === derived))) return derived;
+    }
+    return group.defaultOption;
+  }
+  if (group.kind === 'pills' && group.options) {
+    return group.options.some((option) => option.id === saved) ? saved : group.defaultOption;
+  }
+  return saved;
+}
+
+function currentHumanLookMap(human: HumanModelSpec = currentHuman()): Record<string, string> {
+  const result: Record<string, string> = {tears:activeHumanLooks[human.id]?.tears ?? '[]',cuffHeights:activeHumanLooks[human.id]?.cuffHeights??''};
+  for (const group of human.looks) {
+    result[group.id] = humanLookOption(human, group);
+  }
+  return result;
+}
+
+function syncStageEnvironmentVisuals(looks: Record<string, string>): void {
+  const stageBg = looks.stageBg || 'starlight';
+  const lightbox = document.getElementById('hero-lightbox-dialog');
+  if (lightbox) lightbox.dataset.stageBg = stageBg;
+}
+
+function broadcastHumanLooks(human: HumanModelSpec): void {
+  const looks = currentHumanLookMap(human);
+  updateSceneTools();
+  syncStageEnvironmentVisuals(looks);
+  for (const preview of humanPreviews.values()) {
+    if (preview.modelId === human.id) preview.applyLooks(looks);
+  }
+  void invoke('set_human_looks', { model: human.id, looks }).catch(() => {});
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const value = Number.parseInt(full, 16);
+  if (!Number.isFinite(value)) return hex;
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 function kittenHint() {
   if (kittenAvailability === 'missing-chrome') return '需安装 Chrome 并支持 WebGPU';
   if (kittenAvailability !== 'available') return '未安装本地模型包';
-  return '4 种 3D 体型 · 38 种花色';
+  return `${KITTEN_MODELS.length} 种体型 · ${KITTEN_COATS.length} 种花色`;
 }
 
-/** Pull the live catalogue from the renderer and merge it over the built-ins. */
-async function refreshSkinCatalogue(): Promise<void> {
-  try {
-    const capabilities = await invoke<{ skins?: { id: string; name: string; description?: string; source?: string }[] }>(
-      'get_capabilities',
-    );
-    const live = capabilities?.skins ?? [];
-    if (!live.length) return; // renderer has not reported yet - keep the built-ins rather than blanking the page
-    const byId = new Map(BUILT_IN_SKINS.map((skin) => [skin.id, skin]));
-    for (const entry of live) {
-      const existing = byId.get(entry.id);
-      if (existing) continue;
-      // A custom theme has no swatch colours here (they live in the renderer's own copy), so
-      // it borrows the default's for the chips and is labelled as the user's own.
-      byId.set(entry.id, {
-        ...BUILT_IN_SKINS[0],
-        id: entry.id,
-        name: entry.name ?? entry.id,
-        description: entry.description ?? '来自你的 assets/skins.json',
-        custom: true,
-      } as SkinCard);
-    }
-    SKINS = [...byId.values()];
-  } catch {
-    // Leave the built-ins in place; an appearance page with nine themes beats an empty one.
+const HUMAN_STATE_LABELS: Record<string, string> = {
+  idle: '安静陪着你',
+  play_toy: '正玩得开心',
+  wander: '在附近走走',
+  follow_cursor: '跟着你的光标',
+  dragged: '被你拉着呢',
+  ai_directed: '听你的安排',
+};
+
+/** Inline CSS variables written by applyFormTheme; cleared when back on the default cat theme. */
+const THEME_VARIABLES = [
+  '--bg', '--sidebar', '--card', '--surface', '--ink', '--muted',
+  '--accent', '--accent-hover', '--accent-soft', '--accent-ink', '--accent-strong',
+  '--border', '--border-strong', '--state-ink',
+  '--accent-shadow', '--accent-shadow-strong', '--accent-ring', '--accent-border', '--hover-tint', '--topbar-bg',
+  '--hero-from', '--hero-via', '--hero-to', '--hero-base',
+];
+
+function setCompanionForm(value: string | null | undefined): void {
+  companionForm = value === 'human' ? 'human' : 'cat';
+}
+
+function setHumanModel(value: string | null | undefined): void {
+  activeHumanModel = normalizeHumanModel(value);
+}
+
+function applyFormTheme(): void {
+  const root = document.documentElement;
+  root.dataset.form = companionForm;
+  for (const name of THEME_VARIABLES) root.style.removeProperty(name);
+  if (companionForm !== 'human') {
+    root.style.removeProperty('--companion-accent');
+    root.style.removeProperty('--companion-glow');
+    return;
   }
+  const theme = currentHuman().theme;
+  root.style.setProperty('--companion-accent', theme.accent);
+  root.style.setProperty('--companion-glow', hexToRgba(theme.accent, 0.22));
 }
 
 type Trait = 'independence' | 'curiosity' | 'gentleness' | 'playfulness' | 'sleepiness';
@@ -125,6 +248,9 @@ interface Status {
   kittenModel?: string;
   kittenCoat?: string;
   kittenAvailability?: string;
+  form?: string;
+  humanModel?: string;
+  humanLooks?: Record<string, Record<string, string>>;
   autoEffects?: { enabled: boolean };
 }
 
@@ -160,20 +286,13 @@ interface PerceptionSnapshot {
   };
 }
 
-const TOYS = [
-  { kind: 'yarn', name: '毛线球', description: '弹跳滚动，猫追上会拍飞' },
-  { kind: 'feather', name: '逗猫棒', description: '全屏挑逗，靠近会扑腾' },
-  { kind: 'laser', name: '激光笔', description: '跟着光标跑，永远抓不到' },
-  { kind: 'pet', name: '撸猫', description: '按住左键轻抚头身与肚皮' },
-] as const;
-
 const QUICK_ACTIONS = [
-  { id: 'paw-wave', label: '举爪打招呼' },
+  { id: 'paw-wave', label: '打招呼' },
   { id: 'nod-yes', label: '点头' },
   { id: 'shake-head', label: '摇头' },
-  { id: 'spin', label: '转圈圈' },
+  { id: 'spin', label: '转圈' },
   { id: 'bow', label: '鞠躬' },
-  { id: 'cheer', label: '举爪欢呼' },
+  { id: 'cheer', label: '欢呼' },
   { id: 'belly-up', label: '翻肚皮' },
   { id: 'stretch-front', label: '伸懒腰' },
   { id: 'knead', label: '踩奶' },
@@ -181,16 +300,33 @@ const QUICK_ACTIONS = [
   { id: 'shake-fur', label: '抖抖毛' },
   { id: 'loaf', label: '揣手手' },
   { id: 'lick-paw', label: '舔爪爪' },
-  { id: 'hop-catch', label: '原地起跳' },
+  { id: 'hop-catch', label: '起跳' },
 ] as const;
 
 const PERFORMANCES = [
-  { id: 'angry-claw', name: '愤怒抓屏', description: '炸毛冲到屏幕中间，对着你连抓两爪，留下爪痕并震屏' },
-  { id: 'kiss-rush', name: '飞奔亲亲', description: '从另一头跑过来，闭眼亲一下，爱心飘满屏' },
-  { id: 'zoomies', name: '半夜暴走', description: '贴着四角疯跑一圈，跑完自己坐下喘气' },
-  { id: 'pee-at-you', name: '对着你尿尿', description: '认真刨沙、蹲下一会儿，留下一小滩亮晶晶的水渍' },
-  { id: 'poop-at-you', name: '对着你拉屎', description: '留下一小坨卡通便便，刨沙盖好后得意走开' },
+  { id: 'angry-claw', name: '愤怒抓屏', description: '炸毛连抓震屏' },
+  { id: 'kiss-rush', name: '飞奔亲亲', description: '飞奔贴贴冒心' },
+  { id: 'zoomies', name: '半夜暴走', description: '满屏疾跑一圈' },
+  { id: 'pee-at-you', name: '恶作剧尿尿', description: '刨沙留一小滩水' },
+  { id: 'poop-at-you', name: '恶作剧拉屎', description: '留便便再埋沙' },
 ] as const;
+
+const KITTEN_MODEL_BRIEF: Record<string, string> = {
+  lingxi: '蓬松幼猫 · 招牌',
+  a: '纤细短毛',
+  b: '圆润短毛',
+  c: '丝滑长毛大尾',
+  e: '狸花加白短毛',
+};
+
+const CAMERA_BRIEF: Record<string, string> = {
+  'look-up': '抬头对视',
+  'eye-level': '正面平视',
+  game: '3/4 经典',
+  shoulder: '略俯视',
+  overhead: '高空全局',
+  auto: '随动切换',
+};
 
 const PET_STATE_LABELS: Record<string, string> = {
   idle: '安静待着',
@@ -215,9 +351,10 @@ const TASK_STATE_LABELS: Record<string, string> = {
 function setupNav() {
   const navButtons = document.querySelectorAll<HTMLButtonElement>('.nav-item');
   const titles: Record<string, string> = {
-    home: '猫咪小窝', agent: '扩展联动', personality: '性格行为', play: '互动玩法', appearance: '装扮外观', settings: '设置',
+    home: '主页', journal: '陪伴动态', agent: 'AI 联动', personality: '性格', play: '互动', appearance: '装扮', settings: '设置',
   };
   function showPage(pageName: string) {
+    setSheet(pageName);
     navButtons.forEach((button) => {
       const active = button.dataset.page === pageName;
       button.classList.toggle('active', active);
@@ -230,14 +367,17 @@ function setupNav() {
     if (title) title.textContent = titles[pageName] ?? '灵犀';
     window.dispatchEvent(new Event('lingxi-page-change'));
   }
+  setupStudio(showPage);
+  showPage("home");
   navButtons.forEach((btn) => {
-    btn.addEventListener('click', () => showPage(btn.dataset.page ?? 'home'));
+    btn.addEventListener('click', () => showPage(btn.classList.contains('active') ? 'home' : btn.dataset.page ?? 'home'));
   });
   // `page` or `page:panel`, sent by POST /control {"openManagement": ...} - the Claude Code plugin
   // uses `agent:claude` right after installing the app, so the first thing the user sees is where
   // Claude is connected. Validated on the Rust side; unknown names are simply ignored here.
   const navigate = (route: string) => {
     const [page, panel] = route.split(':');
+    if (page === 'home' && panel === 'journal') return showPage('journal');
     if (!titles[page]) return;
     showPage(page);
     if (!panel) return;
@@ -247,7 +387,7 @@ function setupNav() {
   };
   const initial = (window as { __LINGXI_ROUTE__?: string }).__LINGXI_ROUTE__;
   if (initial) requestAnimationFrame(() => navigate(initial));
-  void listen<string>('management-navigate', (event) => navigate(event.payload));
+  void listen<string>('management-navigate', (event) => navigate(event.payload)).catch(() => {});
   document.getElementById('home-agent-summary')?.addEventListener('click', (event) => {
     const row = (event.target as HTMLElement).closest<HTMLButtonElement>('.home-agent-row');
     if (row) {
@@ -275,38 +415,96 @@ function renderCompanionStats(stats: CompanionStats) {
   setText('metric-pets', stats.totalPets);
 }
 
-function setupHomeHero() {
-  const hero = document.getElementById('home-hero');
-  const cat = document.getElementById('home-cat-image') as HTMLImageElement | null;
-  if (hero) hero.style.backgroundImage = `url("${homeSceneUrl}")`;
-  if (cat) cat.src = homeCatUrl;
+function showHomeResult(msg: string) {
   const result = document.getElementById('home-play-result');
-  const showResult = (msg: string) => { if (result) result.textContent = msg; };
+  if (result) result.textContent = msg;
+}
 
-  document.getElementById('home-feed')?.addEventListener('click', async () => {
+function renderHomeQuickActions() {
+  const container = document.getElementById('home-quick-actions');
+  if (!container) return;
+  container.replaceChildren();
+  const add = (
+    className: 'home-play-button' | 'home-action-pill',
+    icon: IconName,
+    label: string,
+    onClick: () => void | Promise<void>,
+  ) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `${className} icon-btn`;
+    button.innerHTML = `${uiIcon(icon)}<span>${escapeHtml(label)}</span>`;
+    button.addEventListener('click', () => { void Promise.resolve(onClick()).catch(() => {}); });
+    container.append(button);
+  };
+  if (companionForm === 'human') {
+    const human = currentHuman();
+    add('home-play-button', 'sparkles', '打个招呼', async () => {
+      const resp = resolveCompanionAction('human', 'greet', human.id);
+      await invoke('play_action', { id: 'greet' }).catch(() => {});
+      humanPreviews.get('home-portrait-stage')?.playAction(resp.clip);
+      showHomeResult(resp.line ?? human.greeting);
+    });
+    add('home-action-pill', 'heart', '卖个萌', async () => {
+      const resp = resolveCompanionAction('human', 'cute', human.id);
+      await invoke('play_action', { id: 'cute' }).catch(() => {});
+      humanPreviews.get('home-portrait-stage')?.playAction(resp.clip);
+      humanPreviews.get('home-portrait-stage')?.playExpression(resp.expression, resp.expressionMs);
+      showHomeResult(resp.line ?? `${human.name}朝你俏皮眨了眨眼～`);
+    });
+    return;
+  }
+  add('home-play-button', 'fish', '喂鱼干', async () => {
     await emit('feed-treat', {});
-    showResult('递了一条香脆小鱼干，小猫开心得直晃尾巴～');
+    showHomeResult('喂了一口小鱼干');
   });
-  document.getElementById('home-play')?.addEventListener('click', async () => {
+  add('home-action-pill', 'feather', '逗猫棒', async () => {
     try {
       await invoke('set_toy', { kind: 'feather' });
-      showResult('逗猫棒放好了，等你来逗。');
+      showHomeResult('逗猫棒已就位');
     } catch (error) {
-      showResult(`暂时没放好：${String(error)}`);
+      showHomeResult(`未能开启：${String(error)}`);
     }
   });
-  document.getElementById('home-yarn')?.addEventListener('click', async () => {
+  add('home-action-pill', 'yarn', '毛线球', async () => {
     try {
       await invoke('set_toy', { kind: 'yarn' });
-      showResult('毛线球滚出去啦，看它扑过去！');
+      showHomeResult('毛线球已抛出');
     } catch (error) {
-      showResult(`暂时没放好：${String(error)}`);
+      showHomeResult(`未能开启：${String(error)}`);
     }
   });
-  document.getElementById('home-cute')?.addEventListener('click', async () => {
+  add('home-action-pill', 'sparkles', '卖个萌', async () => {
     await emit('do-cute', {});
-    showResult('小猫正在朝你卖萌呢～');
+    showHomeResult('正在卖萌');
   });
+}
+
+function updateSceneTools() {
+  document.getElementById('scene-tools')!.hidden = companionForm !== 'human';
+  document.getElementById('scene-undo')!.hidden = !tearsOf(currentHumanLookMap().tears).length;
+  const shoesBtn = document.getElementById('scene-shoes')!;
+  const label = shoesBtn.querySelector('span');
+  const text = currentHumanLookMap().shoes === 'off' ? '穿鞋' : '脱鞋';
+  if (label) label.textContent = text;
+  else shoesBtn.textContent = text;
+}
+
+function renderHomeHero() {
+  updateSceneTools();
+  const human = companionForm === 'human';
+  document.getElementById('pet-expand-preview')!.hidden = human;
+  document.getElementById('home-portrait-stage')!.hidden = !human;
+  catPreview?.setActive(!human);
+  if (!human) catPreview?.setAppearance(activeKittenModel, activeKittenCoat);
+  renderHomeQuickActions();
+  const treatsLabel = document.getElementById('metric-treats-label');
+  if (treatsLabel) treatsLabel.textContent = human ? '投喂' : '鱼干';
+}
+
+function setupHomeHero() {
+  const cat = document.getElementById('home-cat-image') as HTMLImageElement | null;
+  if (cat) cat.src = homeCatUrl;
   document.getElementById('play-feed-treat')?.addEventListener('click', () => void emit('feed-treat', {}));
   document.getElementById('play-do-cute')?.addEventListener('click', () => void emit('do-cute', {}));
 
@@ -327,7 +525,7 @@ function setupHomeHero() {
   }
 
   renderCompanionStats(loadCompanionStats());
-  void listen<CompanionStats>('companion-stats', (event) => renderCompanionStats(event.payload));
+  void listen<CompanionStats>('companion-stats', (event) => renderCompanionStats(event.payload)).catch(() => {});
 }
 
 function setupAccordion() {
@@ -370,20 +568,27 @@ function setActiveSizeButton(scale: number) {
 
 function setVisibilityButtonLabel(visible: boolean) {
   const btn = document.getElementById('toggle-visibility');
-  if (btn) btn.textContent = visible ? '隐藏猫咪' : '显示猫咪';
+  if (btn) btn.textContent = visible ? '隐藏形象' : '显示形象';
 }
 
 function setIdentityFields(name: string, personality: string) {
   const nameInput = document.getElementById('cat-name-input') as HTMLInputElement | null;
   const personalityInput = document.getElementById('cat-personality-input') as HTMLTextAreaElement | null;
-  const sidebarName = document.getElementById('sidebar-cat-name');
-  const homeName = document.getElementById('home-cat-name');
   if (nameInput && document.activeElement !== nameInput) nameInput.value = name;
   if (personalityInput && document.activeElement !== personalityInput) personalityInput.value = personality;
-  if (sidebarName) sidebarName.textContent = name;
-  if (homeName) homeName.textContent = name;
+  companionName = name;
+  renderBrand();
+  renderHomeModelSwitcher();
   const personalityLine = document.getElementById('home-cat-personality-line');
   if (personalityLine) personalityLine.textContent = `性格：${personality.trim() || '还没设定'}`;
+}
+
+function renderBrand() {
+  const isHuman = companionForm === 'human';
+  document.getElementById('sidebar-cat-name')!.textContent =
+    isHuman ? currentHuman().name : companionName || '灵犀猫';
+  const avatar = document.getElementById('choose-avatar') as HTMLImageElement | null;
+  if (avatar) avatar.src = isHuman ? currentHuman().avatar : catAvatarUrl;
 }
 
 function setTraitSliders(traits: PersonalityTraits) {
@@ -422,43 +627,117 @@ let loadingKittenModel: KittenModelId | null = null;
 function renderKittenModelOptions(activeModel: string) {
   activeKittenModel = normalizeKittenModel(activeModel);
   const section = document.getElementById('kitten-model-section');
-  if (section) section.hidden = activeStyle !== 'kitten';
+  if (section) section.hidden = false;
   const container = document.getElementById('kitten-model-options');
-  if (!container) return;
-  container.replaceChildren(
-    ...KITTEN_MODELS.map((model) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.kittenModel = model.id;
-      const isLoading = loadingKittenModel === model.id;
-      button.classList.toggle('active', model.id === activeKittenModel);
-      button.classList.toggle('loading', isLoading);
-      button.disabled = loadingKittenModel !== null;
-      const label = document.createElement('b');
-      label.className = 'with-icon';
-      label.innerHTML = isLoading
-        ? `<span class="morph-loader-icon" aria-label="加载中"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle class="morph-ring" cx="12" cy="12" r="9.5" stroke-dasharray="16 44"/><path class="morph-cat" d="M8.4 10.2 9.3 7.5l2 1.5h1.4l2-1.5.9 2.7a3.6 3.6 0 0 1-.8 5.2 4.4 4.4 0 0 1-5.6 0 3.6 3.6 0 0 1-.8-5.2Z" fill="currentColor" stroke="none"/></svg></span><span>${escapeHtml(model.name)}</span>`
-        : `${uiIcon('cat')}<span>${escapeHtml(model.name)}</span>`;
-      const note = document.createElement('span');
-      note.textContent = model.id === activeKittenModel && !isLoading
-        ? `${model.tag} · 使用中`
-        : model.description;
-      button.append(label, note);
-      button.addEventListener('click', () => {
-        if (model.id === activeKittenModel || loadingKittenModel !== null) return;
-        loadingKittenModel = model.id;
-        renderKittenModelOptions(model.id);
-        void invoke('set_kitten_model', { model: model.id });
-      });
-      return button;
-    }),
-  );
+  if (container) {
+    container.replaceChildren(
+      ...KITTEN_MODELS.map((model) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.kittenModel = model.id;
+        const isLoading = loadingKittenModel === model.id;
+        button.classList.toggle('active', model.id === activeKittenModel);
+        button.classList.toggle('loading', isLoading);
+        button.disabled = loadingKittenModel !== null;
+        const label = document.createElement('b');
+        label.className = 'with-icon';
+        label.innerHTML = isLoading
+          ? `<span class="morph-loader-icon" aria-label="加载中"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle class="morph-ring" cx="12" cy="12" r="9.5" stroke-dasharray="16 44"/><path class="morph-cat" d="M8.4 10.2 9.3 7.5l2 1.5h1.4l2-1.5.9 2.7a3.6 3.6 0 0 1-.8 5.2 4.4 4.4 0 0 1-5.6 0 3.6 3.6 0 0 1-.8-5.2Z" fill="currentColor" stroke="none"/></svg></span><span>${escapeHtml(model.name)}</span>`
+          : `${uiIcon('cat')}<span>${escapeHtml(model.name)}</span>`;
+        const note = document.createElement('span');
+        note.textContent = model.id === activeKittenModel && !isLoading
+          ? '使用中'
+          : (KITTEN_MODEL_BRIEF[model.id] ?? model.tag);
+        button.append(label, note);
+        button.addEventListener('click', () => {
+          if (model.id === activeKittenModel || loadingKittenModel !== null) return;
+          if (companionForm !== 'cat') selectCompanionForm('cat');
+          const previousModel = activeKittenModel;
+          loadingKittenModel = model.id;
+          renderKittenModelOptions(model.id);
+          catPreview?.setAppearance(model.id, activeKittenCoat);
+          void invoke('set_kitten_model', { model: model.id }).catch(() => {
+            loadingKittenModel = null;
+            renderKittenModelOptions(previousModel);
+            notify('切换失败，请检查桌面应用与模型包');
+          });
+        });
+        return button;
+      }),
+    );
+  }
   const hint = document.getElementById('kitten-model-hint');
   const current = KITTEN_MODELS.find((m) => m.id === activeKittenModel);
   if (hint && current) {
     hint.innerHTML = loadingKittenModel
       ? `<span class="morph-loader-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle class="morph-ring" cx="12" cy="12" r="9" stroke-dasharray="18 40"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg></span>`
-      : `当前：${escapeHtml(current.name)}（${escapeHtml(current.tag)}）`;
+      : kittenAvailability !== 'available'
+        ? escapeHtml(kittenHint())
+        : escapeHtml(current.name);
+  }
+  renderHomeModelSwitcher();
+}
+
+function selectCompanionForm(form: CompanionForm): boolean {
+  if (companionForm === form) return false;
+  companionForm = form;
+  void invoke('set_form', { form }).catch(() => {});
+  renderCompanionForm();
+  return true;
+}
+
+function selectHumanModel(model: HumanModelId) {
+  if (model === activeHumanModel && companionForm === 'human') return;
+  if (model !== activeHumanModel) {
+    activeHumanModel = model;
+    void invoke('set_human_model', { model }).catch(() => {});
+  }
+  if (!selectCompanionForm('human')) renderCompanionForm();
+  broadcastHumanLooks(currentHuman());
+}
+
+function renderHomeModelSwitcher() {
+  const homeSwitcher = document.getElementById('home-style-switcher')!;
+  const petGroup = document.createElement('div');
+  petGroup.className = 'roster-group roster-group-pet';
+  const petLabel = document.createElement('span');
+  petLabel.className = 'roster-group-label';
+  petLabel.textContent = '宠物';
+
+  const catBtn = document.createElement('button');
+  catBtn.type = 'button';
+  catBtn.className = 'home-avatar-chip roster-pet-card';
+  catBtn.classList.toggle('active', companionForm === 'cat');
+  catBtn.innerHTML = `<img src="${catAvatarUrl}" alt="灵犀猫" /><span class="roster-copy"><b>${escapeHtml(companionName || '灵犀猫')}</b><small>桌面宠物</small></span>`;
+  catBtn.addEventListener('click', () => selectCompanionForm('cat'));
+  petGroup.append(petLabel, catBtn);
+
+  const partnerGroup = document.createElement('div');
+  partnerGroup.className = 'roster-group roster-group-partners';
+  const partnerLabel = document.createElement('span');
+  partnerLabel.className = 'roster-group-label';
+  partnerLabel.textContent = '小伙伴';
+  const partnerGrid = document.createElement('div');
+  partnerGrid.className = 'roster-partner-grid';
+
+  const humanBtns = HUMAN_MODELS.map((model) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'home-avatar-chip';
+    btn.dataset.humanModel = model.id;
+    const isActive = companionForm === 'human' && model.id === activeHumanModel;
+    btn.classList.toggle('active', isActive);
+    btn.style.setProperty('--chip-accent', model.theme.accent);
+    btn.innerHTML = `<img src="${model.avatar}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(model.name)}</b><small>${escapeHtml(model.title)}</small></span>`;
+    btn.addEventListener('click', () => selectHumanModel(model.id));
+    return btn;
+  });
+  partnerGrid.append(...humanBtns);
+  partnerGroup.append(partnerLabel, partnerGrid);
+
+  homeSwitcher.replaceChildren(petGroup, partnerGroup);
+  for (const button of [catBtn, ...humanBtns]) {
+    button.setAttribute('aria-pressed', String(button.classList.contains('active')));
   }
 }
 
@@ -467,7 +746,11 @@ function renderKittenCoatCards(activeCoat: string) {
   const container = document.getElementById('skin-options');
   const tabs = document.getElementById('kitten-coat-tabs');
   const title = document.getElementById('skin-title');
-  if (title) title.textContent = `猫咪花色（绒毛 3D 奶猫 · ${KITTEN_COATS.length} 款）`;
+  if (title) {
+    const span = title.querySelector(':scope > span');
+    if (span) span.textContent = '毛色';
+    else title.textContent = '毛色';
+  }
   if (tabs) {
     tabs.hidden = false;
     const groups = ['全部', ...KITTEN_COAT_GROUPS];
@@ -496,10 +779,8 @@ function renderKittenCoatCards(activeCoat: string) {
       card.type = 'button';
       card.className = 'skin-card';
       card.dataset.kittenCoat = coat.id;
+      card.title = coat.description;
       card.classList.toggle('active', coat.id === activeKittenCoat);
-
-      const name = document.createElement('strong');
-      name.textContent = coat.name;
 
       const swatches = document.createElement('div');
       swatches.className = 'skin-swatches';
@@ -511,13 +792,14 @@ function renderKittenCoatCards(activeCoat: string) {
         swatches.append(chip);
       }
 
-      const note = document.createElement('span');
-      note.textContent = coat.id === activeKittenCoat ? `${coat.group} · 使用中` : coat.description;
+      const name = document.createElement('strong');
+      name.textContent = coat.name;
 
-      card.append(name, swatches, note);
+      card.append(swatches, name);
       card.addEventListener('click', () => {
         renderKittenCoatCards(coat.id);
-        void invoke('set_kitten_coat', { coat: coat.id });
+        catPreview?.setAppearance(activeKittenModel, coat.id);
+        void invoke('set_kitten_coat', { coat: coat.id }).catch(() => {});
       });
       return card;
     }),
@@ -525,112 +807,51 @@ function renderKittenCoatCards(activeCoat: string) {
   const hint = document.getElementById('skin-hint');
   const current = KITTEN_COATS.find((c) => c.id === activeKittenCoat);
   if (hint) {
-    hint.textContent = current ? `当前：${current.name}（${current.group}）` : `${KITTEN_COATS.length} 款立体毛发花色`;
-  }
-}
-
-function renderSkinCards(activeId: string) {
-  activeSkinId = activeId;
-  if (activeStyle === 'kitten') {
-    renderKittenCoatCards(activeKittenCoat);
-    return;
-  }
-  const tabs = document.getElementById('kitten-coat-tabs');
-  if (tabs) tabs.hidden = true;
-  const container = document.getElementById('skin-options');
-  if (!container) return;
-  const title = document.getElementById('skin-title');
-  if (title) title.textContent = '毛色主题（方块猫）';
-  container.replaceChildren(
-    ...SKINS.map((skin) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'skin-card';
-      card.dataset.skin = skin.id;
-      card.classList.toggle('active', skin.id === activeId);
-
-      const name = document.createElement('strong');
-      name.textContent = skin.name;
-
-      const swatches = document.createElement('div');
-      swatches.className = 'skin-swatches';
-      for (const key of ['fur', 'pattern', 'cream', 'iris', 'nose'] as const) {
-        const chip = document.createElement('i');
-        chip.style.background = skin.materials[key];
-        swatches.append(chip);
-      }
-
-      const note = document.createElement('span');
-      note.textContent = skin.id === activeId ? '使用中' : skin.description;
-      if (skin.custom) {
-        card.classList.add('skin-card-custom');
-        card.title = '你自己定义的主题（assets/skins.json）';
-      }
-
-      card.append(name, swatches, note);
-      card.addEventListener('click', () => void invoke('set_skin', { skin: skin.id }));
-      return card;
-    }),
-  );
-  const hint = document.getElementById('skin-hint');
-  const active = SKINS.find((skin) => skin.id === activeId);
-  if (hint) {
-    hint.textContent = active ? `当前：${active.name}` : `共 ${SKINS.length} 款主题`;
+    hint.textContent = current ? current.name : `${KITTEN_COATS.length} 款`;
   }
 }
 
 function renderCameraOptions(activeId: string) {
-  const container = document.getElementById('camera-options');
-  if (!container) return;
-  container.replaceChildren(
-    ...CAMERA_PRESETS.map((preset) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.camera = preset.id;
-      button.classList.toggle('active', preset.id === activeId);
-      const label = document.createElement('b');
-      label.textContent = preset.id === 'auto' ? preset.name : `${preset.name} · ${preset.elevationDeg}°`;
-      const note = document.createElement('span');
-      note.textContent = preset.description;
-      button.append(label, note);
-      button.addEventListener('click', () => void invoke('set_camera', { camera: preset.id }));
-      return button;
-    }),
-  );
+  for (const containerId of ['camera-options', 'human-camera-options']) {
+    const container = document.getElementById(containerId);
+    if (!container) continue;
+    container.replaceChildren(
+      ...CAMERA_PRESETS.map((preset) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.camera = preset.id;
+        button.classList.toggle('active', preset.id === activeId);
+        const label = document.createElement('b');
+        label.textContent = preset.name;
+        const note = document.createElement('span');
+        note.textContent = CAMERA_BRIEF[preset.id] ?? preset.description;
+        button.title = preset.description;
+        button.append(label, note);
+        button.addEventListener('click', () => void invoke('set_camera', { camera: preset.id }).catch(() => {}));
+        return button;
+      }),
+    );
+  }
 }
 
-/** 风格: the voxel cat or the realistic (Blender-built) cat - see src/renderer-switcher.ts. Same card shape as the
- *  camera picker. The companion swaps once the realistic model has loaded, so the card reflects the request. */
-const RENDER_STYLES: ReadonlyArray<{
-  id: string;
-  icon: IconName;
-  short: string;
-  tag: string;
-  name: string;
-  description: string;
-}> = [
-  { id: 'kitten', icon: 'cat', short: '绒毛 3D 奶猫', tag: '4 体型 · 38 花色', name: '绒毛 3D 奶猫', description: '立体毛发 · 4 种体型与 38 种花色' },
-  { id: 'voxel', icon: 'box', short: '方块猫', tag: '经典像素主题', name: '方块猫', description: '经典像素风 · 杏糖来信等主题' },
-];
 const KITTEN_TOYS = [
-  { kind: 'feather', name: '全局逗猫棒', description: '全桌面挥动，近处触发 3D 扑腾' },
-  { kind: 'yarn', name: '物理毛线球', description: '真实弹跳滚动，拖拽蓄力甩出' },
-  { kind: 'laser', name: '激光笔', description: '红点微颤拖尾，引导潜伏猛扑' },
-  { kind: 'pet', name: '3D 撸猫', description: '轻抚头顶、下巴与翻肚后的肚皮' },
+  { kind: 'feather', name: '逗猫棒', description: '挥动追扑' },
+  { kind: 'yarn', name: '毛线球', description: '抛球弹跳' },
+  { kind: 'laser', name: '激光笔', description: '红点潜扑' },
+  { kind: 'pet', name: '轻抚撸猫', description: '摸头翻肚' },
 ] as const;
 
 let currentToyKind: string | null = null;
 function renderToyOptions() {
   const toys = document.getElementById('toy-options');
   const note = document.getElementById('toy-style-note');
-  const list = activeStyle === 'kitten' ? KITTEN_TOYS : TOYS;
   if (note) {
-    note.textContent = '全桌面可用 · 再次点击同一项即可收起';
+    note.textContent = '再点收起';
   }
   if (!toys) return;
   const toyIcons: Record<string, IconName> = { yarn: 'yarn', feather: 'feather', laser: 'target', pet: 'hand' };
   toys.replaceChildren(
-    ...list.map((toy) => {
+    ...KITTEN_TOYS.map((toy) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.kind = toy.kind;
@@ -646,62 +867,6 @@ function renderToyOptions() {
         if (toy.kind === currentToyKind) void invoke('clear_toy');
         else void invoke('set_toy', { kind: toy.kind });
       });
-      return button;
-    }),
-  );
-}
-function renderStyleOptions(activeId: string) {
-  activeStyle = activeId === 'voxel' ? 'voxel' : 'kitten';
-  renderKittenModelOptions(activeKittenModel);
-  renderSkinCards(activeSkinId);
-  renderToyOptions();
-  const homeStyleNote = document.getElementById('home-style-note');
-  if (homeStyleNote) {
-    homeStyleNote.textContent = activeStyle === 'kitten' ? '当前：绒毛 3D 奶猫' : '当前：方块猫';
-  }
-  const homeSwitcher = document.getElementById('home-style-switcher');
-  if (homeSwitcher) {
-    homeSwitcher.replaceChildren(
-      ...RENDER_STYLES.map((style) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'home-style-pill';
-        button.dataset.style = style.id;
-        if (style.id === 'kitten') {
-          button.disabled = kittenAvailability !== 'available';
-          button.title = kittenHint();
-        }
-        button.classList.toggle('active', style.id === activeStyle);
-        const label = document.createElement('b');
-        label.className = 'home-style-pill-title';
-        label.innerHTML = `${uiIcon(style.icon)}<span>${escapeHtml(style.short)}</span>`;
-        const tag = document.createElement('span');
-        tag.textContent = style.id === 'kitten' && button.disabled ? '暂不可用' : style.tag;
-        button.append(label, tag);
-        button.addEventListener('click', () => void invoke('set_render_style', { style: style.id }));
-        return button;
-      }),
-    );
-  }
-  const container = document.getElementById('style-options');
-  if (!container) return;
-  container.replaceChildren(
-    ...RENDER_STYLES.map((style) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.style = style.id;
-      if (style.id === 'kitten') {
-        button.disabled = kittenAvailability !== 'available';
-        button.title = kittenHint();
-      }
-      button.classList.toggle('active', style.id === activeStyle);
-      const label = document.createElement('b');
-      label.className = 'with-icon';
-      label.innerHTML = `${uiIcon(style.icon)}<span>${escapeHtml(style.name)}</span>`;
-      const note = document.createElement('span');
-      note.textContent = style.id === 'kitten' ? kittenHint() : style.description;
-      button.append(label, note);
-      button.addEventListener('click', () => void invoke('set_render_style', { style: style.id }));
       return button;
     }),
   );
@@ -753,16 +918,16 @@ function setupVoiceSettings(initial: VoiceSettings | undefined) {
     const found = await invoke<{ edgeTts: string | null }>('voice_status').catch(() => ({ edgeTts: null }));
     statusLine.textContent = found.edgeTts
       ? `已找到 edge-tts：${found.edgeTts}`
-      : '常用台词可离线播放，其他文字使用系统朗读。猫叫、呼噜和玩具音效可以单独开启。';
+      : '未找到 edge-tts（可用 uv tool install edge-tts 安装），当前仅播放预录常用台词与互动音效。';
     return found.edgeTts;
   };
   preview.addEventListener('click', async () => {
     preview.disabled = true;
     try {
-      const pack=(await import('./data/voice-pack.json')).default.voices;
-      const id=current.voice as keyof typeof pack;
-      const audio=new Audio('./voice/'+id+'/'+pack[id][0]+'.mp3');
-      audio.volume=current.volume;
+      const pack = (await import('./data/voice-pack.json')).default.voices;
+      const id = current.voice as keyof typeof pack;
+      const audio = new Audio(`./voice/${id}/${pack[id][0]}.mp3`);
+      audio.volume = current.volume;
       await audio.play();
     } catch (error) {
       statusLine.textContent = `试听失败：${String(error)}`;
@@ -785,10 +950,10 @@ function renderPlayPage() {
       button.classList.toggle('active', button.dataset.kind === kind);
     });
   };
-  void listen<{ kind: string }>('set-toy', (event) => markToy(event.payload.kind));
-  void listen('clear-toy', () => markToy(null));
+  void listen<{ kind: string }>('set-toy', (event) => markToy(event.payload.kind)).catch(() => {});
+  void listen('clear-toy', () => markToy(null)).catch(() => {});
   void listen<{ kind: string | null }>('play-mode', event => markToy(event.payload.kind))
-    .then(() => emit('request-play-mode'));
+    .then(() => emit('request-play-mode')).catch(() => {});
   renderToyOptions();
   const performanceSection = document.getElementById('performance-section');
   // Manual performances remain on Play; the tray keeps only common entries.
@@ -805,9 +970,9 @@ function renderPlayPage() {
             Object.assign(document.createElement('span'), { textContent: entry.description }),
           );
           button.addEventListener('click', () => {
-            void invoke('perform', { id: entry.id });
+            void invoke('perform', { id: entry.id }).catch(() => {});
             const note = document.getElementById('performance-result');
-            if (note) note.textContent = `正在表演：${entry.name}（几秒钟后自己结束，也可以点「停止当前特效」）`;
+            if (note) note.textContent = `演出中：${entry.name}`;
           });
           return button;
         }),
@@ -839,14 +1004,553 @@ function renderPlayPage() {
   sayInput?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') say();
   });
+
+  const humanResult = document.getElementById('play-human-result');
+  const sayAsHuman = (text: string) => {
+    void invoke('say', { text });
+    if (humanResult) humanResult.textContent = `已经说了：${text}`;
+  };
+  document.getElementById('play-human-greet')?.addEventListener('click', () => sayAsHuman(currentHuman().greeting));
+  document.getElementById('play-human-line')?.addEventListener('click', () => {
+    const human = currentHuman();
+    const line = human.lines[Math.floor(Math.random() * human.lines.length)] ?? human.greeting;
+    sayAsHuman(line);
+  });
+}
+
+function renderAppearanceTabs() {
+  document.getElementById('appearance-cat-panel')!.hidden = companionForm !== 'cat';
+  document.getElementById('appearance-human-panel')!.hidden = companionForm !== 'human';
+}
+
+function openHeroLightbox(mode: 'human' | 'cat') {
+  const modal = document.getElementById('hero-lightbox');
+  const humanStage = document.getElementById('lightbox-human-stage');
+  const petStage = document.getElementById('lightbox-pet-stage');
+  const petImg = document.getElementById('lightbox-pet-img') as HTMLImageElement | null;
+  const controls = document.getElementById('lightbox-human-controls');
+  const badge = document.getElementById('lightbox-badge');
+  const nameEl = document.getElementById('lightbox-name');
+  const enEl = document.getElementById('lightbox-en');
+  if (!modal) return;
+  modal.hidden = false;
+  document.querySelector<HTMLElement>('.studio')!.inert = true;
+  document.getElementById('hero-lightbox-close')?.focus();
+  if (mode === 'cat') {
+    document.getElementById('hero-lightbox-dialog')!.dataset.stageBg = 'clear';
+    if (humanStage) humanStage.hidden = true;
+    if (controls) controls.hidden = true;
+    if (petStage) petStage.hidden = false;
+    if (petImg) petImg.src = homeCatUrl;
+    if (badge) badge.textContent = '猫咪';
+    if (nameEl) nameEl.textContent = companionName || '灵犀';
+    if (enEl) enEl.textContent = 'LINGXI CAT';
+    return;
+  }
+  const human = currentHuman();
+  if (petStage) petStage.hidden = true;
+  if (humanStage) humanStage.hidden = false;
+  if (controls) controls.hidden = false;
+  if (badge) badge.textContent = human.title;
+  if (nameEl) nameEl.textContent = human.name;
+  if (enEl) enEl.textContent = human.en;
+  syncStageEnvironmentVisuals(currentHumanLookMap(human));
+  syncHumanPreviews();
+  document.querySelectorAll<HTMLButtonElement>('[data-lb-focus]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.lbFocus === 'full');
+  });
+  humanPreviews.get('lightbox-human-stage')?.focusPortrait('full', true);
+}
+
+function closeHeroLightbox() {
+  const modal = document.getElementById('hero-lightbox');
+  if (modal && !modal.hidden) {
+    modal.hidden = true;
+    document.querySelector<HTMLElement>('.studio')!.inert = false;
+    document.getElementById(companionForm === 'human' ? 'stage-open-lightbox' : 'pet-expand-preview')?.focus();
+  }
+}
+
+function triggerStageAbstractAction(actionId: AbstractActionId, stageId: string) {
+  const human = currentHuman();
+  const resp = resolveCompanionAction('human', actionId, human.id);
+  humanPreviews.get(stageId)?.playAction(resp.clip);
+  humanPreviews.get(stageId)?.playExpression(resp.expression, resp.expressionMs);
+  if (companionForm === 'human') {
+    void invoke('play_action', { id: actionId }).catch(() => {});
+  }
+}
+
+function setupAppearanceTabs() {
+  document.getElementById('stage-open-lightbox')?.addEventListener('click', () => openHeroLightbox('human'));
+  document.getElementById('cat-open-lightbox')?.addEventListener('click', () => openHeroLightbox('cat'));
+  const catStage = document.getElementById('pet-expand-preview');
+  catStage?.addEventListener('click', () => {
+    catPreview?.triggerPet();
+    void emit('do-cute', {}).catch(() => {});
+  });
+  catStage?.addEventListener('dblclick', () => openHeroLightbox('cat'));
+  // Lightbox close handlers
+  document.getElementById('hero-lightbox-close')?.addEventListener('click', closeHeroLightbox);
+  document.getElementById('hero-lightbox-backdrop')?.addEventListener('click', closeHeroLightbox);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeHeroLightbox();
+  });
+
+  // Lightbox toolbar controls
+  document.querySelectorAll<HTMLButtonElement>('[data-lb-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = (btn.dataset.lbFocus ?? 'full') as 'full' | 'upper' | 'legs';
+      document.querySelectorAll<HTMLButtonElement>('[data-lb-focus]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      humanPreviews.get('lightbox-human-stage')?.focusPortrait(mode);
+    });
+  });
+  document.getElementById('lb-reset-view')?.addEventListener('click', () => {
+    document.querySelectorAll<HTMLButtonElement>('[data-lb-focus]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lbFocus === 'full');
+    });
+    humanPreviews.get('lightbox-human-stage')?.resetView();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-lb-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.lbAction as AbstractActionId | undefined;
+      if (act) triggerStageAbstractAction(act, 'lightbox-human-stage');
+    });
+  });
+
+  // Shared stage toolbar buttons
+  document.querySelectorAll<HTMLButtonElement>('[data-stage-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = (btn.dataset.stageFocus ?? 'upper') as 'full' | 'upper' | 'legs';
+      document.querySelectorAll<HTMLButtonElement>('[data-stage-focus]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      humanPreviews.get('home-portrait-stage')?.focusPortrait(mode);
+    });
+  });
+  document.getElementById('stage-reset-view')?.addEventListener('click', () => {
+    document.querySelectorAll<HTMLButtonElement>('[data-stage-focus]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.stageFocus === 'full');
+    });
+    humanPreviews.get('home-portrait-stage')?.resetView();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-stage-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.stageAction as AbstractActionId | undefined;
+      if (act) triggerStageAbstractAction(act, 'home-portrait-stage');
+    });
+  });
+  const pauseBtn = document.getElementById('stage-toggle-pause');
+  pauseBtn?.addEventListener('click', () => {
+    const stage = humanPreviews.get('home-portrait-stage');
+    if (!stage) return;
+    const next = !stage.isPaused;
+    stage.setPaused(next);
+    pauseBtn.textContent = next ? '继续' : '暂停';
+    pauseBtn.classList.toggle('active', next);
+  });
+  document.getElementById('human-config-reset')?.addEventListener('click', () => {
+    const human = currentHuman();
+    const copy = { ...activeHumanLooks };
+    delete copy[human.id];
+    activeHumanLooks = copy;
+    saveHumanLooks();
+    renderHumanConfig();
+    broadcastHumanLooks(human);
+  });
+}
+
+function renderHumanConfig() {
+  const tabsEl = document.getElementById('human-config-tabs');
+  const container = document.getElementById('human-config');
+  const hint = document.getElementById('human-config-hint');
+  const human = currentHuman();
+  if (!container) return;
+
+  const availableCats = HUMAN_CONFIG_CATEGORIES.filter((cat) =>
+    human.looks.some((g) => g.category === cat.id),
+  );
+  if (!availableCats.some((c) => c.id === activeHumanConfigCategory)) {
+    activeHumanConfigCategory = availableCats[0]?.id ?? 'hosiery';
+  }
+
+  if (tabsEl) {
+    tabsEl.replaceChildren(
+      ...availableCats.map((cat) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'tab';
+        btn.className = 'config-cat-tab';
+        btn.classList.toggle('active', cat.id === activeHumanConfigCategory);
+        btn.setAttribute('aria-selected', cat.id === activeHumanConfigCategory ? 'true' : 'false');
+        btn.textContent = cat.label;
+        btn.addEventListener('click', () => {
+          activeHumanConfigCategory = cat.id;
+          renderHumanConfig();
+        });
+        return btn;
+      }),
+    );
+  }
+
+  const groups = human.looks.filter((g) => g.category === activeHumanConfigCategory &&
+    (g.id!=='cuffDesign' || currentHumanLookMap(human).knitPattern==='thigh'));
+  const updateValue = (group: HumanLookGroup, value: string, labelText?: string) => {
+    activeHumanLooks = {
+      ...activeHumanLooks,
+      [human.id]: { ...(activeHumanLooks[human.id] ?? {}), [group.id]: value,
+        ...(group.id==='hosiery'?{tears:'[]'}:{}),
+        ...(['hosiery','knitPattern'].includes(group.id)?{cuffHeights:''}:{}),
+        ...(group.id==='knitPattern' && currentHumanLookMap(human).hosiery==='none'?{hosiery:'on'}:{}),
+        ...(group.id.startsWith('rain') && group.kind==='slider'?{raindrops:'on'}:{}) },
+    };
+    saveHumanLooks();
+    broadcastHumanLooks(human);
+    if (hint) hint.textContent = `已实时应用：${group.label} · ${labelText ?? value}`;
+  };
+
+  container.replaceChildren(
+    ...groups.map((group) => {
+      const row = document.createElement('div');
+      row.className = `human-config-row human-config-row-${group.kind}`;
+      row.dataset.lookGroup = group.id;
+
+      const label = document.createElement('span');
+      label.className = 'human-config-label';
+      label.textContent = group.id === 'stageBg' ? '放大预览背景' : group.label;
+
+      const selected = humanLookOption(human, group);
+
+      if (group.kind === 'slider') {
+        const sliderWrap = document.createElement('div');
+        sliderWrap.className = 'config-slider-wrap';
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'config-slider';
+        input.min = String(group.min ?? 0);
+        input.max = String(group.max ?? 100);
+        input.step = String(group.step ?? 1);
+        input.value = selected;
+        const valSpan = document.createElement('span');
+        valSpan.className = 'config-slider-val';
+        valSpan.textContent = `${selected}${group.unit ?? ''}`;
+        input.addEventListener('input', () => {
+          valSpan.textContent = `${input.value}${group.unit ?? ''}`;
+          if(group.id.startsWith('rain')){
+            const check = container.querySelector<HTMLInputElement>('[data-look-group=raindrops] input');
+            if(check && !check.checked) check.click();
+          }
+          updateValue(group, input.value, `${input.value}${group.unit ?? ''}`);
+        });
+        sliderWrap.append(input, valSpan);
+        row.append(label, sliderWrap);
+        return row;
+      }
+
+      if (group.kind === 'toggle') {
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'config-toggle-wrap';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'switch-input';
+        input.checked = selected === 'on';
+        const stateText = document.createElement('span');
+        stateText.className = 'config-toggle-state';
+        stateText.textContent = input.checked ? '已开启' : '已关闭';
+        input.addEventListener('change', () => {
+          const val = input.checked ? 'on' : 'off';
+          stateText.textContent = input.checked ? '已开启' : '已关闭';
+          updateValue(group, val, input.checked ? '开启' : '关闭');
+        });
+        toggleLabel.append(stateText, input);
+        row.append(label, toggleLabel);
+        return row;
+      }
+
+      const options = document.createElement('div');
+      options.className = 'human-config-options';
+      for (const option of group.options ?? []) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'human-config-option';
+        button.dataset.lookOption = option.id;
+        button.classList.toggle('active', option.id === selected);
+        button.setAttribute('aria-pressed', option.id === selected ? 'true' : 'false');
+        if (option.swatch) {
+          const dot = document.createElement('i');
+          dot.className = 'option-swatch';
+          dot.style.backgroundColor = option.swatch;
+          button.append(dot);
+        }
+        button.append(document.createTextNode(option.label));
+        button.addEventListener('click', () => {
+          if (group.id === 'hosieryPreset') {
+            const p = HOSIERY_PRESET_BY_ID[option.id];
+            if (!p) return;
+            // Picking an upstream style also writes the fine-tune controls to
+            // the palette's own values (pattern, cuff design, density, gloss).
+            activeHumanLooks = {
+              ...activeHumanLooks,
+              [human.id]: {
+                ...(activeHumanLooks[human.id] ?? {}),
+                hosieryPreset: p.id,
+                hosiery: 'on',
+                knitPattern: HOSIERY_PATTERN_NAMES[p.pattern],
+                cuffDesign: HOSIERY_DESIGN_NAMES[p.design],
+                hosieryDenier: String(denierForDensity(p.density)),
+                hosieryGloss: String(glossPctForGloss(p.gloss)),
+                tears: '[]',
+                cuffHeights: '',
+              },
+            };
+            saveHumanLooks();
+            broadcastHumanLooks(human);
+            if (hint) hint.textContent = `已实时应用：${group.label} · ${p.title}`;
+            renderHumanConfig();
+            return;
+          }
+          if (group.id === 'hosiery' && selected === option.id) {
+            const off = option.id === 'on';
+            updateValue(group, off ? 'none' : 'on', off ? '素肌' : '穿着');
+          } else updateValue(group, option.id, option.label);
+          renderHumanConfig();
+        });
+        options.append(button);
+      }
+      row.append(label, options);
+      return row;
+    }),
+  );
+
+  syncStageEnvironmentVisuals(currentHumanLookMap(human));
+  if(activeHumanConfigCategory==='hosiery'){
+    const info = document.createElement('p');
+    info.className='hint';
+    info.textContent='拖动袜口调整单侧高度。拖动袜面产生破损，⌘ / Ctrl Z 撤销。再次选择当前款式可脱下。';
+    container.append(info);
+    if(currentHumanLookMap().cuffHeights){
+      const reset=document.createElement('button');
+      reset.className='config-cat-tab';
+      reset.textContent='恢复袜口';
+      reset.onclick=()=>applyCuff('');
+      container.append(reset);
+    }
+    if(tearsOf(currentHumanLookMap().tears).length){
+      const fix=document.createElement('button');
+      fix.className='config-cat-tab';
+      fix.textContent='修复全部破损';
+      fix.onclick=()=>applyDamage('[]');
+      container.append(fix);
+    }
+  }
+  if (hint && !hint.textContent) {
+    hint.textContent = '全部配置实时生效，并同步到桌面伙伴';
+  }
+}
+
+/**
+ * Keep the 3D preview stages in sync with the active human companion. Stages that are not
+ * currently on screen (other page, hidden tab, cat form) are skipped so we never spin up a
+ * WebGL context or download a model nobody can see.
+ */
+function applyCuff(cuffHeights:string){
+  const human=currentHuman();
+  activeHumanLooks[human.id]={...activeHumanLooks[human.id],cuffHeights};
+  saveHumanLooks();
+  broadcastHumanLooks(human);
+  renderHumanConfig();
+}
+function applyDamage(tears:string){
+  const human=currentHuman();
+  activeHumanLooks[human.id]={...activeHumanLooks[human.id],tears};
+  saveHumanLooks();
+  broadcastHumanLooks(human);
+  renderHumanConfig();
+  notify(tearsOf(tears).length?'袜面破损 · ⌘ / Ctrl Z 撤销':'袜面已修复');
+}
+
+function undoDamage(){
+  const marks=tearsOf(currentHumanLookMap().tears);
+  if(marks.length) applyDamage(JSON.stringify(marks.slice(0,-1)));
+}
+
+function pickOutfit(target: LookTarget | 'outfit' | 'lining') {
+  const human = currentHuman();
+  if(target==='palette') target = human.looks.some(g=>g.id==='outfit')?'outfit':
+    human.looks.some(g=>g.id==='lining')?'lining':'palette';
+  if (target === 'greet' || (target === 'hair' && !human.looks.some(g=>g.id==='hair'))) {
+
+    return;
+  }
+  const group = human.looks.find(g=>g.id===target);
+  if (!group?.options) return;
+  const current = humanLookOption(human,group);
+  const next = group.options[(group.options.findIndex(o=>o.id===current)+1)%group.options.length];
+  activeHumanLooks[human.id] = {...activeHumanLooks[human.id], [target]:next.id,...(target==='hosiery'?{tears:'[]',cuffHeights:''}:{})};
+  saveHumanLooks();
+  broadcastHumanLooks(human);
+  activeHumanConfigCategory = group.category;
+  renderHumanConfig();
+  notify(target==='shoes' ? next.label : group.label+' · '+next.label);
+}
+
+function syncHumanPreviews() {
+  const slots: Array<{ id: string; sway: boolean; initialFocus: 'full' | 'upper' | 'legs' }> = [
+    { id: 'home-portrait-stage', sway: true, initialFocus: 'full' },
+    { id: 'lightbox-human-stage', sway: true, initialFocus: 'full' },
+  ];
+  const looks = currentHumanLookMap();
+  for (const slot of slots) {
+    const host = document.getElementById(slot.id);
+    if (!host || host.getClientRects().length === 0) continue;
+    let preview = humanPreviews.get(slot.id);
+    if (!preview) {
+      preview = new HumanPreview(host, {
+        interactive: true,
+        sway: slot.sway,
+        gaze: true,
+        initialFocus: slot.initialFocus,
+        onPick: pickOutfit,
+        onDamage: applyDamage,
+        onCuff: applyCuff,
+        onStatus(status) {
+          if (status === 'error') notify('模型加载失败，请检查本地资源');
+          if (slot.id !== 'home-portrait-stage' || status !== 'loading') return;
+          document.querySelectorAll<HTMLElement>('[data-stage-focus]').forEach(b =>
+            b.classList.toggle('active', b.dataset.stageFocus === 'full'));
+        },
+      });
+      humanPreviews.set(slot.id, preview);
+    }
+    preview.show(activeHumanModel, looks);
+  }
+}
+
+function renderHumanPanel() {
+  const human = currentHuman();
+  const selectHint = document.getElementById('human-select-hint');
+  if (selectHint) {
+    selectHint.textContent = `当前小伙伴：${human.name} · ${human.title} —— ${human.tagline}`;
+  }
+  const configNote = document.getElementById('human-config-note');
+  if (configNote) configNote.textContent = `${human.name} · 实时预览`;
+  renderHumanConfig();
+}
+
+function renderHumanActionGrid() {
+  const human = currentHuman();
+  const title = document.getElementById('play-human-title');
+  const sub = document.getElementById('play-human-sub');
+  if (title) {
+    const span = title.querySelector(':scope > span');
+    const text = `和${human.name}互动`;
+    if (span) span.textContent = text;
+    else title.textContent = text;
+  }
+  if (sub) sub.textContent = '预览与桌面实时同步';
+
+  const result = document.getElementById('play-human-result');
+
+  const motionGrid = document.getElementById('human-motion-grid');
+  if (motionGrid) {
+    motionGrid.replaceChildren(
+      ...HUMAN_ACTIONS.filter(a=>a.id==='entrance'||a.id==='squat'||a.id.startsWith('dance-')).map(action=>{
+        const chip=document.createElement('button');
+        chip.type='button';
+        chip.className='action-chip';
+        chip.dataset.stageAction=action.id;
+        chip.textContent=action.label;
+        chip.title=action.label+' · '+(action.durationMs/1000).toFixed(1)+' 秒';
+        chip.addEventListener('click',()=>{
+          humanPreviews.get('home-portrait-stage')?.playAction(action.id);
+          void invoke('play_action',{id:action.id}).catch(()=>{});
+          if(result)result.textContent=human.name+' · '+chip.title;
+        });
+        return chip;
+      }),
+      ...ABSTRACT_ACTIONS.map((act) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'action-chip';
+        chip.title = act.description;
+        chip.textContent = act.label;
+        chip.addEventListener('click', () => {
+          const resp = resolveCompanionAction('human', act.id, human.id);
+          void invoke('play_action', { id: act.id }).catch(() => {});
+          humanPreviews.get('home-portrait-stage')?.playAction(resp.clip);
+          humanPreviews.get('home-portrait-stage')?.playExpression(resp.expression, resp.expressionMs);
+          if (result) result.textContent = resp.line ?? `${human.name}正在回应：${act.label}`;
+        });
+        return chip;
+      }),
+    );
+  }
+
+  const exprGrid = document.getElementById('human-expression-grid');
+  if (exprGrid) {
+    exprGrid.replaceChildren(
+      ...HUMAN_EXPRESSIONS.map((expr) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'action-chip';
+        chip.textContent = expr;
+        chip.addEventListener('click', () => {
+          void invoke('play_expression', { name: expr, holdMs: 3600 }).catch(() => {});
+          humanPreviews.get('home-portrait-stage')?.playExpression(expr, 3600);
+          if (result) result.textContent = `${human.name}换上了「${expr}」表情`;
+        });
+        return chip;
+      }),
+    );
+  }
+
+  const grid = document.getElementById('human-action-grid');
+  if (!grid) return;
+  grid.replaceChildren(
+    ...human.lines.map((line) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'action-chip';
+      chip.textContent = line;
+      chip.addEventListener('click', () => {
+        void invoke('say', { text: line });
+        humanPreviews.get('home-portrait-stage')?.playAction('nod');
+        if (result) result.textContent = `已经说了：${line}`;
+      });
+      return chip;
+    }),
+  );
+}
+
+function renderCompanionForm() {
+
+  const catContent = document.getElementById('play-cat-content');
+  const humanContent = document.getElementById('play-human-content');
+  if (catContent) catContent.hidden = companionForm !== 'cat';
+  if (humanContent) humanContent.hidden = companionForm !== 'human';
+  applyFormTheme();
+  renderBrand();
+  renderHomeHero();
+  renderHomeModelSwitcher();
+  renderAppearanceTabs();
+  renderHumanPanel();
+  renderHumanActionGrid();
+  syncHumanPreviews();
 }
 
 function renderPerception(snapshot: PerceptionSnapshot) {
   const stateEl = document.getElementById('home-cat-state');
-  if (stateEl) {
-    const label = snapshot.petState ? (PET_STATE_LABELS[snapshot.petState] ?? snapshot.petState) : '还没收到状态';
-    stateEl.textContent = `现在，${label}`;
+  if (!stateEl) return;
+  const raw = snapshot.petState;
+  if (companionForm === 'human') {
+    const label = raw ? (HUMAN_STATE_LABELS[raw] ?? raw) : '还没收到状态';
+    stateEl.textContent = raw ? `现在，${currentHuman().name}${label}` : `现在，${label}`;
+    return;
   }
+  const label = raw ? (PET_STATE_LABELS[raw] ?? raw) : '还没收到状态';
+  stateEl.textContent = `现在，${label}`;
 }
 
 /** 首页 polls the same snapshot GET /perception serves, over `invoke` instead of HTTP -
@@ -1037,7 +1741,7 @@ async function renderBridgeInfo(): Promise<void> {
   if (mcpBadge) mcpBadge.textContent = `${MCP_TOOLS.length} 个工具`;
   if (mcpDetail) {
     mcpDetail.textContent =
-      '支持 MCP 的 agent（Claude Code、Codex 等）可以用下面这些工具驱动猫。' +
+      '支持 MCP 的 agent（Claude Code、Codex 等）可以用下面这些工具驱动桌面伙伴。' +
       '它由 agent 自己启动，所以这里看不到它是否在运行；下面「已登记的 agent」里出现名字，就说明已经接上了。';
   }
 
@@ -1379,14 +2083,14 @@ async function initAgentPermissions(): Promise<void> {
       // Only acknowledge the snapshot the user can see. A background window or another page
       // must not silently consume reminders; the revision also protects arrivals during fetch.
       if (receipts.length && document.hasFocus() && !document.hidden
-          && document.getElementById('page-home')?.classList.contains('active')) {
+          && document.getElementById('page-journal')?.classList.contains('active')) {
         await invoke('acknowledge_activity', { receipts });
       }
       if (fieldsLabel) fieldsLabel.textContent = data.settingsFields.join(' / ');
       if (logNote) {
         logNote.textContent =
           `最近 ${data.log.length} 条（最多留 200），内存里，重启清空。只记要了什么字段和结果，不记内容——`
-          + `你写给猫的话、猫记住的事，都不在这里。设置写入限速：每 ${Math.round(data.writeWindowMs / 1000)} 秒 ${data.writeLimit} 次。`;
+          + `你写给伙伴的话、伙伴记住的事，都不在这里。设置写入限速：每 ${Math.round(data.writeWindowMs / 1000)} 秒 ${data.writeLimit} 次。`;
       }
     } catch (error) {
       console.error('[lingxi-management] get_agent_activity failed', error);
@@ -1577,7 +2281,7 @@ async function initCodexAdapter(): Promise<void> {
           : !skillReady
             ? '下一步：点击「接入 skill」，然后重启 Codex。'
             : !installed
-              ? '下一步：接入回合通知，让猫自动知道 Codex 何时结束回复。'
+              ? '下一步：接入回合通知，让伙伴自动知道 Codex 何时结束回复。'
               : '已可使用：skill 负责理解任务，通知负责自动报回合结束；MCP 按需添加。';
     }
     if (badge) {
@@ -1730,30 +2434,73 @@ async function initClaudeAdapter() {
 }
 
 async function main() {
+  mountIcons();
   setupNav();
+  catPreview = setupCatPreview();
   setupHomeHero();
+  document.getElementById('scene-undo')!.onclick=undoDamage;
+  document.addEventListener('keydown',e=>{
+    if(companionForm!=='human' || !(e.metaKey||e.ctrlKey) || e.key.toLowerCase()!=='z' ||
+      e.shiftKey || (e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]')) ||
+      !tearsOf(currentHumanLookMap().tears).length) return;
+    e.preventDefault();
+    undoDamage();
+  });
+  void listen<{model:string;looks:Record<string,string>}>('set-human-looks',({payload:{model,looks}})=>{
+    if(model===currentHuman().id && Object.entries(looks).every(([k,v])=>currentHumanLookMap()[k]===v)) return;
+    activeHumanLooks[model]={...activeHumanLooks[model],...looks};
+    saveHumanLooks();
+    if(companionForm!=='human'||model!==currentHuman().id) return;
+    updateSceneTools();
+    syncHumanPreviews();
+    renderHumanConfig();
+  }).catch(()=>{});
+  document.getElementById('scene-shoes')!.onclick = () => pickOutfit('shoes');
+  document.getElementById('scene-reset')!.onclick = () => document.getElementById('stage-reset-view')!.click();
   setupAccordion();
+  renderPlayPage();
+  setupAppearanceTabs();
+  window.addEventListener('lingxi-page-change', () => syncHumanPreviews());
+  renderKittenModelOptions(activeKittenModel);
+  renderKittenCoatCards(activeKittenCoat);
+  renderCameraOptions('game');
+  renderToyOptions();
+  renderCompanionForm();
 
   const version = document.getElementById('app-version');
-  if (version) version.textContent = `灵犀 v${await getVersion()}`;
-  const status = await invoke<Status>('get_status');
+  if (version) {
+    const v = await getVersion().catch(() => null);
+    if (v) version.textContent = `灵犀 v${v}`;
+  }
+  const status = await invoke<Status>('get_status').catch(() => null);
+  if (!status) {
+    document.getElementById('kitten-model-hint')!.textContent = '3D 实时';
+    return;
+  }
+  setCompanionForm(status.form);
+  setHumanModel(status.humanModel);
+  if (status.humanLooks && typeof status.humanLooks === 'object') {
+    activeHumanLooks = { ...activeHumanLooks, ...status.humanLooks };
+    saveHumanLooks();
+  }
   setActiveSizeButton(status.scale);
   setVisibilityButtonLabel(status.visible);
   setIdentityFields(status.catName, status.catPersonality);
   setTraitSliders(status.personalityTraits);
   setActiveBehaviorPreset(status.behaviorPreset);
-  renderPlayPage();
-  activeSkinId = status.skin;
   activeKittenModel = normalizeKittenModel(status.kittenModel);
   activeKittenCoat = normalizeKittenCoat(status.kittenCoat);
-  void refreshSkinCatalogue().then(() => { if (activeStyle === 'voxel') renderSkinCards(activeSkinId); });
   renderCameraOptions(status.camera);
   kittenAvailability = status.kittenAvailability ?? 'missing-pack';
   void listen<string>('kitten-error', (e) => {
-    const note = document.getElementById('style-hint');
-    if (note) note.textContent = e.payload;
+    notify(e.payload);
+    const hint = document.getElementById('kitten-model-hint');
+    if (hint) hint.textContent = e.payload;
   });
-  renderStyleOptions(status.renderStyle ?? (kittenAvailability === 'available' ? 'kitten' : 'voxel'));
+  renderKittenModelOptions(activeKittenModel);
+  renderKittenCoatCards(activeKittenCoat);
+  renderToyOptions();
+  renderCompanionForm();
 
   for (const selector of SIZE_BUTTON_GROUPS) {
     document.querySelectorAll<HTMLButtonElement>(selector).forEach((btn) => {
@@ -1769,7 +2516,7 @@ async function main() {
   const syncAutoEffects = (enabled: boolean) => {
     autoEffectsToggle.checked = enabled;
     autoEffectsStatus.textContent = enabled
-      ? '已开启：猫咪闲着时会自己偶尔给你小惊喜，Agent 也会挑合适时机。'
+      ? '已开启：闲着时会自己偶尔给你小惊喜，Agent 也会挑合适时机。'
       : '已关闭：不会自动播放特效；手动特效仍可使用。';
   };
   syncAutoEffects(status.autoEffects?.enabled === true);
@@ -1797,7 +2544,7 @@ async function main() {
       inputAvoidanceToggle.checked = state.enabled;
       inputAvoidancePermission.hidden = !state.enabled || state.trusted;
       inputAvoidanceStatus.textContent = !state.enabled ? '已关闭输入区域避让，鼠标避让仍然生效。'
-        : state.trusted ? '已开启，猫咪会自动让开正在输入的区域。'
+        : state.trusted ? '已开启，伙伴会自动让开正在输入的区域。'
         : '需要给「灵犀」辅助功能权限才能检测输入位置；当前仅有鼠标避让。';
     } catch { inputAvoidanceStatus.textContent = '暂时无法读取输入避让状态，请稍后重试。'; }
   }
@@ -1925,31 +2672,28 @@ async function main() {
     setIdentityFields(event.payload.name, event.payload.personality);
   });
   void listen<PersonalityTraits>('set-personality-traits', (event) => setTraitSliders(event.payload));
-  void listen<string>('set-skin', (event) => {
-    activeSkinId = event.payload;
-    if (activeStyle === 'voxel') renderSkinCards(event.payload);
-  });
   void listen<string>('set-kitten-model', (event) => renderKittenModelOptions(event.payload));
+  void listen<string>('set-form', (event) => {
+    setCompanionForm(event.payload);
+    renderCompanionForm();
+  });
+  void listen<string>('set-human-model', (event) => {
+    setHumanModel(event.payload);
+    renderCompanionForm();
+  });
   void listen<{ model: string; loading: boolean }>('kitten-model-loading', (event) => {
     loadingKittenModel = event.payload.loading ? normalizeKittenModel(event.payload.model) : null;
     renderKittenModelOptions(event.payload.model || activeKittenModel);
   });
   void listen<string>('set-kitten-coat', (event) => {
     activeKittenCoat = normalizeKittenCoat(event.payload);
-    if (activeStyle === 'kitten') renderKittenCoatCards(activeKittenCoat);
-  });
-  // A reload can add themes, so the card list has to be rebuilt after one - otherwise the user
-  // reloads, is told it worked, and still sees no new card.
-  void listen('custom-assets-reloaded', () => {
-    void refreshSkinCatalogue().then(() => renderSkinCards(activeSkinId));
+    renderKittenCoatCards(activeKittenCoat);
   });
   void listen<string>('set-camera', (event) => renderCameraOptions(event.payload));
-  void listen<string>('set-render-style', (event) => renderStyleOptions(event.payload));
   void listen<{ preset: BehaviorPreset; avoidRadius: number }>('set-behavior-preset', (event) =>
     setActiveBehaviorPreset(event.payload.preset),
   );
 
-  mountIcons();
   startPerceptionPolling();
   void initClaudeAdapter();
   void initCodexAdapter();

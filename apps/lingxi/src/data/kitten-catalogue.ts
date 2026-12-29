@@ -1,7 +1,7 @@
 // 绒毛 3D 奶猫专属模型体型与花色目录（与 megyo-wardrobe 1:1 对应）。
 // 与方块猫的 skins.json（杏糖来信等）完全隔离，互不混用。
 
-export type KittenModelId = 'lingxi' | 'a' | 'b' | 'c';
+export type KittenModelId = 'lingxi' | 'a' | 'b' | 'c' | 'e';
 
 export interface KittenModelSpec {
   readonly id: KittenModelId;
@@ -57,7 +57,15 @@ export const KITTEN_MODELS: readonly KittenModelSpec[] = [
     name: '长毛巴厘猫',
     short: '模型 C',
     tag: '长毛原型 C',
-    description: '丝滑飘逸长毛与羽状大尾巴 · 原生海豹重点色',
+    description: '丝滑飘逸长毛与羽状大尾巴 · 升级版海豹重点色毛色与爪毛',
+    defaultCoat: 'original',
+  },
+  {
+    id: 'e',
+    name: '狸花加白猫',
+    short: '模型 E',
+    tag: '新款原型 E',
+    description: 'cat.megyo.jp 最新高精度狸花加白短毛猫 · 柔粉鼻头与灵动修长尾',
     defaultCoat: 'original',
   },
 ] as const;

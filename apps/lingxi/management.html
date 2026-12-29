@@ -1,254 +1,364 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-appearance="light">
   <head>
     <meta charset="UTF-8" />
-    <link rel="stylesheet" href="/src/management.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>灵犀 · 主界面</title>
+    <title>灵犀 · 陪伴空间</title>
+    <link rel="icon" href="./src/assets/app-icon.png" />
     <script type="module" src="/src/management.ts" defer></script>
   </head>
   <body>
-    <div class="shell">
-      <nav class="sidebar">
-        <div class="brand">
-          <img src="./src/assets/app-icon.png" alt="灵犀" class="avatar" />
-          <div class="brand-copy">
-            <h1 id="sidebar-cat-name">灵犀</h1>
-            <p class="subtitle" id="sidebar-status">桌面小猫</p>
-          </div>
+    <div class="studio" data-scene="atelier" data-appearance="light" data-page="home">
+      <header class="scene-bar">
+        <button id="journal" data-icon="bell" class="glass pill-btn" title="陪伴记录与提醒" aria-label="陪伴记录与提醒" aria-pressed="false">
+          <span>动态</span>
+        </button>
+
+        <button id="choose" class="glass pill-btn" aria-expanded="false" aria-controls="roster" title="切换伙伴">
+          <img id="choose-avatar" src="./src/assets/app-icon.png" alt="" draggable="false" />
+          <span id="sidebar-cat-name">灵犀</span>
+          <i data-icon="chevron-down"></i>
+        </button>
+
+        <button id="themes" class="glass pill-btn" data-icon="scene" aria-expanded="false" aria-controls="scenes" title="切换空间主题">
+          <span>空间</span>
+        </button>
+      </header>
+
+      <div id="showcase">
+        <div id="home-portrait-stage" class="human-stage" data-stage-bg="atelier" hidden title="拖动旋转 · 滚轮缩放 · 桌面按住 ⌥ Alt 移动伙伴" aria-label="人物 3D 预览"></div>
+        <div id="pet-expand-preview" role="button" tabindex="0" title="点按轻抚 · 双击放大">
+          <div id="cat-live-loader" class="cat-live-loader" aria-hidden="true"><span></span></div>
+          <img id="home-cat-image" alt="猫咪预览" draggable="false" hidden />
+          <canvas id="cat-live" hidden></canvas>
         </div>
-        <div class="nav-group">
-          <button class="nav-item active" data-page="home" data-icon="house">小窝</button>
-          <button class="nav-item" data-page="play" data-icon="gamepad-2">互动</button>
-          <button class="nav-item" data-page="appearance" data-icon="palette">装扮</button>
-          <button class="nav-item" data-page="personality" data-icon="heart">性格</button>
-          <button class="nav-item" data-page="settings" data-icon="settings">设置</button>
-        </div>
-        <button class="nav-item nav-item-secondary" data-page="agent" data-icon="bot">扩展联动</button>
-        <div class="sidebar-footer">
-          <span id="app-version">灵犀</span>
+        <button class="step glass" id="previous" data-icon="chevron-right" aria-label="上一位伙伴" title="上一位伙伴（←）"></button>
+        <button class="step glass" id="next" data-icon="chevron-right" aria-label="下一位伙伴" title="下一位伙伴（→）"></button>
+      </div>
+
+      <nav class="dock-wrap" aria-label="主导航">
+        <div class="dock glass">
+          <button class="nav-item active" data-page="home" data-icon="house"><span>主页</span></button>
+          <button class="nav-item" data-page="appearance" data-icon="hanger"><span>装扮</span></button>
+          <button class="nav-item" data-page="play" data-icon="smile"><span>互动</span></button>
+          <button class="nav-item" data-page="personality" data-icon="heart"><span>性格</span></button>
+          <button class="nav-item" data-page="settings" data-icon="settings"><span>设置</span></button>
         </div>
       </nav>
 
-      <main>
-        <header class="topbar">
-          <h1 class="page-title" id="page-title">猫咪小窝</h1>
-          <div class="topbar-actions">
-            <div class="topbar-sizes" id="topbar-sizes" role="group" aria-label="猫咪大小">
-              <button data-scale="0.25" title="小 0.25x">小</button>
-              <button data-scale="0.5" title="中 0.5x">中</button>
-              <button data-scale="1" title="大 1x">大</button>
-            </div>
-            <button id="topbar-reset" class="topbar-button">找回猫咪</button>
+      <div id="scene-tools" class="glass" hidden>
+        <button id="scene-shoes" data-icon="footprints" title="切换鞋履"><span>脱鞋</span></button>
+        <button id="scene-undo" data-icon="undo" title="撤销最近一处破损 (⌘Z)" hidden><span>撤销</span></button>
+        <button id="scene-reset" data-icon="rotate-ccw" title="恢复默认镜头"><span>复位</span></button>
+      </div>
+
+      <aside class="popover glass" id="roster" hidden aria-label="切换伙伴">
+        <div class="popover-head">
+          <span class="popover-title">选择伙伴</span>
+          <span class="popover-meta">实时同步桌面</span>
+        </div>
+        <div id="home-style-switcher"></div>
+      </aside>
+
+      <aside class="popover glass" id="scenes" hidden aria-label="空间主题">
+        <div class="popover-head">
+          <span class="popover-title">灵犀空间</span>
+          <span class="popover-meta">光影氛围</span>
+        </div>
+        <div class="scene-grid">
+          <button data-theme="atelier">
+            <span class="scene-thumb"><img src="./src/assets/scenes/atelier.jpg" alt="" /></span>
+            <span class="scene-meta"><strong>晨曦画室</strong><small>暖灰日光</small></span>
+          </button>
+          <button data-theme="mist">
+            <span class="scene-thumb"><img src="./src/assets/scenes/mist.jpg" alt="" /></span>
+            <span class="scene-meta"><strong>云雾青岚</strong><small>湖山晨露</small></span>
+          </button>
+          <button data-theme="dusk">
+            <span class="scene-thumb"><img src="./src/assets/scenes/dusk.jpg" alt="" /></span>
+            <span class="scene-meta"><strong>暮光浮屿</strong><small>霞光水镜</small></span>
+          </button>
+          <button data-theme="night">
+            <span class="scene-thumb"><img src="./src/assets/scenes/night.jpg" alt="" /></span>
+            <span class="scene-meta"><strong>星穹夜境</strong><small>深邃暗色</small></span>
+          </button>
+        </div>
+      </aside>
+
+      <div id="notice" class="glass" role="status" hidden></div>
+
+      <main class="glass" aria-labelledby="page-title" hidden>
+        <header class="sheet-bar">
+          <div class="sheet-heading">
+            <span class="sheet-title-icon" id="sheet-title-icon" aria-hidden="true"></span>
+            <h1 class="page-title" id="page-title">装扮</h1>
           </div>
+          <button id="close-sheet" aria-label="收起面板" data-icon="close"></button>
         </header>
 
-        <!-- 首页 -->
-        <section class="page active" id="page-home">
-          <div class="home-hero" id="home-hero">
-            <div class="home-copy">
-              <p class="home-eyebrow"><span id="home-cat-name">灵犀</span> · 桌边伙伴</p>
-              <h2>你忙你的，<br />我在这里。</h2>
-              <p class="home-state" id="home-cat-state" role="status">正在看一眼…</p>
-              <div class="home-quick-actions">
-                <button id="home-feed" class="home-play-button icon-btn" data-icon="fish" type="button">喂小鱼干</button>
-                <button id="home-play" class="home-action-pill icon-btn" data-icon="feather" type="button">逗猫棒</button>
-                <button id="home-yarn" class="home-action-pill icon-btn" data-icon="yarn" type="button">毛线球</button>
-                <button id="home-cute" class="home-action-pill icon-btn" data-icon="sparkles" type="button">卖个萌</button>
-              </div>
-              <p class="home-play-result" id="home-play-result" aria-live="polite"></p>
+        <!-- 动态与提醒 -->
+        <section class="page" id="page-journal">
+          <section class="panel home-companion-card" id="home-companion-card" aria-label="今日陪伴">
+            <div class="panel-head">
+              <span class="home-bond-badge" id="home-bond-badge">Lv.1 · 初遇小团子</span>
+              <span class="panel-sub">桌面右键可快捷互动</span>
             </div>
-            <img class="home-cat" id="home-cat-image" alt="灵犀坐在窗边的浅木桌上" />
-          </div>
+            <div class="home-companion-metrics">
+              <div class="home-metric"><strong id="metric-days">1</strong><span>相伴天数</span></div>
+              <div class="home-metric"><strong id="metric-minutes">0</strong><span>今日分钟</span></div>
+              <div class="home-metric"><strong id="metric-treats">0</strong><span id="metric-treats-label">鱼干</span></div>
+              <div class="home-metric"><strong id="metric-pets">0</strong><span>贴贴</span></div>
+            </div>
+          </section>
 
-          <div class="home-grid">
-            <section class="panel home-style-card" id="home-style-card" aria-label="猫咪形态">
-              <div class="panel-head">
-                <strong>猫咪形态</strong>
-                <span class="panel-sub" id="home-style-note">3D 奶猫 / 方块猫</span>
-              </div>
-              <div class="home-style-pills" id="home-style-switcher"></div>
-            </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="head-with-icon" data-icon="sparkles"><span id="home-cat-state">快捷互动</span></h2>
+            </div>
+            <div class="home-quick-actions" id="home-quick-actions"></div>
+            <p id="home-play-result" class="hint" role="status"></p>
+          </section>
 
-            <section class="panel home-companion-card" id="home-companion-card" aria-label="今日陪伴">
-              <div class="panel-head">
-                <span class="home-bond-badge" id="home-bond-badge">Lv.1 · 初遇小团子</span>
-                <span class="panel-sub">桌面右键小猫可快捷互动</span>
-              </div>
-              <div class="home-companion-metrics">
-                <div class="home-metric"><strong id="metric-days">1</strong><span>相伴天数</span></div>
-                <div class="home-metric"><strong id="metric-minutes">0</strong><span>今日分钟</span></div>
-                <div class="home-metric"><strong id="metric-treats">0</strong><span>鱼干</span></div>
-                <div class="home-metric"><strong id="metric-pets">0</strong><span>贴贴</span></div>
-              </div>
-            </section>
-          </div>
+          <section class="panel home-reminders" aria-labelledby="home-reminders-heading">
+            <div class="panel-head">
+              <h2 id="home-reminders-heading" class="head-with-icon" data-icon="clock"><span>日程提醒</span></h2>
+              <span class="panel-sub">到点气泡轻提醒</span>
+            </div>
+            <div id="home-reminder-list" class="home-reminder-list" aria-live="polite">
+              <p class="home-empty">暂无提醒</p>
+            </div>
+            <form id="home-reminder-form" class="home-reminder-form">
+              <input id="home-reminder-time" type="time" required aria-label="提醒时间" />
+              <input id="home-reminder-text" type="text" maxlength="140" required placeholder="喝水、伸懒腰或站会…" aria-label="提醒内容" />
+              <label class="home-reminder-daily"><input id="home-reminder-daily" type="checkbox" /> 每天</label>
+              <button type="submit" class="btn-primary btn-sm">添加</button>
+            </form>
+            <p class="home-reminder-result" id="home-reminder-result" aria-live="polite"></p>
+          </section>
 
-          <div class="home-lower">
-            <section class="panel home-reminders" aria-labelledby="home-reminders-heading">
-              <div class="panel-head">
-                <h2 id="home-reminders-heading">贴心提醒</h2>
-                <span class="panel-sub">到点小猫会叫你</span>
-              </div>
-              <div id="home-reminder-list" class="home-reminder-list" aria-live="polite">
-                <p class="home-empty">暂无提醒</p>
-              </div>
-              <form id="home-reminder-form" class="home-reminder-form">
-                <input id="home-reminder-time" type="time" required aria-label="提醒时间" />
-                <input id="home-reminder-text" type="text" maxlength="140" required placeholder="喝水、伸懒腰或日程提醒…" aria-label="提醒内容" />
-                <label class="home-reminder-daily"><input id="home-reminder-daily" type="checkbox" /> 每天</label>
-                <button type="submit" class="btn-primary btn-sm">添加</button>
-              </form>
-              <p class="home-reminder-result" id="home-reminder-result" aria-live="polite"></p>
-            </section>
-
-            <section class="panel home-agent-summary" aria-labelledby="home-agents-heading">
-              <div class="panel-head">
-                <h2 id="home-agents-heading">扩展联动</h2>
-                <span class="panel-sub">可选 · 同步 AI 工具动态</span>
-              </div>
-              <div id="home-agent-summary" class="home-agent-rows" aria-live="polite">
-                <p class="home-empty">读取中…</p>
-              </div>
-            </section>
-          </div>
+          <section class="panel home-agent-summary" aria-labelledby="home-agents-heading">
+            <div class="panel-head">
+              <h2 id="home-agents-heading" class="head-with-icon" data-icon="bot"><span>AI 扩展联动</span></h2>
+              <span class="panel-sub">同步工具任务状态</span>
+            </div>
+            <div id="home-agent-summary" class="home-agent-rows" aria-live="polite">
+              <p class="home-empty">读取中…</p>
+            </div>
+          </section>
         </section>
 
         <!-- 互动 -->
         <section class="page" id="page-play">
-          <div class="panel">
-            <div class="panel-head">
-              <h2>小零食与动作</h2>
-              <span class="panel-sub">点一下立刻让猫咪表演</span>
-            </div>
-            <div class="play-treat-row">
-              <button id="play-feed-treat" class="btn-primary icon-btn" data-icon="fish" type="button">喂小鱼干</button>
-              <button id="play-do-cute" class="btn-soft icon-btn" data-icon="sparkles" type="button">随机卖萌</button>
-            </div>
-            <div class="action-chip-grid" id="quick-actions-grid" aria-label="快捷动作"></div>
+          <div id="play-cat-content">
+            <section class="panel">
+              <div class="panel-head">
+                <h2 class="head-with-icon" data-icon="sparkles"><span>互动动作</span></h2>
+                <span class="panel-sub">轻点即刻回应</span>
+              </div>
+              <div class="play-treat-row">
+                <button id="play-feed-treat" class="btn-primary icon-btn" data-icon="fish" type="button"><span>喂鱼干</span></button>
+                <button id="play-do-cute" class="btn-soft icon-btn" data-icon="sparkles" type="button"><span>卖个萌</span></button>
+              </div>
+              <div class="action-chip-grid" id="quick-actions-grid" aria-label="快捷动作"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 class="head-with-icon" data-icon="feather"><span>桌面玩具</span></h2>
+                <span class="panel-sub" id="toy-style-note">再点收起</span>
+              </div>
+              <div class="option-grid play-options" id="toy-options"></div>
+              <div id="petting-controls" class="inline-banner" hidden>
+                <span>按住左键轻抚头部、背部或肚皮</span>
+                <button id="petting-belly" class="btn-soft btn-xs" type="button">翻肚皮</button>
+              </div>
+              <div class="panel-footer-actions">
+                <button id="clear-toy" class="btn-ghost btn-xs" type="button">收起玩具</button>
+              </div>
+            </section>
+
+            <section class="panel" id="performance-section" hidden>
+              <div class="panel-head">
+                <h2 class="head-with-icon" data-icon="wand"><span>桌面演出</span></h2>
+                <span class="panel-sub">不挡操作</span>
+              </div>
+              <div class="option-grid play-options" id="performance-options"></div>
+              <p class="hint" id="performance-result" aria-live="polite"></p>
+              <div class="panel-footer-actions">
+                <button id="stop-performance" class="btn-ghost btn-xs" type="button">停止演出</button>
+              </div>
+            </section>
           </div>
 
-          <div class="panel">
-            <div class="panel-head">
-              <h2>玩具与撸猫</h2>
-              <span class="panel-sub" id="toy-style-note">点击开启，再点一次收起</span>
-            </div>
-            <div class="option-grid play-options" id="toy-options"></div>
-            <div id="petting-controls" class="inline-banner" hidden>
-              <span>按住左键轻抚头部、身体或翻肚后的肚皮</span>
-              <button id="petting-belly" class="btn-soft btn-sm" type="button">翻个肚皮</button>
-            </div>
-            <div class="panel-footer-actions">
-              <button id="clear-toy" class="btn-ghost" type="button">收起当前玩具</button>
+          <div id="play-human-content" hidden>
+            <div class="play-human-grid">
+              <div class="play-human-controls">
+                <section class="panel">
+                  <div class="panel-head">
+                    <h2 id="play-human-title" class="head-with-icon" data-icon="sparkles"><span>动作与神态</span></h2>
+                    <span class="panel-sub" id="play-human-sub">与桌面实时同步</span>
+                  </div>
+                  <div class="play-treat-row">
+                    <button id="play-human-greet" class="btn-primary icon-btn" data-icon="sparkles" type="button"><span>打个招呼</span></button>
+                    <button id="play-human-line" class="btn-soft icon-btn" data-icon="feather" type="button"><span>随机台词</span></button>
+                  </div>
+                  <div class="play-subhead">实时动作</div>
+                  <div class="action-chip-grid" id="human-motion-grid" aria-label="角色动作"></div>
+                  <div class="play-subhead">情绪表情</div>
+                  <div class="action-chip-grid" id="human-expression-grid" aria-label="角色表情"></div>
+                  <div class="play-subhead">角色台词</div>
+                  <div class="action-chip-grid" id="human-action-grid" aria-label="角色台词"></div>
+                  <p class="home-play-result" id="play-human-result" aria-live="polite"></p>
+                </section>
+              </div>
             </div>
           </div>
 
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>让它说一句</h2>
-              <span class="panel-sub">在猫咪头顶弹出气泡</span>
+              <h2 class="head-with-icon" data-icon="message"><span>桌面气泡</span></h2>
+              <span class="panel-sub" id="say-panel-sub">头顶冒泡</span>
             </div>
             <div class="inline-input-row">
-              <input id="say-input" type="text" maxlength="140" placeholder="比如：该休息一下啦～" aria-label="让它说一句" />
-              <button id="say-button" class="btn-primary" type="button">发送</button>
+              <input id="say-input" type="text" maxlength="140" placeholder="说点什么…" aria-label="让伙伴说一句" />
+              <button id="say-button" class="btn-primary btn-sm" type="button">发送</button>
             </div>
             <p class="hint" id="say-result" aria-live="polite"></p>
-          </div>
-
-          <section class="panel" id="performance-section" hidden>
-            <div class="panel-head">
-              <h2>整屏演出</h2>
-              <span class="panel-sub">不影响正常点击和切窗</span>
-            </div>
-            <div class="option-grid play-options" id="performance-options"></div>
-            <p class="hint" id="performance-result" aria-live="polite"></p>
-            <div class="panel-footer-actions">
-              <button id="stop-performance" class="btn-ghost" type="button">停止当前演出</button>
-            </div>
           </section>
         </section>
 
         <!-- 装扮 -->
         <section class="page" id="page-appearance">
-          <div class="panel">
-            <div class="panel-head">
-              <h2>猫咪大小</h2>
-            </div>
-            <div class="size-options" id="size-options">
-              <button data-scale="0.25">小<span>0.25×</span></button>
-              <button data-scale="0.5">中<span>0.5×</span></button>
-              <button data-scale="1">大<span>1×</span></button>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h2>猫咪形态</h2>
-              <span class="panel-sub" id="style-hint">可随时切换</span>
-            </div>
-            <div class="option-grid two-col" id="style-options"></div>
-          </div>
-
-          <section class="panel" id="kitten-model-section">
-            <div class="panel-head">
-              <h2>3D 体型</h2>
-              <span class="panel-sub" id="kitten-model-hint">切换体型保留当前花色</span>
-            </div>
-            <div class="option-grid" id="kitten-model-options"></div>
-          </section>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h2 id="skin-title">猫咪花色</h2>
-              <span class="panel-sub" id="skin-hint"></span>
-            </div>
-            <div class="coat-tabs" id="kitten-coat-tabs" hidden></div>
-            <div class="skin-options" id="skin-options"></div>
-          </div>
-
-          <section class="panel" id="camera-section">
-            <div class="panel-head">
-              <h2>观察视角</h2>
-              <span class="panel-sub">「自动」会在互动与走动间平滑过渡</span>
-            </div>
-            <div class="option-grid" id="camera-options"></div>
-          </section>
-
-          <details class="advanced-drawer">
-            <summary>高级 · 自定义资源</summary>
-            <div class="drawer-body">
-              <p class="hint">将自定义 JSON 或贴图放入配置目录的 <code>assets/</code> 后点击重新加载。</p>
-              <div class="asset-actions">
-                <button id="open-assets" class="btn-soft" type="button">打开资源目录</button>
-                <button id="install-templates" class="btn-soft" type="button">导出内置模板</button>
-                <button id="reload-assets" class="btn-primary" type="button">重新加载</button>
+          <section class="panel panel-compact">
+            <div class="hall-size-inline">
+              <span class="hall-size-label head-with-icon" data-icon="maximize"><span>桌面尺寸</span></span>
+              <div class="size-options size-options-compact" id="size-options">
+                <button data-scale="0.25">小</button>
+                <button data-scale="0.5" class="active">中</button>
+                <button data-scale="1">大</button>
               </div>
-              <p class="hint" id="asset-status"></p>
             </div>
-          </details>
+          </section>
+
+          <!-- 猫咪配置 -->
+          <div id="appearance-cat-panel" class="appearance-panel">
+            <div class="hero-config-column">
+              <section class="panel" id="kitten-model-section">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="cat"><span>体型</span></h2>
+                  <div class="panel-head-right">
+                    <span class="panel-sub" id="kitten-model-hint">保留毛色</span>
+                    <button class="btn-soft btn-xs icon-btn" data-icon="maximize" id="cat-open-lightbox" type="button"><span>大图</span></button>
+                  </div>
+                </div>
+                <div class="option-grid" id="kitten-model-options"></div>
+              </section>
+
+              <section class="panel" id="camera-section">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
+                  <span class="panel-sub">实时生效</span>
+                </div>
+                <div class="option-grid option-grid-dense" id="camera-options"></div>
+              </section>
+            </div>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 id="skin-title" class="head-with-icon" data-icon="palette"><span>毛色</span></h2>
+                <span class="panel-sub" id="skin-hint"></span>
+              </div>
+              <div class="coat-tabs" id="kitten-coat-tabs" hidden></div>
+              <div class="skin-options" id="skin-options"></div>
+            </section>
+
+            <details class="advanced-drawer">
+              <summary>自定义资源</summary>
+              <div class="drawer-body">
+                <p class="hint">将自定义 JSON 或贴图放入 <code>assets/</code> 后重载生效。</p>
+                <div class="asset-actions">
+                  <button id="open-assets" class="btn-soft btn-xs" type="button">资源目录</button>
+                  <button id="install-templates" class="btn-soft btn-xs" type="button">导出模板</button>
+                  <button id="reload-assets" class="btn-primary btn-xs" type="button">重载</button>
+                </div>
+                <p class="hint" id="asset-status"></p>
+              </div>
+            </details>
+          </div>
+
+          <!-- 人形配置 -->
+          <div id="appearance-human-panel" class="appearance-panel" hidden>
+            <section class="panel">
+              <div class="panel-head">
+                <h2 class="head-with-icon" data-icon="eye"><span>镜头与动作</span></h2>
+                <button class="btn-soft btn-xs icon-btn" data-icon="maximize" id="stage-open-lightbox" type="button"><span>全屏欣赏</span></button>
+              </div>
+              <div class="hero-stage-toolbar">
+                <div class="stage-tool-group" aria-label="构图切换">
+                  <button type="button" class="stage-tool-btn" data-stage-focus="upper">半身</button>
+                  <button type="button" class="stage-tool-btn active" data-stage-focus="full">全身</button>
+                  <button type="button" class="stage-tool-btn" data-stage-focus="legs">局部</button>
+                  <button type="button" class="stage-tool-btn" id="stage-reset-view">复位</button>
+                </div>
+                <div class="stage-tool-group" aria-label="快捷动作">
+                  <button type="button" class="stage-tool-btn" data-stage-action="greet">打招呼</button>
+                  <button type="button" class="stage-tool-btn" data-stage-action="cute">卖萌</button>
+                  <button type="button" class="stage-tool-btn" data-stage-action="happy">开心</button>
+                  <button type="button" class="stage-tool-btn" data-stage-action="affection">害羞</button>
+                  <button type="button" class="stage-tool-btn" id="stage-toggle-pause" title="暂停/继续动作">暂停</button>
+                </div>
+              </div>
+              <p class="hint">横拉袜面可互动，下拉调袜口、双击穿脱；拖空白处旋转，滚轮缩放，桌面按住 ⌥ Alt 拖动位置。</p>
+            </section>
+
+            <div class="hero-config-column">
+              <section class="panel hero-config-panel">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="sliders"><span>形象细节</span></h2>
+                  <span class="panel-sub" id="human-config-note"></span>
+                </div>
+                <div class="config-cat-tabs" id="human-config-tabs" role="tablist" aria-label="配置分类"></div>
+                <div id="human-config" class="hero-config-body"></div>
+                <div class="hero-config-footer">
+                  <p class="hint" id="human-config-hint"></p>
+                  <button type="button" class="btn-ghost btn-xs" id="human-config-reset">恢复默认</button>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
+                  <span class="panel-sub">控制桌面站立俯仰角</span>
+                </div>
+                <div class="option-grid option-grid-dense" id="human-camera-options"></div>
+              </section>
+            </div>
+            <p class="hint" id="human-select-hint"></p>
+          </div>
         </section>
 
         <!-- 性格 -->
         <section class="page" id="page-personality">
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>名字</h2>
+              <h2 class="head-with-icon" data-icon="tag"><span>伙伴昵称</span></h2>
+              <span class="panel-sub">自定义猫咪称呼</span>
             </div>
             <div class="inline-input-row">
-              <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" aria-label="猫咪名字" />
-              <button id="save-identity" class="btn-primary" type="button">保存</button>
+              <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" aria-label="名字" />
+              <button id="save-identity" class="btn-primary btn-sm" type="button">保存</button>
             </div>
             <label class="field" hidden>
               <span>性格备注</span>
               <textarea id="cat-personality-input" maxlength="120" rows="2"></textarea>
             </label>
             <p class="hint" id="identity-saved-hint" hidden>已保存</p>
-          </div>
+          </section>
 
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>性格倾向</h2>
-              <span class="panel-sub">影响走动、玩耍和休息节奏</span>
+              <h2 class="head-with-icon" data-icon="sliders"><span>性格倾向</span></h2>
+              <span class="panel-sub">调节走动、玩耍与小憩节奏</span>
             </div>
             <div class="trait-sliders" id="trait-sliders">
               <label class="trait-slider" data-trait="independence">
@@ -272,11 +382,11 @@
                 <input type="range" min="0" max="100" value="50" />
               </label>
             </div>
-          </div>
+          </section>
 
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>鼠标避让距离</h2>
+              <h2 class="head-with-icon" data-icon="shield"><span>光标避让</span></h2>
               <span class="panel-sub">切换后立即生效</span>
             </div>
             <div class="preset-options" id="behavior-preset-options">
@@ -284,40 +394,42 @@
               <button data-preset="balanced">均衡<span>100px</span></button>
               <button data-preset="lively">活泼<span>150px</span></button>
             </div>
-          </div>
+          </section>
         </section>
 
         <!-- 设置 -->
         <section class="page" id="page-settings">
-          <div class="panel">
+          <button class="nav-item nav-item-secondary" data-page="agent" data-icon="bot"><span>AI 扩展联动</span></button>
+
+          <section class="panel">
             <div class="panel-head">
-              <h2>通用</h2>
+              <h2 class="head-with-icon" data-icon="eye"><span>桌面显示</span></h2>
             </div>
             <div class="action-row">
-              <button id="toggle-visibility" class="btn-soft" type="button">隐藏猫咪</button>
-              <button id="reset-position" class="btn-soft" type="button">重置位置</button>
+              <button id="toggle-visibility" class="btn-soft btn-sm" type="button">隐藏形象</button>
+              <button id="reset-position" class="btn-soft btn-sm" type="button">重置位置</button>
             </div>
             <div data-dev-only hidden class="dev-row">
-              <button id="open-debug" class="btn-ghost" type="button">打开调试台</button>
+              <button id="open-debug" class="btn-ghost btn-sm" type="button">打开调试台</button>
             </div>
-          </div>
+          </section>
 
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>声音与音效</h2>
+              <h2 class="head-with-icon" data-icon="volume-2"><span>声音与语音</span></h2>
             </div>
             <div class="setting-stack">
               <label class="switch-row">
                 <span class="switch-copy">
-                  <strong>朗读猫咪说的话</strong>
-                  <small>常用台词离线播放，其他内容使用语音朗读</small>
+                  <strong>语音朗读</strong>
+                  <small>常用台词离线播报，其余使用语音合成</small>
                 </span>
                 <input id="voice-enabled" type="checkbox" class="switch-input" />
               </label>
               <label class="switch-row">
                 <span class="switch-copy">
-                  <strong>喵叫、呼噜与玩具音效</strong>
-                  <small>本机合成，适用于所有形态</small>
+                  <strong>互动音效</strong>
+                  <small>轻柔本机音效，全伙伴通用</small>
                 </span>
                 <input id="voice-sfx" type="checkbox" class="switch-input" />
               </label>
@@ -328,52 +440,52 @@
               </div>
               <div class="option-grid two-col" id="voice-options"></div>
               <div class="action-row">
-                <button id="voice-preview" class="btn-soft" type="button">试听音色</button>
+                <button id="voice-preview" class="btn-soft btn-sm" type="button">试听音色</button>
               </div>
               <p class="hint" id="voice-status" role="status"></p>
             </div>
-          </div>
+          </section>
 
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>交互与免打扰</h2>
+              <h2 class="head-with-icon" data-icon="shield"><span>专注与免打扰</span></h2>
             </div>
             <div class="setting-stack">
               <label class="switch-row">
                 <span class="switch-copy">
-                  <strong>避开正在输入的区域</strong>
-                  <small>仅检测输入框位置，不读取输入内容</small>
+                  <strong>避开输入区域</strong>
+                  <small>仅感知输入框坐标，不读取输入内容</small>
                 </span>
                 <input id="input-avoidance-enabled" type="checkbox" class="switch-input" />
               </label>
               <p class="hint compact-hint" id="input-avoidance-status" role="status"></p>
-              <button id="input-avoidance-permission" class="btn-soft" type="button" hidden>授权检测输入区域</button>
+              <button id="input-avoidance-permission" class="btn-soft btn-sm" type="button" hidden>前往授权</button>
 
               <hr class="divider" />
 
               <label class="switch-row">
                 <span class="switch-copy">
-                  <strong>偶尔自动播放小惊喜</strong>
-                  <small>间隔至少 10 分钟，关闭后仍可手动触发</small>
+                  <strong>偶发小惊喜</strong>
+                  <small>间隔不少于 10 分钟，关闭后仍可手动触发</small>
                 </span>
                 <input id="auto-effects-enabled" type="checkbox" class="switch-input" />
               </label>
               <p class="hint compact-hint" id="auto-effects-status" role="status"></p>
             </div>
-          </div>
+          </section>
 
           <details class="advanced-drawer">
-            <summary>高级 · 本地接口与 MCP 能力</summary>
+            <summary>本地桥与 MCP 能力</summary>
             <div class="drawer-body">
               <div class="info-strip">
-                <span>MCP 状态：<span class="badge" id="mcp-status-badge">检查中…</span></span>
-                <span>本地桥：<code id="bridge-address">127.0.0.1:47811</code></span>
-                <span>令牌：<span class="badge" id="bridge-auth-badge">检查中…</span></span>
+                <span>MCP <span class="badge" id="mcp-status-badge">检查中…</span></span>
+                <span>桥接 <code id="bridge-address">127.0.0.1:47811</code></span>
+                <span>令牌 <span class="badge" id="bridge-auth-badge">检查中…</span></span>
               </div>
               <p class="hint" id="mcp-status-detail"></p>
               <p class="hint" id="bridge-auth-detail"></p>
               <table class="tool-table">
-                <thead><tr><th>工具</th><th>作用</th><th>风险</th></tr></thead>
+                <thead><tr><th>工具</th><th>用途</th><th>风险</th></tr></thead>
                 <tbody id="mcp-tool-rows"></tbody>
               </table>
               <p class="hint" id="mcp-agents-line"></p>
@@ -381,12 +493,14 @@
           </details>
         </section>
 
+        <footer id="app-version"></footer>
+
         <!-- 扩展联动 -->
         <section class="page" id="page-agent">
-          <div class="panel">
+          <section class="panel">
             <div class="panel-head">
-              <h2>AI 工具联动</h2>
-              <span class="panel-sub">接入后猫咪可响应任务进度与提醒</span>
+              <h2 class="head-with-icon" data-icon="bot"><span>AI 工具联动</span></h2>
+              <span class="panel-sub">实时响应任务进度与提醒</span>
             </div>
 
             <div class="accordion" id="agent-accordion">
@@ -401,11 +515,11 @@
                 <div class="accordion-body">
                   <p class="cat-card-line" id="claude-status-detail">未安装 hooks</p>
                   <div class="accordion-actions">
-                    <button id="claude-connect" class="btn-primary" type="button">一键接入</button>
-                    <button id="claude-disconnect" class="btn-ghost" type="button" hidden>断开</button>
+                    <button id="claude-connect" class="btn-primary btn-sm" type="button">一键接入</button>
+                    <button id="claude-disconnect" class="btn-ghost btn-sm" type="button" hidden>断开</button>
                   </div>
                   <p class="hint" id="claude-connect-result" hidden></p>
-                  <p class="hint">推荐使用插件：<code>claude plugin marketplace add dushaobindoudou/lingxi</code> 后安装 <code>lingxi@lingxi</code>。</p>
+                  <p class="hint">推荐插件：<code>claude plugin marketplace add dushaobindoudou/lingxi</code> 后安装 <code>lingxi@lingxi</code>。</p>
                   <ul class="task-list" id="claude-task-list">
                     <li class="task-list-empty">暂无任务记录</li>
                   </ul>
@@ -424,9 +538,9 @@
                   <p class="cat-card-line"><strong id="codex-next-step">正在检查…</strong> <span id="codex-parts"></span></p>
                   <p class="cat-card-line" id="codex-status-detail"></p>
                   <div class="accordion-actions">
-                    <button id="codex-connect" class="btn-primary" type="button">一键接入</button>
-                    <button id="codex-skill-connect" class="btn-soft" type="button" hidden>仅接入 skill</button>
-                    <button id="codex-disconnect" class="btn-ghost" type="button" hidden>断开</button>
+                    <button id="codex-connect" class="btn-primary btn-sm" type="button">一键接入</button>
+                    <button id="codex-skill-connect" class="btn-soft btn-sm" type="button" hidden>仅接入 skill</button>
+                    <button id="codex-disconnect" class="btn-ghost btn-sm" type="button" hidden>断开</button>
                   </div>
                   <p class="hint" id="codex-connect-result" hidden></p>
                   <div class="conflict-box" id="codex-conflict" hidden>
@@ -455,7 +569,7 @@ LINGXI_AGENT_NAME = "Codex"</pre>
                 <div class="accordion-body">
                   <pre class="code-box">/plugin marketplace add dushaobindoudou/lingxi
 /plugin install lingxi@lingxi</pre>
-                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="workbuddy">查看接入说明</button></div>
+                  <div class="accordion-actions"><button class="btn-soft btn-sm" type="button" data-agent-guide="workbuddy">查看说明</button></div>
                   <p class="hint" data-guide-result hidden></p>
                 </div>
               </div>
@@ -470,7 +584,7 @@ LINGXI_AGENT_NAME = "Codex"</pre>
                 </button>
                 <div class="accordion-body">
                   <pre class="code-box">bash &lt;repo&gt;/integrations/hosts/doubao/install.sh</pre>
-                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="doubao">查看接入说明</button></div>
+                  <div class="accordion-actions"><button class="btn-soft btn-sm" type="button" data-agent-guide="doubao">查看说明</button></div>
                   <p class="hint" data-guide-result hidden></p>
                 </div>
               </div>
@@ -485,7 +599,7 @@ LINGXI_AGENT_NAME = "Codex"</pre>
                 </button>
                 <div class="accordion-body">
                   <pre class="code-box">bash &lt;repo&gt;/integrations/hosts/cursor/install.sh</pre>
-                  <div class="accordion-actions"><button class="btn-soft" type="button" data-agent-guide="cursor">查看接入说明</button></div>
+                  <div class="accordion-actions"><button class="btn-soft btn-sm" type="button" data-agent-guide="cursor">查看说明</button></div>
                   <p class="hint" data-guide-result hidden></p>
                 </div>
               </div>
@@ -512,14 +626,14 @@ LINGXI_AGENT_NAME = "Codex"</pre>
                   </span>
                 </button>
                 <div class="accordion-body">
-                  <p class="hint" id="agy-status-detail">在终端执行 <code>agy plugin install ./integrations/hosts/agy/plugin</code> 安装原生插件（含 14 个 MCP 工具与任务生命周期钩子）。</p>
+                  <p class="hint" id="agy-status-detail">执行 <code>agy plugin install ./integrations/hosts/agy/plugin</code> 安装原生插件。</p>
                 </div>
               </div>
             </div>
-          </div>
+          </section>
 
           <details class="advanced-drawer">
-            <summary>高级 · 权限与调用日志</summary>
+            <summary>权限与调用日志</summary>
             <div class="drawer-body">
               <p class="hint">修改持久化设置（<span id="perm-settings-fields">主题、视角、大小、显示</span>）与提醒需 <code>trusted</code> 权限。</p>
               <table class="tool-table">
@@ -528,7 +642,7 @@ LINGXI_AGENT_NAME = "Codex"</pre>
               </table>
               <p class="hint" id="agent-permission-result" hidden></p>
 
-              <p class="hint" id="agent-log-note">最近 200 条调用记录（仅存内存，重启清空）。</p>
+              <p class="hint" id="agent-log-note">最近 200 条调用记录（仅存内存）。</p>
               <table class="tool-table">
                 <thead><tr><th>时间</th><th>Agent</th><th>接口</th><th>字段</th><th>结果</th></tr></thead>
                 <tbody id="agent-log-rows"></tbody>
@@ -537,6 +651,45 @@ LINGXI_AGENT_NAME = "Codex"</pre>
           </details>
         </section>
       </main>
+    </div>
+
+    <!-- 全屏放大预览灯箱 -->
+    <div class="hero-lightbox" id="hero-lightbox" hidden role="dialog" aria-modal="true" aria-label="角色放大预览">
+      <div class="hero-lightbox-backdrop" id="hero-lightbox-backdrop"></div>
+      <div class="hero-lightbox-dialog glass" id="hero-lightbox-dialog" data-stage-bg="starlight">
+        <header class="hero-lightbox-head">
+          <div class="hero-lightbox-meta">
+            <span class="hero-title-pill" id="lightbox-badge"></span>
+            <h2 id="lightbox-name"></h2>
+            <span class="hero-en" id="lightbox-en"></span>
+          </div>
+          <button type="button" class="hero-lightbox-close" id="hero-lightbox-close" aria-label="关闭放大预览" data-icon="close"></button>
+        </header>
+        <div class="hero-lightbox-body">
+          <div class="human-stage hero-lightbox-stage" id="lightbox-human-stage" role="img" aria-label="全身高清 3D 放大预览"></div>
+          <div class="hero-lightbox-pet" id="lightbox-pet-stage" hidden>
+            <img id="lightbox-pet-img" alt="灵犀奶猫大图预览" />
+            <canvas id="cat-live-large" hidden></canvas>
+          </div>
+        </div>
+        <footer class="hero-lightbox-foot" id="lightbox-human-controls">
+          <div class="stage-tool-group">
+            <button type="button" class="stage-tool-btn active" data-lb-focus="full">全身</button>
+            <button type="button" class="stage-tool-btn" data-lb-focus="upper">半身</button>
+            <button type="button" class="stage-tool-btn" data-lb-focus="legs">局部</button>
+            <button type="button" class="stage-tool-btn" id="lb-reset-view">复位</button>
+          </div>
+          <div class="stage-tool-group">
+            <button type="button" class="stage-tool-btn" data-lb-action="greet">打招呼</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="cute">卖萌</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="happy">开心</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="affection">害羞</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="curious">思考</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="bow">行礼</button>
+            <button type="button" class="stage-tool-btn" data-lb-action="showcase">转身</button>
+          </div>
+        </footer>
+      </div>
     </div>
   </body>
 </html>

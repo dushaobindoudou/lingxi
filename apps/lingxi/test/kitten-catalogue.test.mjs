@@ -14,8 +14,8 @@ import {
 } from '../src/data/kitten-catalogue.ts';
 import { createRendererSwitcher } from '../src/renderer-switcher.ts';
 
-test('kitten catalogue exposes all 4 3D models and 38 coats distinct from voxel skins', () => {
-  assert.deepEqual(KITTEN_MODELS.map((m) => m.id), ['lingxi', 'a', 'b', 'c']);
+test('kitten catalogue exposes all 5 3D models and 38 coats distinct from voxel skins', () => {
+  assert.deepEqual(KITTEN_MODELS.map((m) => m.id), ['lingxi', 'a', 'b', 'c', 'e']);
   assert.equal(KITTEN_COATS.length, 38);
   assert.equal(KITTEN_COAT_GROUPS.length, 7);
 
@@ -32,7 +32,9 @@ test('kitten catalogue exposes all 4 3D models and 38 coats distinct from voxel 
   assert.equal(normalizeKittenCoat('apricot-letter'), DEFAULT_KITTEN_COAT);
   assert.equal(normalizeKittenModel('voxel'), DEFAULT_KITTEN_MODEL);
   assert.equal(normalizeKittenModel('c'), 'c');
-  assert.equal(nextKittenModel('c'), 'lingxi');
+  assert.equal(normalizeKittenModel('e'), 'e');
+  assert.equal(nextKittenModel('c'), 'e');
+  assert.equal(nextKittenModel('e'), 'lingxi');
   assert.equal(nextKittenCoat('33'), 'lingxi');
 });
 

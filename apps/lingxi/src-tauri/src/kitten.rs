@@ -28,6 +28,7 @@ fn normalize_model(raw: Option<&str>) -> &'static str {
         Some("a") => "a",
         Some("b") => "b",
         Some("c") => "c",
+        Some("e") => "e",
         _ => "lingxi",
     }
 }
@@ -36,9 +37,11 @@ fn needed_for_model(name: &str, model: &str) -> bool {
     if name.starts_with("assets/") {
         model == "a"
     } else if name.starts_with("catb/assets/") {
-        model != "a"
+        model == "b" || model == "c" || model == "lingxi"
     } else if name.starts_with("catc/assets/") {
         model == "c"
+    } else if name.starts_with("cate/assets/") {
+        model == "e"
     } else {
         true
     }
@@ -428,15 +431,20 @@ mod tests {
         assert_eq!(normalize_model(Some("a")), "a");
         assert_eq!(normalize_model(Some("b")), "b");
         assert_eq!(normalize_model(Some("c")), "c");
+        assert_eq!(normalize_model(Some("e")), "e");
         assert_eq!(normalize_model(Some("unknown")), "lingxi");
         assert!(needed_for_model("assets/cat.bin", "a"));
         assert!(!needed_for_model("assets/cat.bin", "lingxi"));
+        assert!(!needed_for_model("assets/cat.bin", "e"));
         assert!(needed_for_model("catb/assets/cat.bin", "lingxi"));
         assert!(needed_for_model("catb/assets/cat.bin", "b"));
         assert!(needed_for_model("catb/assets/cat.bin", "c"));
         assert!(!needed_for_model("catb/assets/cat.bin", "a"));
+        assert!(!needed_for_model("catb/assets/cat.bin", "e"));
         assert!(needed_for_model("catc/assets/color.avif", "c"));
         assert!(!needed_for_model("catc/assets/color.avif", "b"));
+        assert!(needed_for_model("cate/assets/cat.bin", "e"));
+        assert!(!needed_for_model("cate/assets/cat.bin", "c"));
         assert!(needed_for_model("breeds.json", "a"));
     }
     #[test]
