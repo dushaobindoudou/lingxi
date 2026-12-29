@@ -1,0 +1,6 @@
+[
+  {"name": "01-hero", "wait": 350},
+  {"name": "02-first", "y": "document.querySelector('#a01').getBoundingClientRect().top + scrollY - 80", "wait": 350},
+  {"name": "03-mid", "y": "document.querySelector('#a04').getBoundingClientRect().top + scrollY - 80", "wait": 350},
+  {"name": "04-receipt", "y": "document.querySelector('#receipt').getBoundingClientRect().top + scrollY - 80", "wait": 350}
+]

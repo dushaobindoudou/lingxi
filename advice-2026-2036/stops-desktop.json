@@ -1,0 +1,7 @@
+[
+  {"name": "01-hero", "wait": 350},
+  {"name": "02-first", "y": "document.querySelector('#a01').getBoundingClientRect().top + scrollY - 90", "wait": 350},
+  {"name": "03-mid", "y": "document.querySelector('#a04').getBoundingClientRect().top + scrollY - 90", "wait": 350},
+  {"name": "04-halfway", "y": "document.querySelector('.halfway').getBoundingClientRect().top + scrollY - 180", "wait": 350},
+  {"name": "05-receipt", "y": "document.querySelector('#receipt').getBoundingClientRect().top + scrollY - 110", "wait": 350}
+]

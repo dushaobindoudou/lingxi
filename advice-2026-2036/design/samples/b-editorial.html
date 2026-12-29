@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B｜纯阅读的宣言 — 小样</title>
+<style>
+:root{
+  --paper:#f3f2ed; --ink:#1b1b19; --muted:#6b6b64; --line:#cfcdc4;
+  --accent:#2f6a4f;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --serif:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",serif;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;overflow-x:clip}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--serif);overflow-x:clip;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1320px;margin:0 auto;padding:0 clamp(24px,5vw,80px)}
+h1,h2,p{margin:0}
+h1{font-weight:500;text-wrap:balance}
+a{color:inherit}
+
+/* hero: 一句条件句就是主视觉 */
+.hero{min-height:100vh;display:flex;flex-direction:column;justify-content:space-between;
+  padding:clamp(56px,9vh,110px) 0 clamp(48px,8vh,90px)}
+.hero .statement{font-size:clamp(38px,5.4vw,86px);line-height:1.32;letter-spacing:-.015em;
+  max-width:19em;text-wrap:balance}
+.hero .statement b{font-weight:500;color:var(--accent)}
+.hero .foot{display:grid;grid-template-columns:1fr auto;gap:40px;align-items:end;
+  border-top:1px solid var(--ink);padding-top:22px}
+.hero h1{font-size:clamp(20px,2vw,28px);letter-spacing:.01em}
+.hero .note{font-family:var(--mono);font-size:11.5px;line-height:1.9;color:var(--muted);text-align:right}
+.hero .down{font-family:var(--mono);font-size:12px;text-decoration:none;color:var(--muted);
+  border-bottom:1px solid var(--muted);padding-bottom:3px}
+.hero .down:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+
+/* 阅读段：大空 → 密 → 空 */
+.chapter{padding:clamp(120px,20vh,230px) 0;border-top:1px solid var(--line);
+  display:grid;grid-template-columns:88px minmax(0,1fr);gap:clamp(20px,4vw,60px)}
+.chapter .idx{font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:.9em}
+.chapter .main{max-width:22em}
+.chapter h2{font-size:clamp(15px,1.15vw,17px);font-family:var(--mono);font-weight:400;
+  letter-spacing:.02em;color:var(--muted);margin-bottom:clamp(30px,5vw,58px);text-wrap:balance}
+.chapter .cond{font-size:clamp(30px,3.8vw,58px);line-height:1.45;letter-spacing:-.012em;
+  text-wrap:balance}
+.chapter .cond i{font-style:normal;color:var(--accent)}
+.chapter .act{font-family:var(--sans);font-size:clamp(16px,1.2vw,18px);line-height:1.95;
+  color:#3c3c37;margin-top:clamp(38px,5vw,72px);margin-left:clamp(0px,10vw,150px);
+  max-width:30em;text-wrap:pretty}
+.chapter .src{font-family:var(--mono);font-size:11px;line-height:1.8;color:var(--muted);
+  margin-top:clamp(40px,6vw,76px);margin-left:clamp(0px,10vw,150px);max-width:44em;
+  border-top:1px solid var(--line);padding-top:12px}
+
+.pause{height:34vh;border-top:1px solid var(--line);display:flex;align-items:center;
+  font-family:var(--mono);font-size:11px;color:var(--muted)}
+
+@media (max-width:860px){
+  .hero{min-height:88vh}
+  .hero .statement{font-size:clamp(32px,9vw,52px)}
+  .hero .foot{grid-template-columns:1fr;gap:16px;align-items:start}
+  .hero .note{text-align:left}
+  .chapter{grid-template-columns:1fr;padding:clamp(80px,14vh,140px) 0;gap:18px}
+  .chapter .cond{font-size:clamp(28px,7.5vw,42px)}
+  .chapter .act,.chapter .src{margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <p class="statement">如果你交出去的东西，<b>别人用几句话就能得到差不多的版本</b>——那这十年里，该换的不是工具。</p>
+    <div class="foot">
+      <h1>未来十年，不写预测。<br>八条写在条件句里的建议 · 2026—2036</h1>
+      <div>
+        <p class="note">预测会过期，条件不会。<br>这份备忘只有「如果」和「就」。</p>
+      </div>
+      <a class="down" href="#c01">往下读 ↓</a>
+    </div>
+  </header>
+
+  <section class="chapter" id="c01">
+    <div class="idx">01 / 08</div>
+    <div class="main">
+      <h2>别把能被一段提示词复现的产出，当作护城河</h2>
+      <p class="cond">你交出去的东西，<i>别人用几句话就能得到差不多的版本。</i></p>
+      <p class="act">把工时挪到定问题、验结果、担责任这三件上；留一份能被人追问的过程记录。</p>
+      <p class="src">依据：世界经济论坛《2025 年未来就业报告》—— AI 与信息处理是被最多雇主点名的变革技术，文书与行政类岗位预计缩减最多，分析思维仍是核心技能。</p>
+    </div>
+  </section>
+
+  <div class="pause">（空）</div>
+
+  <section class="chapter" id="c02">
+    <div class="idx">02 / 08</div>
+    <div class="main">
+      <h2>每两年重排一次技能，别等岗位先动</h2>
+      <p class="cond">岗位描述三年没变，<i>同行招聘的要求变了。</i></p>
+      <p class="act">列三项正在贬值的、两项正在升值的，挑一项在真实工作里用一次，留下产物。</p>
+      <p class="src">依据：世界经济论坛《2025 年未来就业报告》预计，2025—2030 年间劳动者现有核心技能中约 39% 会变化或过时。</p>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

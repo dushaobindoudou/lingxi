@@ -1,0 +1,38 @@
+
+字体
+  ok   body font-size             17px
+  ok   h1 / body                  6.10×
+  ok   distinct sizes             103.68 / 44 / 34 / 30 / 17 / 11.5
+  ok   font families              PingFang SC / Songti SC / ui-monospace
+  FAIL chars per line             72 (CJK, 974px @17px)
+       → 英文 45–75，中文 22–38（±2 字为估算余量）
+
+留白
+  ok   off-grid spacing           rowGap:10×(n=16), columnGap:10×(n=16), marginTop:30×(n=9), paddingBottom:126×(n=8), paddingTop:10×(n=8), paddingBottom:10×(n=8)
+  ok   scene gaps                 64 / 133
+
+颜色
+  ok   distinct colors            7
+  ok   saturated colors           rgb(47,106,79)
+  ok   contrast failures          none
+
+动效
+  ok   durations                  0.18s 0.2s 0.16s
+  ok   easings                    none
+  ok   looping animations         0
+
+层级
+  ok   elements in first viewport 29
+  ok   largest clickable          9779px²
+  ok   heading levels             ok
+
+响应式
+  ok   horizontal overflow        1440 vs 1440
+
+微交互
+  ok   :hover rules               5
+  ok   hover gated by pointer     4 media block(s)
+  ok   outline reset on focus     0
+  ok   :focus-visible rules       2
+
+21 项，1 项不合格

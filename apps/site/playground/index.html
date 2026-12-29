@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lingxi Showcase — Real WebGPU 3D Cat in Action</title>
+    <meta name="description" content="Watch Lingxi's real WebGPU 3D longhair calico cat walk, turn 360°, groom, bat a 3D yarn ball, react to Claude Code & Antigravity, and cycle through 4 breeds & 38 coats." />
+    <meta name="theme-color" content="#f3ebdf" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:title" content="Lingxi 2.0 Showcase — Real WebGPU 3D Desktop Cat" />
+    <meta property="og:description" content="4 WebGPU 3D fur breeds, 38 coats, 61 actions, and 14 MCP tools for Claude Code, Codex, Cursor & Antigravity." />
+    <meta property="og:image" content="https://lingxi.vyagent.com/video/lingxi-showcase-poster.jpg" />
+    <script>
+      (function () {
+        var q = new URLSearchParams(location.search).get('lang'), s = null;
+        try { s = localStorage.getItem('lingxi-lang'); } catch (e) {}
+        var l = q === 'zh' || q === 'en' ? q : s === 'zh' || s === 'en' ? s : /^zh/i.test(navigator.language) ? 'zh' : 'en';
+        if (l === 'zh') { document.documentElement.lang = 'zh-CN'; }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/playground.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="sc-nav">
+      <div class="sc-nav-inner">
+        <div class="sc-left">
+          <a class="sc-back" href="/" data-sc-i18n="back">← Lingxi</a>
+          <span class="sc-sep" aria-hidden="true">/</span>
+          <span class="sc-crumb" data-sc-i18n="crumb">Playground · Showcase</span>
+        </div>
+        <div class="sc-right">
+          <div class="lang" role="group" aria-label="Language">
+            <button type="button" data-lang="en" aria-pressed="true">EN</button>
+            <button type="button" data-lang="zh" aria-pressed="false">中文</button>
+          </div>
+          <a class="sc-btn sc-btn-small" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-download data-sc-i18n="download">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="sc-main">
+      <section class="sc-hero">
+        <p class="sc-eyebrow" data-sc-i18n="eyebrow">CAPTURED LIVE FROM LINGXI 2.0 · WEBGPU 3D FUR ENGINE</p>
+        <h1 class="sc-title" data-sc-i18n="title">Every whisker, step, and <em>coat.</em></h1>
+        <p class="sc-sub" data-sc-i18n="sub">Recorded straight from our running WebGPU 3D longhair calico cat across a live multi-agent desktop — followed by a studio tour of all 4 realistic breeds &amp; 38 coats.</p>
+      </section>
+
+      <!-- Cinema 16:9 Showcase Frame -->
+      <section class="sc-cinema" aria-label="Showcase video">
+        <div class="sc-player-shell" id="sc-player-shell">
+          <iframe
+            class="sc-iframe"
+            src="https://www.youtube-nocookie.com/embed/hS7ua3zkzM8?rel=0&modestbranding=1"
+            title="Lingxi 2.0 Showcase"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+          ></iframe>
+        </div>
+
+        <!-- Interactive Chapter Pills -->
+        <div class="sc-chapters" role="group" aria-label="Video chapters">
+          <button type="button" class="sc-chap is-active" data-seek="0"><b>0:00</b><span data-sc-i18n="ch1">Calico Reveal</span></button>
+          <button type="button" class="sc-chap" data-seek="3.8"><b>0:04</b><span data-sc-i18n="ch2">360° Gait &amp; Turns</span></button>
+          <button type="button" class="sc-chap" data-seek="8.8"><b>0:09</b><span data-sc-i18n="ch3">Agent Alerts</span></button>
+          <button type="button" class="sc-chap" data-seek="12.4"><b>0:12</b><span data-sc-i18n="ch4">Stretch &amp; Groom</span></button>
+          <button type="button" class="sc-chap" data-seek="16.8"><b>0:17</b><span data-sc-i18n="ch5">3D Yarn Play</span></button>
+          <button type="button" class="sc-chap" data-seek="21.8"><b>0:22</b><span data-sc-i18n="ch6">Nap &amp; Celebrate</span></button>
+          <button type="button" class="sc-chap" data-seek="25.6"><b>0:26</b><span data-sc-i18n="ch7">4 Breeds × 38 Coats</span></button>
+        </div>
+
+        <div class="sc-video-meta">
+          <span data-sc-i18n="metaSpec">1080p · 30fps · Real WebGPU fur capture · Streamed via YouTube</span>
+          <div class="sc-meta-links">
+            <a id="sc-yt-link" href="https://youtu.be/hS7ua3zkzM8" target="_blank" rel="noopener" data-sc-i18n="watchYt">Watch on YouTube ↗</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4 Realistic Breeds & Coat Highlights -->
+      <section class="sc-breeds">
+        <div class="sc-breeds-head">
+          <p class="sc-eyebrow" data-sc-i18n="breedsEyebrow">4 REALISTIC 3D BREEDS × 38 COATS</p>
+          <h2 class="sc-h2" data-sc-i18n="breedsTitle">Built for closeness, variety, and calm.</h2>
+        </div>
+        <div class="sc-breed-grid">
+          <article class="sc-breed-card">
+            <img src="/cats/c.webp" alt="Longhair Balinese" loading="lazy" width="900" height="900" />
+            <div class="sc-breed-info">
+              <h3 data-sc-i18n="b1.t">Longhair Balinese</h3>
+              <p data-sc-i18n="b1.d">Silky long fur, plumed tail, sapphire eyes — shown in classic calico, seal point, pure white &amp; silver shaded.</p>
+            </div>
+          </article>
+          <article class="sc-breed-card">
+            <img src="/cats/lingxi.webp" alt="Lingxi Kitten" loading="lazy" width="900" height="900" />
+            <div class="sc-breed-info">
+              <h3 data-sc-i18n="b2.t">Lingxi Kitten</h3>
+              <p data-sc-i18n="b2.d">Our signature round-cheeked tabby kitten with fluffy white mittens, olive eyes, and playful proportions.</p>
+            </div>
+          </article>
+          <article class="sc-breed-card">
+            <img src="/cats/b.webp" alt="Plump Shorthair" loading="lazy" width="900" height="900" />
+            <div class="sc-breed-info">
+              <h3 data-sc-i18n="b3.t">Plump Shorthair</h3>
+              <p data-sc-i18n="b3.d">Symmetric velvety British Shorthair silhouette — blue-grey, bicolor blue-white, tuxedo &amp; Bengal rosette.</p>
+            </div>
+          </article>
+          <article class="sc-breed-card">
+            <img src="/cats/a.webp" alt="Sleek Shorthair" loading="lazy" width="900" height="900" />
+            <div class="sc-breed-info">
+              <h3 data-sc-i18n="b4.t">Sleek Shorthair</h3>
+              <p data-sc-i18n="b4.d">Athletic slender adult cat — classic mackerel tabby with white bib, tortoiseshell, and obsidian black.</p>
+            </div>
+          </article>
+        </div>
+
+        <dl class="sc-stats">
+          <div><dt>4</dt><dd data-sc-i18n="st1">WebGPU 3D breeds</dd></div>
+          <div><dt>38</dt><dd data-sc-i18n="st2">procedural fur coats</dd></div>
+          <div><dt>61</dt><dd data-sc-i18n="st3">hand-tuned actions</dd></div>
+          <div><dt>14</dt><dd data-sc-i18n="st4">MCP tools for AI agents</dd></div>
+        </dl>
+
+        <div class="sc-cta-box">
+          <div>
+            <h2 class="sc-h2" data-sc-i18n="ctaTitle">Bring Lingxi to your own desktop.</h2>
+            <p class="sc-sub" data-sc-i18n="ctaSub">Free for personal use on macOS 12+ · Works with Claude Code, Codex, Cursor, Antigravity &amp; any MCP client.</p>
+          </div>
+          <div class="sc-cta-actions">
+            <a class="sc-btn" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-download data-sc-i18n="ctaBtn">Download for macOS</a>
+            <a class="sc-btn sc-btn-ghost" href="/" data-sc-i18n="ctaHome">Back to Overview</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="sc-footer">
+      <span data-sc-i18n="footer">Lingxi 灵犀 2.0 · Made for quiet companionship alongside your AI agents</span>
+      <a href="https://github.com/dushaobindoudou/lingxi" target="_blank" rel="noopener">GitHub ↗</a>
+    </footer>
+
+    <script type="module" src="/src/playground.ts"></script>
+  </body>
+</html>

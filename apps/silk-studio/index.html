@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%238c5eff'/></svg>" />
+    <title>Silk Studio v3 · 纯原生 100% 迁移 & 全能舞蹈引擎</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage-wrap">
+        <div id="hud-top">
+          <div class="brand">
+            <span class="dot"></span>
+            <strong>Silk Studio v3</strong>
+            <span class="badge">Zero-Unity · WebGL2 HDR · Rust WASM</span>
+          </div>
+          <div id="telemetry-bar" class="telemetry">Initializing WASM &amp; GLB v3...</div>
+        </div>
+        <div id="hint-bottom">
+          拖拽腿部：120Hz 丝袜提拉与撕裂 · 拖拽袜口：下拉卷边/脱袜落地 · 拖拽空白：旋转视角 · 滚轮缩放 · 拖入 .vmd/.bvh 文件直接跳舞
+        </div>
+      </div>
+
+      <aside id="panel">
+        <section class="card">
+          <h3>角色 (6 全员高清无损)</h3>
+          <div id="char-grid" class="chip-grid"></div>
+          <div id="furina-row" class="row hidden">
+            <label><input type="checkbox" id="chk-white-outfit" /> 芙宁娜白装 + 长发</label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>全能舞蹈复刻引擎 (.lxanim / VMD / BVH)</h3>
+          <div class="row">
+            <select id="sel-dance"></select>
+            <button id="btn-dance-toggle" class="primary">暂停</button>
+          </div>
+          <div class="row">
+            <label>速度 <span id="val-speed">1.0x</span></label>
+            <input id="rng-speed" type="range" min="0.25" max="2" step="0.05" value="1" />
+          </div>
+          <div class="row">
+            <label class="file-btn">
+              导入 .vmd / .bvh 舞蹈
+              <input id="file-dance" type="file" accept=".vmd,.bvh" hidden />
+            </label>
+            <button id="btn-colliders">碰撞胶囊</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>丝袜 &amp; 织物物理 (17 款原版)</h3>
+          <div id="hosiery-grid" class="chip-grid compact"></div>
+          <div class="row">
+            <button id="btn-bare-legs">脱袜落地 (3D折叠)</button>
+            <button id="btn-tear">模拟撕裂 (+3D抽丝)</button>
+            <button id="btn-undo-tear">撤销</button>
+          </div>
+          <div class="row">
+            <label>左袜口</label>
+            <input id="rng-hem-l" type="range" min="0" max="0.92" step="0.01" value="0.92" />
+            <label>右袜口</label>
+            <input id="rng-hem-r" type="range" min="0" max="0.92" step="0.01" value="0.92" />
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>裙摆 XPBD Pin · 鞋履裸足 · 三姿态</h3>
+          <div class="row">
+            <button id="btn-pin-skirt">掀裙钉住 Pin (<span id="val-pins">0</span>/4)</button>
+            <button id="btn-clear-pins">松开全部</button>
+          </div>
+          <div class="row">
+            <button id="btn-footwear">脱鞋 (真足模 Barefoot)</button>
+            <select id="sel-stance">
+              <option value="standing">姿态：站立</option>
+              <option value="floating">姿态：浮空</option>
+              <option value="seated">姿态：坐姿</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>光影 · 雨滴 · 渲染模式</h3>
+          <div class="row">
+            <label>昼夜 <span id="val-time">12:00</span></label>
+            <input id="rng-time" type="range" min="0" max="1" step="0.01" value="0" />
+          </div>
+          <div class="row">
+            <label>光向 <span id="val-yaw">22°</span></label>
+            <input id="rng-yaw" type="range" min="-180" max="180" step="1" value="22" />
+          </div>
+          <div class="row">
+            <label><input type="checkbox" id="chk-rain" /> 6参数雨滴</label>
+            <input id="rng-rain-amt" type="range" min="0.1" max="1" step="0.05" value="0.6" />
+          </div>
+          <div class="row">
+            <button id="btn-quality">模式：Studio HDR Ultra</button>
+            <button id="btn-reset-cam">重置镜头</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

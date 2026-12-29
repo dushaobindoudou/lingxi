@@ -1,0 +1,42 @@
+
+字体
+  ok   body font-size             17px
+  ok   h1 / body                  2.71× (仅桌面判定)
+  FAIL distinct sizes             46 / 28.08 / 26 / 24 / 23.4 / 17 / 16
+       → 正文与标题 6–8 档（界面小字不计），超过就是没定系统
+  FAIL font families              PingFang SC / ui-monospace / Songti SC / Arial
+       → 最多两款 + 一款等宽
+  ok   chars per line             37 (CJK, 342px @11.5px)
+
+留白
+  ok   off-grid spacing           marginTop:30×(n=9), paddingBottom:109.72×(n=8), marginBottom:14×(n=8), marginTop:34×(n=8), paddingTop:10×(n=8), paddingBottom:10×(n=8)
+  FAIL scene gaps                 20 / 100
+       → 桌面场景间距 ≥ 12vh（≈101px）
+
+颜色
+  ok   distinct colors            7
+  ok   saturated colors           rgb(47,106,79)
+  ok   contrast failures          none
+
+动效
+  ok   durations                  0.18s 0.2s
+  ok   easings                    none
+  ok   looping animations         0
+
+层级
+  ok   elements in first viewport 37
+  ok   largest clickable          9779px²
+  ok   heading levels             ok
+
+响应式
+  ok   horizontal overflow        390 vs 390
+  FAIL touch targets < 44px       7 — 目录 08 条 35px, 复制这一联 43px, 打印 / 存为 PDF 43px, 清空勾选 43px
+       → 触控目标 ≥44px
+
+微交互
+  ok   :hover rules               5
+  ok   hover gated by pointer     4 media block(s)
+  ok   outline reset on focus     0
+  ok   :focus-visible rules       2
+
+22 项，4 项不合格
