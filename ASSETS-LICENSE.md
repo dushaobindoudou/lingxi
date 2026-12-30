@@ -15,7 +15,7 @@
 
 位置（均已被 `.gitignore` 排除）：
 
-- `apps/lingxi/public/human-models/*.glb`、`avatars/`、`sfx/`
+- `apps/lingxi/public/human-models/*.glb`、`avatars/`、`sfx/`、`hosiery/`（17 款丝袜缩略图 `look0..16.png`）
 - `characters-lab/`（本地解包与参考工程）
 - `apps/silk-studio/public/assets/`（导出副本）
 
