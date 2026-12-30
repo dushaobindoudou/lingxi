@@ -103,3 +103,6 @@ assets/marketing/
 # Build-time staged kitten model pack (fetched/verified by scripts/prepare-kitten-pack-assets.mjs,
 # bundled into the .app Resources; never committed to git)
 apps/lingxi/src-tauri/kitten-v2/
+
+# Model directory mirrored to lingxi.vyagent.com by scripts/prepare-site-model-assets.mjs
+apps/site/public/models/

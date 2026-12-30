@@ -4,6 +4,11 @@
 
 这个文件从立起来的这一天开始记。更早的变化在 git 历史里，不在这里补写。
 
+## [Unreleased]
+
+- 模型资源新增官网目录源：`lingxi.vyagent.com/models/kitten-v2/` 托管经校验的奶猫模型文件与 `manifest.json`，官网 `npm run deploy` 自动镜像发布。
+- 构建准备脚本优先从官网目录逐文件校验同步模型包，官网不可用时回退到 GitHub Release 固定归档；桌面安装包仍内置已验证模型包，离线稳定加载。
+
 ## [2.2.0] - 2026-12-30
 
 - 本机 Agent 工具适配补全：新增 Hermes Agent 原生插件（18 工具 + 生命周期 hooks）、DSH 本地 18 工具 profile 插件和 Antigravity 安装器；Codex / Cursor / WorkBuddy / 豆包安装器补全技能清单并修复多行 TOML notify、托管技能目录替换问题。`lingxi connect` 覆盖 8 个宿主。
