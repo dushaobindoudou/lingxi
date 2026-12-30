@@ -103,10 +103,80 @@ impl Capsule {
 // 1. SKIRT XPBD SOLVER (ported from SkirtSimulation.cs)
 // ============================================================================
 
-const MAX_SKIRT_NODES: usize = 160;
-const MAX_SKIRT_LINKS: usize = 1024;
+const MAX_SKIRT_NODES: usize = 256;
+const MAX_SKIRT_LINKS: usize = 2048;
 const MAX_CAPSULES: usize = 12;
 const MAX_PINS: usize = 4;
+
+#[derive(Copy, Clone, Default)]
+struct Quat {
+    x: f32,
+    y: f32,
+    z: f32,
+    w: f32,
+}
+
+impl Quat {
+    const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+
+    #[inline]
+    fn from_to(a: Vec3, b: Vec3) -> Self {
+        let u = a.norm();
+        let v = b.norm();
+        let d = u.dot(v).clamp(-1.0, 1.0);
+        if d > 0.99999 {
+            return Self::IDENTITY;
+        }
+        if d < -0.99999 {
+            let mut axis = Vec3::new(1.0, 0.0, 0.0).cross(u);
+            if axis.len_sq() < 1e-6 {
+                axis = Vec3::new(0.0, 1.0, 0.0).cross(u);
+            }
+            let ax = axis.norm();
+            return Self { x: ax.x, y: ax.y, z: ax.z, w: 0.0 };
+        }
+        let c = u.cross(v);
+        let q = Self { x: c.x, y: c.y, z: c.z, w: 1.0 + d };
+        let l = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt().max(1e-7);
+        Self { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l }
+    }
+
+    #[inline]
+    fn scale_angle(self, t: f32) -> Self {
+        let w = self.w.clamp(-1.0, 1.0);
+        let sin_half = (1.0 - w * w).max(0.0).sqrt();
+        if sin_half < 1e-5 {
+            return Self::IDENTITY;
+        }
+        let half_ang = sin_half.atan2(w) * t;
+        let s = half_ang.sin() / sin_half;
+        Self { x: self.x * s, y: self.y * s, z: self.z * s, w: half_ang.cos() }
+    }
+
+    #[inline]
+    fn rotate(self, v: Vec3) -> Vec3 {
+        let qv = Vec3::new(self.x, self.y, self.z);
+        let t = qv.cross(v).scale(2.0);
+        v.add(t.scale(self.w)).add(qv.cross(t))
+    }
+}
+
+impl Vec3 {
+    #[inline]
+    fn cross(self, o: Self) -> Self {
+        Self::new(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
+    }
+}
+
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 #[derive(Copy, Clone, Default)]
 struct Link {
@@ -124,6 +194,7 @@ struct SkirtState {
     link_count: usize,
     rest: [Vec3; MAX_SKIRT_NODES],
     target: [Vec3; MAX_SKIRT_NODES],
+    guide: [Vec3; MAX_SKIRT_NODES],
     pos: [Vec3; MAX_SKIRT_NODES],
     prev: [Vec3; MAX_SKIRT_NODES],
     inv_mass: [f32; MAX_SKIRT_NODES],
@@ -147,6 +218,7 @@ static mut SKIRT: SkirtState = SkirtState {
     link_count: 0,
     rest: [Vec3::new(0.0, 0.0, 0.0); MAX_SKIRT_NODES],
     target: [Vec3::new(0.0, 0.0, 0.0); MAX_SKIRT_NODES],
+    guide: [Vec3::new(0.0, 0.0, 0.0); MAX_SKIRT_NODES],
     pos: [Vec3::new(0.0, 0.0, 0.0); MAX_SKIRT_NODES],
     prev: [Vec3::new(0.0, 0.0, 0.0); MAX_SKIRT_NODES],
     inv_mass: [1.0; MAX_SKIRT_NODES],
@@ -158,7 +230,7 @@ static mut SKIRT: SkirtState = SkirtState {
     pin_ids: [-1; MAX_PINS],
     pin_pos: [Vec3::new(0.0, 0.0, 0.0); MAX_PINS],
     pin_count: 0,
-    wind: Vec3::new(0.18, 0.0, 0.12),
+    wind: Vec3::new(0.14, 0.0, 0.08),
     clock: 0.0,
     penetration_count: 0,
 };
@@ -312,6 +384,55 @@ pub extern "C" fn skirt_last_penetrations() -> u32 {
     unsafe { SKIRT.penetration_count }
 }
 
+/// Ported 1:1 from SkirtSimulation.cs::Spread:
+/// Pulls neighbouring pleats smoothly so pins and grabs lift graceful rounded folds instead of spikes.
+unsafe fn skirt_spread(handle: usize, destination: Vec3) {
+    let c = SKIRT.cols;
+    let r = SKIRT.rows;
+    if handle >= SKIRT.count || c == 0 || r <= 1 {
+        return;
+    }
+    let row_at_grip = (handle / c).max(1);
+    let col_at_grip = handle % c;
+    let pivot = SKIRT.target[col_at_grip];
+    let lift = Quat::from_to(SKIRT.target[handle].sub(pivot), destination.sub(pivot));
+    let strength = (destination.sub(SKIRT.target[handle]).len() / 0.19).clamp(0.0, 1.0);
+    let span = (c as f32) * 0.17;
+    let reach = span.ceil() as i32;
+
+    for offset in -reach..=reach {
+        let column = ((col_at_grip as i32 + offset).rem_euclid(c as i32)) as usize;
+        let distance = (offset.abs() as f32) / span.max(1.0);
+        let influence = 1.0 - smoothstep(0.0, 1.0, distance);
+        if influence <= 0.0 {
+            continue;
+        }
+        let mut radial = SKIRT.target[(r - 1) * c + column].sub(SKIRT.target[column]);
+        radial.y = 0.0;
+        let radial = radial.norm();
+        let mut point = SKIRT.target[column];
+        let sqrt_inf = influence.sqrt();
+
+        for row in 1..r {
+            let k = row * c + column;
+            let height = (((row as f32) - 0.5) / (row_at_grip as f32)).clamp(0.0, 1.0);
+            let hanging = ((row as f32) - (row_at_grip as f32)).max(0.0);
+            let bend = influence * (0.62 + 0.56 * height) / (1.0 + 0.65 * hanging);
+            let seg = SKIRT.target[k].sub(SKIRT.target[k - c]);
+            let rot_seg = lift.scale_angle(bend).rotate(seg);
+            point = point.add(rot_seg);
+            let fold = ((offset as f32) * 1.85 + height * 0.6).cos() * 0.014 * strength * height;
+            let drape = Vec3::new(
+                point.x + radial.x * fold,
+                point.y + radial.y * fold - 0.022 * hanging * strength,
+                point.z + radial.z * fold,
+            );
+            let delta = drape.sub(SKIRT.target[k]).scale(sqrt_inf);
+            SKIRT.guide[k] = SKIRT.guide[k].add(delta);
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn skirt_step(dt: f32, substeps: u32) {
     unsafe {
@@ -325,12 +446,26 @@ pub extern "C" fn skirt_step(dt: f32, substeps: u32) {
         let h = dt.clamp(1.0 / 240.0, 1.0 / 20.0) / (steps as f32);
         let h2 = h * h;
         let mut pen: u32 = 0;
+        let has_hold = SKIRT.grab_idx >= 0 || SKIRT.pin_count > 0;
 
         for _ in 0..steps {
             SKIRT.clock += h;
             let t = SKIRT.clock;
 
-            // 1. Predict positions with gravity + wind + target guide
+            // 0. Build smooth pleated guide field via SkirtSimulation.cs::Spread
+            for k in 0..n {
+                SKIRT.guide[k] = SKIRT.target[k];
+            }
+            if SKIRT.grab_idx >= 0 {
+                skirt_spread(SKIRT.grab_idx as usize, SKIRT.grab_goal);
+            }
+            for p in 0..SKIRT.pin_count {
+                if SKIRT.pin_ids[p] >= 0 {
+                    skirt_spread(SKIRT.pin_ids[p] as usize, SKIRT.pin_pos[p]);
+                }
+            }
+
+            // 1. Predict positions with exact SkirtSimulation.cs::Solve() damping & recovery
             for k in 0..n {
                 let row = k / c;
                 let mut pinned = false;
@@ -359,26 +494,28 @@ pub extern "C" fn skirt_step(dt: f32, substeps: u32) {
                     SKIRT.inv_mass[k] = 1.0;
                     let hem = (row as f32) / ((r - 1).max(1) as f32);
                     let cur = SKIRT.pos[k];
-                    let vel = cur.sub(SKIRT.prev[k]).scale(0.965);
+                    let vel = cur.sub(SKIRT.prev[k]).scale(0.909);
                     SKIRT.prev[k] = cur;
 
-                    // Gentle breeze wave + gravity + elastic return toward animated rest target
-                    let phase = t * 2.4 + (k as f32) * 0.55;
-                    let gust = 0.65 + 0.35 * (phase.sin() + 0.5 * (phase * 1.73).cos());
-                    let wind_f = SKIRT.wind.scale(gust * hem * 1.6);
-                    let guide_k = if SKIRT.grab_idx >= 0 || SKIRT.pin_count > 0 { 16.0 } else { 36.0 };
-                    let guide = SKIRT.target[k].sub(cur).scale(guide_k * (1.0 - 0.55 * hem));
-                    let accel = Vec3::new(wind_f.x + guide.x, -4.2 + wind_f.y + guide.y, wind_f.z + guide.z);
+                    // Gentle breeze wave (outward biased so skirt never collapses inward into Lining!)
+                    let phase = t * 2.1 + ((k % c) as f32) * (4.0 * core::f32::consts::PI / (c as f32));
+                    let gust = 0.55 + 0.45 * phase.sin();
+                    let wind_f = SKIRT.wind.scale(gust * hem * hem * 0.9);
+                    let recovery = (if has_hold { 148.0 } else { 64.0 }) * (1.2 - 0.48 * hem);
+                    let guide_f = SKIRT.guide[k].sub(cur).scale(recovery);
+                    // Only apply downward gravity when pulled/in-motion; keep slight gravity at rest matching SkirtSimulation.cs
+                    let grav = if has_hold { -(1.65 + 1.45 * hem) } else { -(0.55 + 0.45 * hem) };
+                    let accel = Vec3::new(wind_f.x + guide_f.x, grav + wind_f.y + guide_f.y, wind_f.z + guide_f.z);
 
                     SKIRT.pos[k] = cur.add(vel).add(accel.scale(h2));
                 }
             }
 
-            // 2. XPBD distance & bending constraints (3 iterations)
+            // 2. XPBD distance & bending constraints (5 iterations matching SkirtSimulation.cs)
             for l in 0..SKIRT.link_count {
                 SKIRT.links[l].lambda = 0.0;
             }
-            for _iter in 0..3 {
+            for iter in 0..5 {
                 for l in 0..SKIRT.link_count {
                     let link = &mut SKIRT.links[l];
                     let a = link.a as usize;
@@ -395,7 +532,7 @@ pub extern "C" fn skirt_step(dt: f32, substeps: u32) {
                         continue;
                     }
                     let c_err = d - link.rest_len;
-                    let alpha = link.compliance / h2;
+                    let alpha = link.compliance * (1.0 / 3600.0) / h2;
                     let dl = (-c_err - alpha * link.lambda) / (w_sum + alpha);
                     link.lambda += dl;
                     let corr = diff.scale(dl / d);
@@ -406,24 +543,25 @@ pub extern "C" fn skirt_step(dt: f32, substeps: u32) {
                         SKIRT.pos[b] = SKIRT.pos[b].sub(corr.scale(w2));
                     }
                 }
-            }
 
-            // 3. Dynamic leg & hip capsule collision projection (anti-clipping during kicks/spins!)
-            for k in c..n {
-                if SKIRT.inv_mass[k] <= 0.0 {
-                    continue;
-                }
-                let mut p = SKIRT.pos[k];
-                for ci in 0..SKIRT.capsule_count {
-                    if SKIRT.capsules[ci].project(&mut p) {
-                        pen += 1;
+                // Project capsules on alternate sweeps and always on final sweep (SkirtSimulation.cs)
+                if (iter & 1) == 0 {
+                    for k in c..n {
+                        if SKIRT.inv_mass[k] <= 0.0 {
+                            continue;
+                        }
+                        let mut p = SKIRT.pos[k];
+                        for ci in 0..SKIRT.capsule_count {
+                            if SKIRT.capsules[ci].project(&mut p) {
+                                pen += 1;
+                            }
+                        }
+                        if p.y < 0.02 {
+                            p.y = 0.02;
+                        }
+                        SKIRT.pos[k] = p;
                     }
                 }
-                // Keep above floor y = 0.02
-                if p.y < 0.02 {
-                    p.y = 0.02;
-                }
-                SKIRT.pos[k] = p;
             }
         }
         SKIRT.penetration_count = pen;
@@ -926,23 +1064,32 @@ pub extern "C" fn folded_step(side: u32, dt: f32) {
         }
         let h = dt.clamp(1.0 / 240.0, 1.0 / 30.0);
         let h2 = h * h;
-        let rest_dx = 0.095 / ((FOLD_COLS - 1) as f32);
-        let rest_dz = 0.145 / ((FOLD_ROWS - 1) as f32);
         let center_k = (FOLD_ROWS / 2) * FOLD_COLS + (FOLD_COLS / 2);
 
+        // Plush multi-layer 3D folded stocking bundle resting height per grid vertex
+        // so the bundle retains natural pleated silk loft on the floor instead of flattening to paper.
         let mut on_floor = 0usize;
         for k in 0..FOLD_VERTS {
+            let j = k / FOLD_COLS;
+            let i = k % FOLD_COLS;
+            let u = (i as f32) / ((FOLD_COLS - 1) as f32) - 0.5;
+            let v = (j as f32) / ((FOLD_ROWS - 1) as f32) - 0.5;
+            let ridge = ((u * 2.0 * core::f32::consts::PI).cos() * 0.5 + 0.5)
+                * (1.0 - (v * 1.75).powi(2)).max(0.0);
+            let lap = ((v * 3.0 * core::f32::consts::PI).cos().abs()) * (1.0 - (u * 1.6).powi(2)).max(0.0);
+            let min_y = s.floor_y + 0.004 + 0.018 * ridge + 0.012 * lap;
+
             if s.held && k == center_k {
                 s.prev[k] = s.pos[k];
                 s.pos[k] = s.grab_goal;
                 continue;
             }
             let cur = s.pos[k];
-            let mut vel = cur.sub(s.prev[k]).scale(0.95);
+            let mut vel = cur.sub(s.prev[k]).scale(0.94);
             s.prev[k] = cur;
             let mut p = cur.add(vel).add(Vec3::new(0.0, -7.8 * h2, 0.0));
-            if p.y <= s.floor_y {
-                p.y = s.floor_y;
+            if p.y <= min_y {
+                p.y = min_y;
                 // Floor friction
                 let dx = p.x - s.prev[k].x;
                 let dz = p.z - s.prev[k].z;
@@ -958,6 +1105,8 @@ pub extern "C" fn folded_step(side: u32, dt: f32) {
         }
 
         // Distance constraints (3 passes)
+        let rest_dx = 0.115 / ((FOLD_COLS - 1) as f32);
+        let rest_dz = 0.165 / ((FOLD_ROWS - 1) as f32);
         for _ in 0..3 {
             for j in 0..FOLD_ROWS {
                 for i in 0..FOLD_COLS {
@@ -994,10 +1143,18 @@ pub extern "C" fn folded_step(side: u32, dt: f32) {
             }
         }
 
-        // Floor clamp after constraints
+        // Floor clamp after constraints (preserving 3D bundle loft)
         for k in 0..FOLD_VERTS {
-            if s.pos[k].y < s.floor_y {
-                s.pos[k].y = s.floor_y;
+            let j = k / FOLD_COLS;
+            let i = k % FOLD_COLS;
+            let u = (i as f32) / ((FOLD_COLS - 1) as f32) - 0.5;
+            let v = (j as f32) / ((FOLD_ROWS - 1) as f32) - 0.5;
+            let ridge = ((u * 2.0 * core::f32::consts::PI).cos() * 0.5 + 0.5)
+                * (1.0 - (v * 1.75).powi(2)).max(0.0);
+            let lap = ((v * 3.0 * core::f32::consts::PI).cos().abs()) * (1.0 - (u * 1.6).powi(2)).max(0.0);
+            let min_y = s.floor_y + 0.004 + 0.018 * ridge + 0.012 * lap;
+            if s.pos[k].y < min_y {
+                s.pos[k].y = min_y;
             }
         }
         s.landed = !s.held && on_floor > FOLD_VERTS / 2;

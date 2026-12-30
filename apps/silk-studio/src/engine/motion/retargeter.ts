@@ -7,9 +7,13 @@ import type { StanceMode } from '../types.ts';
 const _qA = new THREE.Quaternion();
 const _qB = new THREE.Quaternion();
 const _qOut = new THREE.Quaternion();
+const _qComp = new THREE.Quaternion();
+const _qClav = new THREE.Quaternion();
 const _qGaze = new THREE.Quaternion();
 const _vOut = new THREE.Vector3();
+const _vArm = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _axisZ = new THREE.Vector3(0, 0, 1);
 
 function sampleQuat(keys: QuatKeyframe[], time: number, out: THREE.Quaternion): boolean {
   if (!keys.length) return false;
@@ -34,6 +38,8 @@ function sampleQuat(keys: QuatKeyframe[], time: number, out: THREE.Quaternion): 
   const f = (time - a.time) / Math.max(1e-6, b.time - a.time);
   _qA.set(...a.q);
   _qB.set(...b.q);
+  // Guarantee shortest-arc hemisphere slerp (prevents sudden 360° flip crossing ±180°!)
+  if (_qA.dot(_qB) < 0) _qB.set(-_qB.x, -_qB.y, -_qB.z, -_qB.w);
   out.slerpQuaternions(_qA, _qB, f);
   return true;
 }
@@ -88,9 +94,10 @@ function sampleScalar(keys: ScalarKeyframe[] | undefined, time: number): number 
 /**
  * Canonical Humanoid Motion Retargeter & Layered Animation State Machine.
  * Combines:
- *   Layer 0: Base Clip (Native Idle / Complex Dance / Imported VMD / Imported BVH)
+ *   Layer 0: Base Clip with Universal T-Pose Arm Normalization + Scapulohumeral Clavicle Coupling
+ *            + Anatomical Joint Soft Clamps (zero shoulder pinching across heterogeneous Genshin/StarRail rigs!)
  *   Layer 1: YaeHover Stance Overlay (Standing / Floating / Seated)
- *   Layer 2: Real-Time Foot IK Floor Stabilization (zero skating, heel/barefoot drop sync)
+ *   Layer 2: Real-Time Grounded CoM + Flat-Foot Leveling IK (zero floating, zero skating!)
  *   Layer 3: HeadGaze Pointer Look-At & Facial BlendShape Lip-Sync/Blink
  */
 export class HumanoidMotionController {
@@ -149,6 +156,55 @@ export class HumanoidMotionController {
     return this.lastFootMetrics;
   }
 
+  /**
+   * Apply upper arm track normalized from heterogeneous rig bind angle (-38° Keqing vs -70° StarRail)
+   * to true 0° T-Pose reference frame, and automatically couple Clavicle (Scapulohumeral Rhythm ~28%)
+   * so raising arms overhead NEVER pinches shoulders or twists deltoid/sleeve geometry!
+   */
+  private applyNormalizedArm(
+    side: 1 | -1, // +1 left (+X), -1 right (-X)
+    clipQuat: THREE.Quaternion,
+    hasExplicitClavicle: boolean,
+  ): void {
+    const armSlot: HumanoidBoneSlot = side > 0 ? 'leftUpperArm' : 'rightUpperArm';
+    const clavSlot: HumanoidBoneSlot = side > 0 ? 'leftShoulder' : 'rightShoulder';
+
+    // 1. Measure actual T-Pose arm target vector (side*X points outward along horizontal T-Pose arm)
+    _vArm.set(side, 0, 0).applyQuaternion(clipQuat).normalize();
+    const elevRad = Math.asin(THREE.MathUtils.clamp(_vArm.y, -1, 1));
+    const fwdRad = Math.atan2(_vArm.z, Math.max(0.15, Math.abs(_vArm.x)));
+
+    // 2. Automatic physiological Clavicle coupling (when clip doesn't explicitly animate shoulder)
+    let clavLiftRad = 0;
+    if (!hasExplicitClavicle && this.rig.bones[clavSlot]) {
+      // Humans smoothly elevate clavicle starting above ~-20° arm height (~28% share) and protract slightly forward
+      const aboveNeutral = Math.max(0, elevRad - THREE.MathUtils.degToRad(-20));
+      clavLiftRad = THREE.MathUtils.clamp(aboveNeutral * 0.28, 0, THREE.MathUtils.degToRad(24));
+      const clavProtract = THREE.MathUtils.clamp(fwdRad * 0.14, THREE.MathUtils.degToRad(-10), THREE.MathUtils.degToRad(14));
+      _euler.set(0, -side * clavProtract, side * clavLiftRad, 'YXZ');
+      _qClav.setFromEuler(_euler);
+      this.rig.applyCanonicalDelta(clavSlot, _qClav, 1.0);
+    }
+
+    // 3. Bring heterogeneous bind arm angle up to horizontal T-Pose (0°), subtract clavicle share so final hand height matches clip!
+    const bindLiftToTPose = THREE.MathUtils.degToRad(-this.rig.bindArmElevDeg) - clavLiftRad;
+    _qComp.setFromAxisAngle(_axisZ, side * bindLiftToTPose);
+
+    // Final root-space delta applied to upper arm: first align to T-Pose, then apply clip's T-Pose rotation
+    _qOut.copy(clipQuat).multiply(_qComp).normalize();
+    this.rig.applyCanonicalDelta(armSlot, _qOut, 1.0);
+  }
+
+  /** Soft anatomical clamp for lower legs so knees never hyper-extend backwards */
+  private clampKneeDelta(q: THREE.Quaternion): void {
+    _euler.setFromQuaternion(q, 'YXZ');
+    // +X pitch bends knee backward naturally; negative pitch hyper-extends knee forward (unnatural!)
+    _euler.x = THREE.MathUtils.clamp(_euler.x, THREE.MathUtils.degToRad(-2), THREE.MathUtils.degToRad(138));
+    _euler.y = THREE.MathUtils.clamp(_euler.y, THREE.MathUtils.degToRad(-12), THREE.MathUtils.degToRad(12));
+    _euler.z = THREE.MathUtils.clamp(_euler.z, THREE.MathUtils.degToRad(-8), THREE.MathUtils.degToRad(8));
+    q.setFromEuler(_euler);
+  }
+
   update(dt: number, elapsed: number, heelDrop: number): void {
     const isDance = this.clip !== null && this.clip.source !== 'native-idle';
     if (this.clip && this.playing) {
@@ -160,9 +216,13 @@ export class HumanoidMotionController {
       }
     }
 
-    // 1. Start from symmetrical clean bind pose for dances/native-idle, or showcase pose for static idle
+    // 1. Start from symmetrical clean bind pose for dances/gaits/native-idle, or showcase pose for static idle
     if (this.clip) {
       this.rig.resetToBindPose();
+      // For universal T-Pose gaits/dances, straighten asymmetric baked showcase legs (HuangQuan/JinLiu) first!
+      if (this.clip.armSpace === 't-pose') {
+        this.rig.alignLegsToNeutralStand();
+      }
     } else {
       this.rig.resetToShowcasePose();
     }
@@ -171,16 +231,36 @@ export class HumanoidMotionController {
     // 2. Evaluate base MotionClip onto canonical humanoid bones
     if (this.clip) {
       const t = this.time;
+      const useTPoseArms = this.clip.armSpace === 't-pose';
+      const hasLClav = Boolean(this.clip.rotations.leftShoulder?.length);
+      const hasRClav = Boolean(this.clip.rotations.rightShoulder?.length);
+
       if (this.rig.bones.hips && sampleVec3(this.clip.rootPos, t, _vOut)) {
         const basePos = this.rig.bindLocalPos.get(this.rig.bones.hips)!;
-        this.rig.bones.hips.position.copy(basePos).add(_vOut);
+        this.rig.bones.hips.position.copy(basePos);
+        // Scale gait/dance root translation proportionally to character leg length & transform into hips.parent local space!
+        const legScale = useTPoseArms ? THREE.MathUtils.clamp(this.rig.hipHeight / 0.85, 0.85, 1.25) : 1.0;
+        _vOut.multiplyScalar(legScale);
+        this.rig.translateHipsInRoot(_vOut);
       }
+
       for (const slot of ALL_HUMANOID_SLOTS) {
         const track = this.clip.rotations[slot];
         if (!track) continue;
-        if (sampleQuat(track, t, _qOut)) {
-          this.rig.applyCanonicalDelta(slot, _qOut, 1.0);
+        if (!sampleQuat(track, t, _qOut)) continue;
+
+        if (useTPoseArms && slot === 'leftUpperArm') {
+          this.applyNormalizedArm(1, _qOut, hasLClav);
+          continue;
         }
+        if (useTPoseArms && slot === 'rightUpperArm') {
+          this.applyNormalizedArm(-1, _qOut, hasRClav);
+          continue;
+        }
+        if (isDance && (slot === 'leftLowerLeg' || slot === 'rightLowerLeg')) {
+          this.clampKneeDelta(_qOut);
+        }
+        this.rig.applyCanonicalDelta(slot, _qOut, 1.0);
       }
 
       // Apply facial morphs
@@ -211,7 +291,7 @@ export class HumanoidMotionController {
       const bob = Math.sin(elapsed * 1.9) * 0.032;
       if (this.rig.bones.hips) {
         if (this.stance === 'floating') {
-          this.rig.bones.hips.position.y += (0.24 + bob) * w;
+          this.rig.translateHipsInRoot(_vOut.set(0, (0.24 + bob) * w, 0));
           _euler.set(-0.14, 0, 0.06, 'YXZ');
           this.rig.applyCanonicalDelta('leftUpperLeg', _qOut.setFromEuler(_euler), w);
           _euler.set(0.32, 0, 0, 'YXZ');
@@ -226,7 +306,7 @@ export class HumanoidMotionController {
           _euler.set(0.52, 0, 0, 'YXZ');
           this.rig.applyCanonicalDelta('rightFoot', _qOut.setFromEuler(_euler), w);
         } else if (this.stance === 'seated') {
-          this.rig.bones.hips.position.y += (-0.28 + bob * 0.3) * w;
+          this.rig.translateHipsInRoot(_vOut.set(0, (-0.28 + bob * 0.3) * w, 0));
           _euler.set(-1.18, 0.14, 0.08, 'YXZ');
           this.rig.applyCanonicalDelta('leftUpperLeg', _qOut.setFromEuler(_euler), w);
           _euler.set(1.26, 0, 0, 'YXZ');
@@ -244,21 +324,26 @@ export class HumanoidMotionController {
       }
     }
 
-    // 4. Layer 2: Real-Time Foot IK Grounding (only when standing / dancing)
+    // 4. Layer 2: Grounded CoM + Flat-Foot IK Stabilization
     if (this.stanceBlend < 0.1) {
       const targetFloorY = Math.max(0.02, this.rig.footRestY - heelDrop);
+      const wantFlatFoot = this.clip?.flatFoot ?? isDance;
       this.lastFootMetrics = this.footIK.stabilizeOnFloor(targetFloorY, {
         allowAirborne: this.clip?.allowAirborne ?? false,
         groundRoot: true,
-        ikWeight: isDance ? 0.92 : 0.85,
+        ikWeight: isDance ? 0.94 : 0.88,
+        flatFootWeight: wantFlatFoot ? 0.88 : 0.0,
       });
     }
 
     // 5. Layer 3: HeadGaze subtle pointer tracking
     if (Math.abs(this.gazeX) > 0.005 || Math.abs(this.gazeY) > 0.005) {
-      const scale = isDance ? 0.35 : 1.0;
-      _euler.set(this.gazeY * 0.22 * scale, this.gazeX * 0.32 * scale, -this.gazeX * 0.06 * scale, 'YXZ');
-      this.rig.applyCanonicalDelta('head', _qGaze.setFromEuler(_euler), 0.75);
+      _euler.set(this.gazeY * 0.14, this.gazeX * 0.24, 0, 'YXZ');
+      _qGaze.setFromEuler(_euler);
+      this.rig.applyCanonicalDelta('head', _qGaze, 0.55);
+      _euler.set(this.gazeY * 0.06, this.gazeX * 0.10, 0, 'YXZ');
+      _qGaze.setFromEuler(_euler);
+      this.rig.applyCanonicalDelta('neck', _qGaze, 0.45);
     }
 
     this.rig.root.updateMatrixWorld(true);

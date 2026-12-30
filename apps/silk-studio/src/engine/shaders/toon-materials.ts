@@ -38,6 +38,8 @@ export interface SharedStudioUniforms extends ShoeTransformUniforms {
   uRainGlint: { value: number };
   uHeadForward: { value: THREE.Vector3 };
   uHeadRight: { value: THREE.Vector3 };
+  uBodiceOffsetL: { value: THREE.Vector3 };
+  uBodiceOffsetR: { value: THREE.Vector3 };
 }
 
 export interface UpgradedCharacterMaterials {
@@ -76,6 +78,10 @@ const TOON_VERT = /* glsl */ `
   attribute vec4 _stocking_coords;
 #endif
 attribute vec2 _footwear;
+attribute vec2 _bodice;
+
+uniform vec3 uBodiceOffsetL;
+uniform vec3 uBodiceOffsetR;
 
 varying vec2 vUv;
 varying vec2 vUv1;
@@ -83,6 +89,7 @@ varying vec3 vNormalWS;
 varying vec3 vWorldPos;
 varying vec4 vVertColor;
 varying vec4 vStockingCoords;
+varying float vLegMask;
 varying float vShoeWeight;
 varying vec2 vLiningSheen;
 
@@ -102,8 +109,12 @@ void main() {
   #endif
   #ifdef HAS_STOCKING_COORDS
     vStockingCoords = _stocking_coords;
+    // CRITICAL: evaluate leg mask per-vertex! Skirt-to-bodice seam triangles span w=0 and w=±2,
+    // which interpolate through w=±1 in the fragment shader if tested post-interpolation!
+    vLegMask = (abs(abs(_stocking_coords.w) - 1.0) < 0.05) ? 1.0 : 0.0;
   #else
     vStockingCoords = vec4(0.0);
+    vLegMask = 0.0;
   #endif
   vShoeWeight = _footwear.y;
 
@@ -116,10 +127,16 @@ void main() {
   #include <morphtarget_vertex>
 
   vec3 bindPos = transformed;
+  // BodiceMotion 120Hz interactive spring displacement (Keqing mesh morph; zero on +Breast bone actors)
+  transformed += uBodiceOffsetL * _bodice.x + uBodiceOffsetR * _bodice.y;
   #ifdef HAS_STOCKING_COORDS
     if (_footwear.y < 0.5) {
       transformed += lxHoseHemDisplacement(_stocking_coords, normalize(normal));
     }
+  #endif
+  #ifdef IS_LINING
+    // Tuck inner Lining / InnerSkirt radially inward toward torso center so it never pokes through outer dress at rest
+    transformed.xz *= 0.89;
   #endif
 
   #include <skinning_vertex>
@@ -197,6 +214,7 @@ varying vec3 vNormalWS;
 varying vec3 vWorldPos;
 varying vec4 vVertColor;
 varying vec4 vStockingCoords;
+varying float vLegMask;
 varying float vShoeWeight;
 varying vec2 vLiningSheen;
 
@@ -258,9 +276,23 @@ vec3 srLookFinish(vec3 color, float skin, float key) {
   return c;
 }
 
-// Authentic ToonBody ambient finish
+// Authentic ToonBodyLighting.hlsl::ApplyBodyForm + ApplyBodyAmbient + FastTonemap
+vec3 srgbToLin(vec3 c) {
+  return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+vec3 fastTonemap(vec3 c) {
+  // Preserves rich anime saturation while gently rolling off HDR peaks above 1.0
+  // (avoids ACESFilmic milky shadow desaturation!).
+  vec3 x = max(c, vec3(0.0));
+  float peak = max(x.r, max(x.g, x.b));
+  if (peak <= 0.88) return x;
+  float mapped = 0.88 + (peak - 0.88) / (1.0 + (peak - 0.88) * 1.45);
+  return x * (mapped / max(peak, 1e-5));
+}
+
 vec3 applyBodyAmbient(vec3 col) {
-  vec3 amb = mix(vec3(1.0), uAmbientColor * uAmbientBrightness, clamp(uAmbientOn, 0.0, 1.0) * 0.35);
+  vec3 amb = mix(vec3(1.0), uAmbientColor * uAmbientBrightness, clamp(uAmbientOn, 0.0, 1.0) * 0.28);
   return col * amb;
 }
 
@@ -280,7 +312,7 @@ void main() {
   if (uShaderKind == 4) {
     if (tex.a < 0.05) discard;
     vec3 col = albedo * mix(vec3(0.92), uMainLightColor, 0.45) * uMainLightBrightness;
-    gl_FragColor = vec4(col, tex.a);
+    gl_FragColor = vec4(fastTonemap(col), tex.a);
     return;
   }
 
@@ -288,8 +320,8 @@ void main() {
   if (uShaderKind == 5) {
     float hl = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
     if (vUv.x < -1.0) {
-      vec3 inner = mix(vec3(0.018, 0.010, 0.042), vec3(0.062, 0.036, 0.125), hl) * uMainLightBrightness;
-      gl_FragColor = vec4(inner, 1.0);
+      vec3 inner = mix(srgbToLin(vec3(0.05, 0.03, 0.10)), srgbToLin(vec3(0.14, 0.09, 0.26)), hl) * uMainLightBrightness;
+      gl_FragColor = vec4(fastTonemap(inner), 1.0);
       return;
     }
     float edge = min(vUv.y, vUv1.x);
@@ -298,9 +330,9 @@ void main() {
     float rim = vLiningSheen.y * vLiningSheen.y;
     vec3 cloth = mix(uBriefColor, uTrimColor, lace.r * 0.65);
     cloth *= (0.42 + 0.58 * hl) * uMainLightBrightness;
-    cloth += uTrimColor * (silk * 0.16 + rim * 0.14);
+    cloth += uTrimColor * (silk * 0.14 + rim * 0.12);
     float alpha = clamp(0.86 + lace.a * 0.14, 0.0, 1.0);
-    gl_FragColor = vec4(cloth, alpha);
+    gl_FragColor = vec4(fastTonemap(cloth), alpha);
     return;
   }
 
@@ -316,21 +348,21 @@ void main() {
       float threshold = 1.0 - clamp(lXZ.y * 0.5 + 0.5, 0.0, 1.0);
       key = smoothstep(threshold - 0.045, threshold + 0.045, sdf);
     }
-    vec3 shadowTint = mix(vec3(0.76, 0.72, 0.88), vec3(0.92, 0.78, 0.78), clamp(uColorTone, 0.0, 1.0));
-    vec3 lightTint = mix(vec3(1.0), uMainLightColor, clamp(uColorTone, 0.0, 1.0) * 0.45);
+    vec3 shadowTint = mix(srgbToLin(vec3(0.76, 0.70, 0.86)), srgbToLin(vec3(0.92, 0.77, 0.75)), clamp(uColorTone, 0.0, 1.0));
+    vec3 lightTint = mix(vec3(1.0), uMainLightColor, clamp(uColorTone, 0.0, 1.0) * 0.35);
     vec3 faceCol = albedo * mix(shadowTint, lightTint, key) * uMainLightBrightness;
     faceCol = applyBodyAmbient(faceCol);
-    gl_FragColor = vec4(faceCol, 1.0);
+    faceCol = lxRainOnBody(faceCol, vWorldPos, N, V, L, H, uMainLightBrightness, 1.0);
+    gl_FragColor = vec4(fastTonemap(faceCol), 1.0);
     return;
   }
 
   vec4 lm = uHasLightMap > 0.5 ? texture2D(uLightMap, vUv) : vec4(0.0, 0.5, 0.0, 0.0);
-  float stockingMask = (uHasStockingCoords > 0.5 && abs(abs(vStockingCoords.w) - 1.0) < 0.25 && vShoeWeight < 0.5) ? 1.0 : 0.0;
+  float stockingMask = (uHasStockingCoords > 0.5 && vLegMask > 0.95 && vShoeWeight < 0.5) ? 1.0 : 0.0;
   vec3 col = albedo;
 
-  // ── Kind 0: Genshin ToonBody (PackedShadowRampTex 10-row LUT) ────────────
+  // ── Kind 0: Genshin ToonBody (PackedShadowRampTex 10-row LUT + ApplyBodyForm) ──
   if (uShaderKind == 0) {
-    // Material band id from lightMap.a (5 bands: 0..4)
     float matIdx = floor(lm.a * 4.999) + 1.0;
     vec3 matTint = uBaseColor.rgb;
     if (matIdx > 4.5) matTint = uColor5.rgb;
@@ -344,9 +376,8 @@ void main() {
     float rampX = clamp((halfLambert * ao - (uLightArea - 0.5)) / max(uShadowRampWidth * 0.45, 0.05), 0.02, 0.98);
     float inShadow = smoothstep(0.0, 0.14, halfLambert * ao - (uLightArea - 0.15));
 
-    vec3 shadowRamp = vec3(0.72, 0.68, 0.80);
+    vec3 shadowRamp = srgbToLin(vec3(0.66, 0.60, 0.76));
     if (uHasRampMap > 0.5) {
-      // Unity PackedShadowRampTex: 10 rows (rows 0..4 warm day, rows 5..9 cool night); flipY=false -> 1-v
       float warmV = 1.0 - (matIdx - 0.5) / 10.0;
       float coolV = 1.0 - (matIdx + 4.5) / 10.0;
       vec3 warmCol = texture2D(uRampMap, vec2(rampX, warmV)).rgb;
@@ -355,8 +386,16 @@ void main() {
     }
 
     vec3 diffuseLit = mix(shadowRamp, vec3(1.0), inShadow);
-    vec3 keyCol = mix(vec3(1.0), uMainLightColor, clamp(uColorTone, 0.0, 1.0) * 0.55) * uMainLightBrightness;
+    vec3 keyCol = mix(vec3(1.0), uMainLightColor, clamp(uColorTone, 0.0, 1.0) * 0.40) * uMainLightBrightness;
     col = albedo * diffuseLit * keyCol;
+
+    // ApplyBodyForm subtle directional shadow/volume depth
+    float width = clamp(0.65 * fwidth(ndl), 0.115, 0.22);
+    float formKey = smoothstep(0.175 - width, 0.175 + width, ndl);
+    float formFace = smoothstep(0.04, 0.94, ndv);
+    float isSkinBand = step(1.5, matIdx) * step(matIdx, 2.5);
+    vec3 formShade = mix(srgbToLin(vec3(0.70, 0.72, 0.88)), srgbToLin(vec3(0.91, 0.73, 0.68)), isSkinBand);
+    col *= mix(formShade, vec3(1.0), 0.80 * formKey + 0.20 * formFace);
 
     // Metallic MatCap & Specular from lightMap R/B
     if (stockingMask < 0.5) {
@@ -364,28 +403,27 @@ void main() {
       if (metalMask > 0.01 && uHasMetalMap > 0.5) {
         vec3 nView = normalize((viewMatrix * vec4(N, 0.0)).xyz);
         vec3 mc = texture2D(uMetalMap, nView.xy * 0.48 + 0.5).rgb;
-        col = mix(col, albedo * (0.55 + mc * 1.45) * uMainLightBrightness, metalMask * 0.82);
+        col = mix(col, albedo * (0.48 + mc * 1.35) * uMainLightBrightness, metalMask * 0.82);
       }
       if (uIsHair > 0.5) {
         float hairRing = smoothstep(0.74, 0.94, max(dot(N, H), 0.0)) * (0.28 + 0.72 * lm.b);
-        col += (albedo * 0.45 + vec3(0.55)) * hairRing * 0.34 * uMainLightColor * uMainLightBrightness;
+        col += (albedo * 0.45 + vec3(0.40)) * hairRing * 0.26 * uMainLightColor * uMainLightBrightness;
       } else {
-        float spec = pow(max(dot(N, H), 0.0), 22.0) * lm.b * 0.48;
+        float spec = pow(max(dot(N, H), 0.0), 24.0) * lm.b * 0.36;
         col += uMainLightColor * spec * uMainLightBrightness;
       }
     }
 
-    // Authentic MainTex.a self-emission (triggers true HDR Bloom pass!)
+    // Authentic MainTex.a self-emission (triggers calibrated HDR Bloom pass!)
     if (uHasEmissionAlpha > 0.5 && uEmissionScaler > 0.01 && stockingMask < 0.5) {
-      float emMask = smoothstep(0.2, 0.88, tex.a);
-      col += albedo * uEmissionColor * emMask * (uEmissionScaler * 0.85);
+      float emMask = smoothstep(0.25, 0.88, tex.a);
+      col += albedo * uEmissionColor * emMask * (uEmissionScaler * 1.15);
     }
 
     col = applyBodyAmbient(col);
   } else {
     // ── Kind 2: StarRail ToonBody (Real 8x8 RGBAFloat LUT + StarRailSharedLook) ──
     float matRow = clamp(floor(lm.a * 7.999) + 0.5, 0.5, 7.5) / 8.0;
-    // Sample real StarRail 8x8 Float LUT (col 0 = specular/rim/shadow settings, col 1 = tint)
     vec4 lut0 = uHasStarRailLUT > 0.5 ? texture2D(uStarRailLUT, vec2(0.5 / 8.0, matRow)) : vec4(0.5, 0.5, 0.25, 1.0);
     vec4 lut1 = uHasStarRailLUT > 0.5 ? texture2D(uStarRailLUT, vec2(1.5 / 8.0, matRow)) : vec4(1.0);
 
@@ -393,14 +431,14 @@ void main() {
     float key = mix(smoothstep(0.045 - width, 0.045 + width, ndl), smoothstep(-0.45, 0.72, ndl), 0.24);
     float rampU = clamp(ndl * 0.5 + 0.5, 0.03, 0.97);
 
-    vec3 rampCol = vec3(0.75, 0.72, 0.85);
+    vec3 rampCol = srgbToLin(vec3(0.72, 0.68, 0.84));
     if (uHasRampMap > 0.5) {
       vec3 warmR = texture2D(uRampMap, vec2(rampU, matRow)).rgb;
       vec3 coolR = uHasCoolRampMap > 0.5 ? texture2D(uCoolRampMap, vec2(rampU, matRow)).rgb : warmR * vec3(0.84, 0.86, 1.08);
       rampCol = mix(coolR, warmR, clamp(uColorTone, 0.0, 1.0));
     }
 
-    float skinMask = (lm.a < 0.14 ? 1.0 : 0.0) * smoothstep(0.005, 0.065, albedo.r - albedo.b) * smoothstep(0.20, 0.55, albedo.r) * (1.0 - stockingMask);
+    float skinMask = (lm.a < 0.14 ? 1.0 : 0.0) * smoothstep(0.005, 0.065, albedo.r - albedo.b) * smoothstep(0.12, 0.45, albedo.r) * (1.0 - stockingMask);
     vec3 shaped = srDiffuseShape(key, ndv, lm.g, skinMask, uIsHair);
     vec3 engineLit = albedo * mix(rampCol, vec3(1.0), key) * shaped;
     col = srSceneLight(engineLit, key);
@@ -409,31 +447,40 @@ void main() {
       col += srHairSheen(albedo, N, H, ndv, key) * uMainLightBrightness;
     } else if (stockingMask < 0.5) {
       float specPow = max(6.0, lut0.x * 24.0);
-      float specInt = clamp(lut0.y, 0.05, 1.5) * lm.b * 0.42;
+      float specInt = clamp(lut0.y, 0.05, 1.4) * lm.b * 0.34;
       col += uMainLightColor * pow(max(dot(N, H), 0.0), specPow) * specInt * uMainLightBrightness;
     }
 
     if (uHasEmissionAlpha > 0.5 && uEmissionScaler > 0.01 && stockingMask < 0.5) {
-      float emMask = smoothstep(0.2, 0.88, tex.a);
-      col += albedo * uEmissionColor * emMask * (uEmissionScaler * 0.85) * max(lut1.rgb, vec3(0.5));
+      float emMask = smoothstep(0.25, 0.88, tex.a);
+      col += albedo * uEmissionColor * emMask * (uEmissionScaler * 1.15) * max(lut1.rgb, vec3(0.5));
     }
     col = srLookFinish(col, skinMask, key);
   }
 
-  // ── Authentic ShadeHosiery on leg charts ─────────────────────────────────
+  // ── Authentic ShadeHosiery on leg charts (ALWAYS runs on leg mesh so bare skin is warm flesh!) ──
+  // Shoe/foot separation is done cleanly via CPU triangle index splitting in assembler.ts (zero discard seam!)
   if (stockingMask > 0.5) {
-    vec3 keyCol = mix(vec3(1.0), uMainLightColor, clamp(uColorTone, 0.0, 1.0) * 0.45);
-    LxHosieryOut hs = lxShadeHosiery(vStockingCoords, N, V, L, col, keyCol, uMainLightBrightness, 0.0, 0.0);
+    LxHosieryOut hs = lxShadeHosiery(vStockingCoords, N, V, L, col, uColorTone, uMainLightBrightness, 0.0, 0.0);
     col = hs.color;
+    // Also add subtle body-streaming rain droplets on bare thigh skin above rolled cuffs!
+    if (hs.removed > 0.5 || hs.torn > 0.4) {
+      col = lxRainOnBody(col, vWorldPos, N, V, L, H, uMainLightBrightness, 0.0);
+    }
+  } else {
+    // Real 3D rain drops hitting & streaming down shoulders, hair, skin, dresses & sleeves!
+    col = lxRainOnBody(col, vWorldPos, N, V, L, H, uMainLightBrightness, 0.0);
   }
 
-  // ── Front & Back Rim Light (CharacterLight) ──────────────────────────────
-  float fresnel = pow(1.0 - ndv, 3.0);
+  // ── Subtle Front & Back Rim Light (CharacterLight) ───────────────────────
+  float fresnel = pow(1.0 - ndv, 3.4);
   float frontFactor = smoothstep(-0.1, 0.65, ndl);
-  col += mix(uBackRimColor * uBackRimIntensity, uFrontRimColor * uFrontRimIntensity, frontFactor) * fresnel * 0.45;
+  col += mix(uBackRimColor * uBackRimIntensity, uFrontRimColor * uFrontRimIntensity, frontFactor) * fresnel * 0.24;
 
-  // Output linear HDR (true UnrealBloomPass + OutputPass handle glow & sRGB!)
-  gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
+  // Compress non-emissive peaks cleanly while preserving >1.0 HDR bloom on emissives
+  float isEmissive = (uHasEmissionAlpha > 0.5 && tex.a > 0.5 && stockingMask < 0.5) ? 1.0 : 0.0;
+  vec3 outCol = mix(fastTonemap(col), col, isEmissive);
+  gl_FragColor = vec4(max(outCol, vec3(0.0)), 1.0);
 }
 `;
 
@@ -458,6 +505,10 @@ const OUTLINE_VERT = /* glsl */ `
   attribute vec4 _stocking_coords;
 #endif
 attribute vec2 _footwear;
+attribute vec2 _bodice;
+
+uniform vec3 uBodiceOffsetL;
+uniform vec3 uBodiceOffsetR;
 
 uniform float uOutlineType;
 uniform float uOutlineWidth;
@@ -497,10 +548,16 @@ void main() {
   #include <morphtarget_vertex>
 
   vec3 bindPos = transformed;
+  // BodiceMotion 120Hz interactive spring displacement (Keqing mesh morph; zero on +Breast bone actors)
+  transformed += uBodiceOffsetL * _bodice.x + uBodiceOffsetR * _bodice.y;
   #ifdef HAS_STOCKING_COORDS
     if (_footwear.y < 0.5) {
       transformed += lxHoseHemDisplacement(_stocking_coords, normalize(normal));
     }
+  #endif
+  #ifdef IS_LINING
+    // Tuck inner Lining / InnerSkirt radially inward toward torso center so it never pokes through outer dress at rest
+    transformed.xz *= 0.89;
   #endif
 
   #include <skinning_vertex>
@@ -656,6 +713,8 @@ export async function upgradeGltfToPureToon(
     uRainGlint: { value: 0.65 },
     uHeadForward: { value: new THREE.Vector3(0, 0, 1) },
     uHeadRight: { value: new THREE.Vector3(1, 0, 0) },
+    uBodiceOffsetL: { value: new THREE.Vector3() },
+    uBodiceOffsetR: { value: new THREE.Vector3() },
   };
 
   const materials: THREE.ShaderMaterial[] = [];
@@ -755,6 +814,9 @@ export async function upgradeGltfToPureToon(
     if (!geo.attributes._footwear) {
       geo.setAttribute('_footwear', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     }
+    if (!geo.attributes._bodice) {
+      geo.setAttribute('_bodice', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+    }
 
     const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const matMeta = gltfMats.find((gm) => gm.name === origMat?.name)?.extras?.lingxiToon as Record<string, any> | undefined;
@@ -785,6 +847,7 @@ export async function upgradeGltfToPureToon(
     if (geo.attributes._uv1) defines.HAS_UV1 = '1';
     if (geo.attributes._stocking_coords) defines.HAS_STOCKING_COORDS = '1';
     if (geo.attributes._smooth_normal) defines.HAS_SMOOTH_NORMAL = '1';
+    if (kind === 5) defines.IS_LINING = '1';
     const hasVertColor = Boolean(geo.attributes.color);
     if (hasVertColor) defines.COLOR_0 = '1';
 
@@ -857,11 +920,12 @@ export async function upgradeGltfToPureToon(
     // so BackSide extrusion never paints dark black shells across inner cloak faces!
     if (!isTransparent && kind !== 5 && cullMode !== 0 && !/innerskirt|eyestar|body2/i.test(mesh.name)) {
       const rawOut = c3('_OutlineColor', c3('_OutlineColor0', [0.16, 0.11, 0.18]).toArray() as [number, number, number]);
-      // Prevent pure-black dead ink when Unity stores (0,0,0) placeholder; tint softly like ToonOutlineFragment
-      const outlineColor =
-        rawOut.r + rawOut.g + rawOut.b < 0.04
-          ? new THREE.Color(0.11, 0.08, 0.15)
-          : rawOut;
+      const outlineColor = new THREE.Color();
+      if (rawOut.r + rawOut.g + rawOut.b < 0.04) {
+        outlineColor.setRGB(0.14, 0.10, 0.18, THREE.SRGBColorSpace);
+      } else {
+        outlineColor.setRGB(rawOut.r, rawOut.g, rawOut.b, THREE.SRGBColorSpace);
+      }
       const outlineMat = new THREE.ShaderMaterial({
         vertexShader: OUTLINE_VERT,
         fragmentShader: OUTLINE_FRAG,
@@ -919,26 +983,28 @@ export async function upgradeGltfToPureToon(
     },
     applyLight(rig, lightDir) {
       uniforms.uLightDir.value.copy(lightDir).normalize();
-      uniforms.uMainLightColor.value.setRGB(...rig.mainLightColor);
+      uniforms.uMainLightColor.value.setRGB(...rig.mainLightColor, THREE.SRGBColorSpace);
       uniforms.uMainLightBrightness.value = rig.mainLightBrightness;
-      uniforms.uAmbientColor.value.setRGB(...rig.ambientColor);
+      uniforms.uAmbientColor.value.setRGB(...rig.ambientColor, THREE.SRGBColorSpace);
       uniforms.uAmbientBrightness.value = rig.ambientBrightness;
       uniforms.uAmbientOn.value = rig.ambientOn;
       uniforms.uColorTone.value = rig.colorTone;
-      uniforms.uFrontRimColor.value.setRGB(...rig.frontRimColor);
+      uniforms.uFrontRimColor.value.setRGB(...rig.frontRimColor, THREE.SRGBColorSpace);
       uniforms.uFrontRimIntensity.value = rig.frontRimIntensity;
-      uniforms.uBackRimColor.value.setRGB(...rig.backRimColor);
+      uniforms.uBackRimColor.value.setRGB(...rig.backRimColor, THREE.SRGBColorSpace);
       uniforms.uBackRimIntensity.value = rig.backRimIntensity;
     },
     applyHosiery(style, hemL, hemR) {
       if (!style) {
         uniforms.uHoseEnabled.value = 0;
+        uniforms.uHoseHems.value.set(0, 0, 0.92, 0);
         return;
       }
       uniforms.uHoseEnabled.value = 1;
       uniforms.uHose.value.set(style.pattern, style.density, style.gloss, style.roughness);
-      uniforms.uHoseDye.value.setRGB(...style.dye);
-      uniforms.uHoseTrim.value.setRGB(...style.trim);
+      // Critical: convert sRGB swatch colors into strict Linear space!
+      uniforms.uHoseDye.value.setRGB(...style.dye, THREE.SRGBColorSpace);
+      uniforms.uHoseTrim.value.setRGB(...style.trim, THREE.SRGBColorSpace);
       uniforms.uHoseDesign.value = style.design;
       uniforms.uHoseHems.value.set(hemR, hemL, style.top, style.hasHem ? 1 : 0);
       uniforms.uHosePattern.value =

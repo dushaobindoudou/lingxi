@@ -16,7 +16,7 @@ html, body, #app {
 
 #app {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: 1fr 364px;
 }
 
 #stage-wrap {
@@ -110,22 +110,22 @@ html, body, #app {
 #panel {
   height: 100%;
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   background: rgba(15, 12, 28, 0.96);
   border-left: 1px solid rgba(178, 146, 255, 0.18);
 }
 
 .card {
-  padding: 10px 12px;
+  padding: 9px 11px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .card h3 {
@@ -135,16 +135,162 @@ html, body, #app {
   letter-spacing: 0.02em;
 }
 
-.chip-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+.card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
 }
 
-.chip-grid.compact {
+.seg-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.seg-tabs .seg {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  border-radius: 999px;
+}
+
+/* Original Character Portrait Cards */
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.avatar-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(190, 165, 255, 0.18);
+}
+
+.avatar-btn img {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: #1b1330;
+}
+
+.avatar-btn span {
+  font-size: 10px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.avatar-btn.active {
+  background: linear-gradient(145deg, rgba(124, 86, 255, 0.55), rgba(163, 109, 255, 0.35));
+  border-color: #ffcd97;
+  box-shadow: 0 0 10px rgba(154, 108, 255, 0.35);
+}
+
+.avatar-btn.active img {
+  border-color: #ffcd97;
+}
+
+/* Original 17 Hosiery Photo Swatch Grid (Atelier look0..look16.png!) */
+.swatch-grid {
+  display: grid;
   grid-template-columns: repeat(3, 1fr);
-  max-height: 138px;
+  grid-auto-rows: 74px;
+  gap: 6px;
+  max-height: 244px;
   overflow-y: auto;
+  padding-right: 2px;
+}
+
+.swatch-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  height: 74px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: rgba(71, 39, 135, 0.32);
+  border: 1px solid rgba(190, 165, 255, 0.22);
+  overflow: hidden;
+  text-align: center;
+}
+
+.swatch-card img {
+  width: 100%;
+  height: 48px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #1c1333;
+  display: block;
+}
+
+.swatch-card .swatch-name {
+  display: block;
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 16px;
+  color: #efe7ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px;
+}
+
+.swatch-card .swatch-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffcd97;
+  color: #2f0e5b;
+  font-size: 10px;
+  font-weight: 800;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.swatch-card.active {
+  background: linear-gradient(145deg, rgba(124, 86, 255, 0.72), rgba(163, 109, 255, 0.48));
+  border-color: #ffcd97;
+}
+
+.swatch-card.active .swatch-check {
+  display: flex;
+}
+
+.swatch-card.active .swatch-name {
+  color: #ffe8c2;
+  font-weight: 600;
+}
+
+.chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.chip-grid.two-col {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.chip-grid.four-col {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 button, select, .file-btn {
@@ -153,8 +299,8 @@ button, select, .file-btn {
   background: rgba(255, 255, 255, 0.06);
   color: #efeaff;
   border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 11.5px;
+  padding: 5px 7px;
+  font-size: 11px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
@@ -175,7 +321,7 @@ button.active, button.primary {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .row > select, .row > input[type="range"] {
@@ -186,7 +332,7 @@ button.active, button.primary {
 .row label {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   color: #d6ccef;
 }

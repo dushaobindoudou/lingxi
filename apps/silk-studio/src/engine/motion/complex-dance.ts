@@ -308,6 +308,8 @@ export function buildComplexIdolDance(): MotionClip {
     bpm,
     loop: true,
     allowAirborne: false,
+    armSpace: 't-pose',
+    flatFoot: true,
     rootPos,
     rotations,
     morphs,
@@ -393,14 +395,15 @@ export function buildAuthenticKeqingIdle(csv?: KeqingIdleCsv | null): MotionClip
     const sRE = sampleCsv(csv?.subtle?.frames, 4, phase);
     const lRE = sampleCsv(csv?.listening?.frames, 4, other);
 
-    // Relax arms cleanly from A/T bind pose + authentic CSV deltas
+    // After RH normalization, leftUpperArm is strictly +X (negative Z drops down, positive Z raises).
+    // Keqing bind pose is -37 deg; adding -30 deg drops arms gracefully to -67 deg beside dress!
     addSample(
       rotations,
       'leftUpperArm',
       t,
       0.48 * sL[0] + 0.38 * lL[0] + 2.7 * shift(t - 0.23),
       0.48 * sL[1] + 0.38 * lL[1],
-      -34 + 0.48 * sL[2] + 0.38 * lL[2] - 2.2 + 1.6 * sh,
+      -30 + 0.48 * sL[2] + 0.38 * lL[2] - 1.8 + 1.4 * sh,
     );
     addSample(
       rotations,
@@ -414,9 +417,9 @@ export function buildAuthenticKeqingIdle(csv?: KeqingIdleCsv | null): MotionClip
       rotations,
       'rightUpperArm',
       t,
-      0.48 * sR[0] + 0.38 * lR[0] - 2.7 * shift(t - 0.23) - 24 * lf,
+      0.48 * sR[0] + 0.38 * lR[0] - 2.7 * shift(t - 0.23) - 18 * lf,
       0.48 * sR[1] + 0.38 * lR[1],
-      34 + 0.48 * sR[2] + 0.38 * lR[2] + 2.2 - 1.6 * sh - 12 * lf,
+      30 + 0.48 * sR[2] + 0.38 * lR[2] + 1.8 - 1.4 * sh + 8 * lf,
     );
     addSample(
       rotations,
@@ -435,6 +438,58 @@ export function buildAuthenticKeqingIdle(csv?: KeqingIdleCsv | null): MotionClip
     label: '原版刻晴 AttentiveIdle (CSV 烘焙)',
     source: 'native-idle',
     duration: seconds,
+    bpm: 60,
+    loop: true,
+    allowAirborne: false,
+    rootPos,
+    rotations,
+    morphs,
+  };
+}
+
+/**
+ * Natural relaxed showcase standing idle for non-Keqing characters.
+ * Computes exact arm delta from the rig's measured bindArmElevDeg to reach the authentic
+ * graceful standing angle (-65 deg, matching reference screenshots 02..06 without clipping hips!).
+ */
+export function buildNaturalShowcaseIdle(bindArmElevDeg: number, targetElevDeg = -65): MotionClip {
+  // For +X left arm, negative Z rotates downward; delta = targetElevDeg - bindArmElevDeg
+  const armDeltaZ = THREE.MathUtils.clamp(targetElevDeg - bindArmElevDeg, -24, 18);
+  const duration = 6.0;
+  const fps = 30;
+  const frames = Math.round(duration * fps);
+  const tau = Math.PI * 2;
+  const rootPos: Vec3Keyframe[] = [];
+  const rotations: Partial<Record<HumanoidBoneSlot, QuatKeyframe[]>> = {};
+  const morphs: Record<string, ScalarKeyframe[]> = { blink: [], smile: [] };
+
+  for (let i = 0; i <= frames; i++) {
+    const t = (i / frames) * duration;
+    const br = Math.sin((tau * t) / 3.0);
+    const sway = Math.sin((tau * t) / 6.0);
+    const blink = t > 2.4 && t < 2.62 ? Math.sin(((t - 2.4) / 0.22) * Math.PI) : 0;
+
+    rootPos.push({ time: t, v: [0.004 * sway, 0, 0] });
+    addSample(rotations, 'hips', t, 0, -0.8 * sway, 0.4 * sway);
+    addSample(rotations, 'spine', t, -0.8 * br, 0.8 * sway, -0.5 * sway);
+    addSample(rotations, 'chest', t, -1.0 * br, 0.6 * sway, -0.4 * sway);
+    addSample(rotations, 'head', t, 1.0 + 0.7 * br, 1.8 * sway, 1.0 * sway);
+
+    // Graceful relaxed arms floating slightly clear of hips/coat (matching 02..06 reference shots)
+    addSample(rotations, 'leftUpperArm', t, 2.0 + 0.7 * br, 1.5, armDeltaZ - 1.0 * br);
+    addSample(rotations, 'leftLowerArm', t, -7.0 - 1.0 * br, 0, 2.5);
+    addSample(rotations, 'rightUpperArm', t, 2.0 + 0.7 * br, -1.5, -armDeltaZ + 1.0 * br);
+    addSample(rotations, 'rightLowerArm', t, -7.0 - 1.0 * br, 0, -2.5);
+
+    morphs.blink.push({ time: t, v: Math.min(1, Math.max(0, blink)) });
+    morphs.smile.push({ time: t, v: 0.12 });
+  }
+
+  return {
+    id: `natural-stand-idle`,
+    label: '自然站姿待机',
+    source: 'native-idle',
+    duration,
     bpm: 60,
     loop: true,
     allowAirborne: false,

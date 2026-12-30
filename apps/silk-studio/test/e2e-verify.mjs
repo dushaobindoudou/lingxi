@@ -61,17 +61,19 @@ async function main() {
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => window.__silkStudio?.getTelemetry()?.ready === true, null, { timeout: 25000 });
 
-    // Helper: step deterministic frames and screenshot stage
+    // Helper: step deterministic frames and screenshot WebGL canvas instantaneously (zero Metal RAF timeout!)
     const stepAndSnap = async (frames, filename) => {
-      const snap = await page.evaluate((n) => {
+      const { snap, dataUrl } = await page.evaluate(({ n, wantImg }) => {
         const eng = window.__silkStudio;
         let last = eng.getTelemetry();
         for (let i = 0; i < n; i++) last = eng.stepFrame(1 / 60);
-        return last;
-      }, frames);
-      if (filename) {
-        const stage = page.locator('#stage-wrap');
-        await stage.screenshot({ path: path.join(SHOT_DIR, filename) });
+        return {
+          snap: last,
+          dataUrl: wantImg ? eng.canvas.toDataURL('image/png') : null,
+        };
+      }, { n: frames, wantImg: Boolean(filename) });
+      if (filename && dataUrl) {
+        await fs.writeFile(path.join(SHOT_DIR, filename), Buffer.from(dataUrl.split(',')[1], 'base64'));
       }
       return snap;
     };
@@ -108,38 +110,71 @@ async function main() {
     const tNightRain = await stepAndSnap(12, '02-keqing-night-rain-bloom.png');
     report.features.nightRain = { hosiery: tNightRain.hosieryIndex, fps: tNightRain.fps };
 
-    // Thigh-high + hem roll + tear with 3D TornYarn + Skirt XPBD 2 Pins
+    // Thigh-high + hem roll + tear with 3D TornYarn + Skirt XPBD 2 Pins (28x7 GarmentLayout!)
     await page.evaluate(() => {
       const e = window.__silkStudio;
-      e.setLighting(0.08, 20);
+      e.setLighting(0.05, 20);
       e.setRain({ enabled: false });
       e.setHosiery(11); // Lace thigh-high
       e.setHemHeights(0.54, 0.686);
       e.triggerSampleTear(1);
       e.triggerSampleTear(-1);
-      e.pinSkirtHem(2);
-      e.pinSkirtHem(11);
+      e.pinSkirtHem(3);
+      e.pinSkirtHem(25);
     });
-    const tPinTear = await stepAndSnap(20, '03-keqing-thigh-tear-yarn-pin.png');
+    const tPinTear = await stepAndSnap(24, '03-keqing-thigh-tear-yarn-pin.png');
+    assert.equal(tPinTear.skirtNodeCount, 196, 'Keqing must use full 28x7=196 GarmentLayout skirt nodes');
     assert.equal(tPinTear.tearCount, 2, '2 tears + 3D TornYarn strands expected');
     assert.equal(tPinTear.skirtPinCount, 2, '2 Skirt XPBD pins expected');
-    report.features.pinAndTear = { tears: tPinTear.tearCount, pins: tPinTear.skirtPinCount };
+    report.features.pinAndTear = { tears: tPinTear.tearCount, pins: tPinTear.skirtPinCount, skirtNodes: tPinTear.skirtNodeCount };
+
+    // Close-up legs shot matching Docs/Demo/stretch.jpg (120Hz stretch tent on left leg + jagged tear on right leg!)
+    await page.evaluate(() => {
+      const e = window.__silkStudio;
+      e.clearSkirtPins();
+      e.clearTears();
+      e.setHosiery(16); // Gradient purple-white thigh-high
+      e.setHemHeights(0.686, 0.686);
+      e.triggerSampleTear(1);
+      e.demoStockingStretch(-1, 0.058);
+      e.setCameraView(0, 0.02, 1.55, 0.50);
+    });
+    await stepAndSnap(18, '03b-closeup-stretch-and-tear.png');
+
+    // Close-up legs shot matching Docs/Demo/fold.jpg (double-stripe thigh-high rolled down to knee!)
+    await page.evaluate(() => {
+      const e = window.__silkStudio;
+      e.releaseStockingStretch();
+      e.clearTears();
+      e.setHosiery(12); // Double-stripe thigh-high
+      e.setHemHeights(0.46, 0.686);
+      e.setCameraView(0, 0.02, 1.55, 0.50);
+    });
+    await stepAndSnap(12, '03c-closeup-hem-roll-fold.png');
 
     // Barefoot (authentic YaeForefootL/R + Barefoot.shader) + Folded 3D Stockings on floor
     await page.evaluate(() => {
       const e = window.__silkStudio;
+      e.setCameraView(0, 0.05, 3.85, 0.72);
       e.clearSkirtPins();
       e.setBarefoot(true);
-      e.setHosiery(-1); // drops both folded 3D stockings onto floor!
+      e.setHosiery(-1); // drops both folded 3D stockings onto floor & reveals clean warm bare legs!
     });
     const tBareFold = await stepAndSnap(65, '04-keqing-barefoot-folded-floor.png');
     assert.equal(tBareFold.barefoot, true, 'Barefoot mode must engage authentic YaeForefoot meshes');
     assert.deepEqual(tBareFold.foldedActive, [true, true], 'Both 3D folded stocking bundles must spawn on floor');
     report.features.barefootAndFolded = { barefoot: tBareFold.barefoot, folded: tBareFold.foldedActive };
 
+    // Close-up floor shot verifying authentic YaeForefoot toes, detached heels, and 3D folded stockings
+    await page.evaluate(() => {
+      window.__silkStudio.setCameraView(0.18, 0.24, 1.35, 0.12);
+    });
+    await stepAndSnap(6, '04b-closeup-barefoot-and-folded.png');
+
     // Transparent Desktop Companion mode alpha verification!
     await page.evaluate(() => {
       const e = window.__silkStudio;
+      e.setCameraView(0, 0.04, 3.85, 0.80);
       e.setBarefoot(false);
       e.setHosiery(0);
       e.setQuality('desktop-transparent');

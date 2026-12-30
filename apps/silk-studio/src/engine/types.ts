@@ -181,40 +181,40 @@ export interface CharacterLightRig {
 /** Authentic CharacterLight Noon / Night extracted from scene.bundle */
 export const LIGHT_NOON: CharacterLightRig = {
   mainLightColor: [1.0, 0.965, 0.92],
-  mainLightBrightness: 1.08,
+  mainLightBrightness: 0.96,
   mainLightRatio: 1.0,
   pointLightColor: [0.98, 0.94, 1.0],
-  pointLightIntensity: 0.22,
-  ambientColor: [0.68, 0.72, 0.86],
-  ambientBrightness: 0.92,
+  pointLightIntensity: 0.18,
+  ambientColor: [0.76, 0.74, 0.88],
+  ambientBrightness: 0.90,
   ambientOn: 1.0,
-  ambientRatio: 0.85,
+  ambientRatio: 0.82,
   colorTone: 1.0,
-  frontRimColor: [0.96, 0.93, 1.0],
-  frontRimIntensity: 0.28,
-  backRimColor: [0.76, 0.82, 1.0],
-  backRimIntensity: 0.34,
-  bloomThreshold: 0.94,
-  bloomIntensity: 0.34,
+  frontRimColor: [0.96, 0.90, 1.0],
+  frontRimIntensity: 0.24,
+  backRimColor: [0.74, 0.80, 1.0],
+  backRimIntensity: 0.28,
+  bloomThreshold: 1.06,
+  bloomIntensity: 0.24,
 };
 
 export const LIGHT_NIGHT: CharacterLightRig = {
   mainLightColor: [0.68, 0.74, 0.98],
-  mainLightBrightness: 0.88,
+  mainLightBrightness: 0.82,
   mainLightRatio: 0.92,
   pointLightColor: [0.78, 0.74, 1.0],
-  pointLightIntensity: 0.32,
-  ambientColor: [0.42, 0.46, 0.74],
+  pointLightIntensity: 0.28,
+  ambientColor: [0.46, 0.48, 0.78],
   ambientBrightness: 0.76,
   ambientOn: 1.0,
-  ambientRatio: 0.9,
+  ambientRatio: 0.88,
   colorTone: 0.22,
   frontRimColor: [0.72, 0.76, 1.0],
-  frontRimIntensity: 0.38,
+  frontRimIntensity: 0.34,
   backRimColor: [0.58, 0.66, 1.0],
-  backRimIntensity: 0.48,
-  bloomThreshold: 0.86,
-  bloomIntensity: 0.48,
+  backRimIntensity: 0.42,
+  bloomThreshold: 0.96,
+  bloomIntensity: 0.36,
 };
 
 function lerp(a: number, b: number, t: number): number {
@@ -271,9 +271,22 @@ export const DEFAULT_RAIN: RainParams = {
   glint: 0.65,
 };
 
+export interface WindParams {
+  enabled: boolean;
+  strength: number; // 0..1.6
+  yawDeg: number;   // -180..180
+}
+
+export const DEFAULT_WIND: WindParams = {
+  enabled: true,
+  strength: 0.20,
+  yawDeg: 25,
+};
+
 export interface StudioState {
   characterId: CharacterId;
   hosieryIndex: number; // -1 = bare legs, 0..16 = preset
+  hosieryGloss: number; // 0..1 override
   barefoot: boolean;
   stance: StanceMode;
   quality: QualityMode;
@@ -281,6 +294,7 @@ export interface StudioState {
   lightTime: number; // 0 = noon (12:00), 1 = midnight (24:00)
   lightYawDeg: number;
   rain: RainParams;
+  wind: WindParams;
   danceId: string | null;
   dancePlaying: boolean;
   danceSpeed: number;

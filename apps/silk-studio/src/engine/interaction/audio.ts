@@ -162,28 +162,97 @@ export class SilkFabricAudio {
     }
   }
 
-  /** Subtle beat pulse when dancing (gives immediate rhythmic feedback synced to BPM) */
-  tickDanceBeat(danceTime: number, bpm: number, playing: boolean): void {
+  /** K-Pop & Dance multi-layer synth beat engine (Kick + Snare/Clap + Bass/Pluck synced to BPM!) */
+  tickDanceBeat(danceTime: number, bpm: number, playing: boolean, danceId = ''): void {
     if (!playing || !this.ctx || this.musicVolume <= 0.01) {
       this.lastBeatIdx = -1;
       return;
     }
-    const beatIdx = Math.floor((danceTime * bpm) / 60);
-    if (beatIdx === this.lastBeatIdx || beatIdx < 0) return;
-    this.lastBeatIdx = beatIdx;
+    // Sample on 8th-note grid so 150 BPM Jersey Club & 126 BPM House grooves feel punchy & authentic!
+    const stepIdx = Math.floor((danceTime * bpm * 2) / 60);
+    if (stepIdx === this.lastBeatIdx || stepIdx < 0) return;
+    this.lastBeatIdx = stepIdx;
 
     const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    const accent = beatIdx % 4 === 0;
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(accent ? 132 : 96, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
-    g.gain.setValueAtTime((accent ? 0.14 : 0.08) * this.musicVolume, now);
-    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
-    osc.connect(g).connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.12);
+    const isJersey = danceId === 'kpop-super-shy';
+    const isHouse = danceId === 'kpop-whiplash';
+    const stepInBar = stepIdx % 8;
+
+    // 1. Kick drum (Jersey Club 5-hit bounce pattern vs crisp 4-on-the-floor House kick)
+    const kickHit = isJersey
+      ? stepInBar === 0 || stepInBar === 2 || stepInBar === 4 || stepInBar === 5 || stepInBar === 7
+      : stepInBar % 2 === 0;
+    if (kickHit) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(stepInBar === 0 ? 148 : 118, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.085);
+      g.gain.setValueAtTime((stepInBar === 0 ? 0.16 : 0.11) * this.musicVolume, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+
+    // 2. Crisp synth chord pluck on off-beats / bar accents
+    if ((isJersey || isHouse) && (stepInBar === 0 || stepInBar === 3 || stepInBar === 6)) {
+      const notes = isJersey ? [523.25, 659.25, 783.99, 659.25] : [329.63, 392.0, 493.88, 369.99];
+      const bar = Math.floor(stepIdx / 8) % notes.length;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = isJersey ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(notes[bar] * (stepInBar === 6 ? 1.25 : 1), now);
+      g.gain.setValueAtTime(0.042 * this.musicVolume, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    }
+  }
+
+  /** Synthesize crisp game-ultimate burst SFX (Sub-bass impact + elemental chime/slash!) */
+  playUltimateSfx(id: string): void {
+    if (!this.ctx || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const vol = this.sfxVolume;
+
+    // 1. Deep cinematic sub-bass drop
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(160, now + 0.25);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.95);
+    subG.gain.setValueAtTime(0.001, now);
+    subG.gain.linearRampToValueAtTime(0.28 * vol, now + 0.36);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+    sub.connect(subG).connect(this.ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.2);
+
+    // 2. Elemental arpeggio / blade shimmer
+    const chords: Record<string, number[]> = {
+      'electro-slash': [587.33, 880.0, 1174.66, 1760.0],
+      'crimson-eclipse': [220.0, 261.63, 329.63, 196.0],
+      'hydro-carnival': [523.25, 659.25, 783.99, 1046.5, 1318.5],
+      'sakura-foxfire': [440.0, 587.33, 659.25, 880.0, 1174.66],
+    };
+    const freqs = chords[id] ?? chords['electro-slash'];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = id === 'crimson-eclipse' ? 'sawtooth' : id === 'electro-slash' ? 'triangle' : 'sine';
+      const t0 = now + 0.12 + idx * 0.08;
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * (id === 'electro-slash' ? 1.06 : 0.98), t0 + 0.55);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.075 * vol, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.65);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.68);
+    });
   }
 
   tick(dt: number): void {
