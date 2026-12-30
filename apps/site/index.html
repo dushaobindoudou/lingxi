@@ -3,54 +3,77 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>灵犀 Lingxi — macOS 桌面伙伴</title>
-<meta name="description" content="灵犀是你的 macOS 桌面伙伴。和 3D 小猫玩耍，按时休息，在需要时收到 AI 任务提醒。">
+<meta name="description" content="代码跑完了，猫会叫你。切换四种桌面猫，试试 Codex、Claude Code、Cursor 的任务提醒和每日健康计划。">
 <link rel="canonical" href="https://lingxi.vyagent.com/">
 <meta property="og:url" content="https://lingxi.vyagent.com/">
 <meta property="og:title" content="灵犀 Lingxi · A desktop companion for Mac">
 <meta property="og:description" content="Meet your 3D cat, take a break and keep track of your AI tools.">
-<meta property="og:image" content="https://lingxi.vyagent.com/studio/home.png">
+<meta property="og:image" content="https://lingxi.vyagent.com/desktop/Lingxi-X-en.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/src/styles.css">
 </head>
 <body>
 <header><a class="brand" href="#"><img src="/icon.png" width="40" height="40" alt="">灵犀 <span>Lingxi</span></a>
-<nav><a href="#health" data-en="Breaks">健康</a><a href="#models" data-en="Models">模型</a><a href="#setup" data-en="Set up">安装</a></nav>
-<a href="https://github.com/dushaobindoudou/lingxi">GitHub ↗</a><button id="language">English</button></header>
+<nav><a href="#models" data-en="Models">模型</a><a href="#desktop">Agent</a><a href="#film" data-en="Film">视频</a><a href="#health" data-en="Breaks">健康</a><a href="#setup" data-en="Set up">安装</a></nav>
+<a class="mobile-film" href="#film" data-en="▶ Film">▶ 视频</a><a href="https://github.com/dushaobindoudou/lingxi">GitHub ↗</a><button id="language">English</button></header>
 <main>
-<section class="hero">
-<div><small>LINGXI &nbsp; / &nbsp; macOS &nbsp; · &nbsp; 2.1</small>
-<h1 data-en="A little company for your Mac.">忙的时候，<br>有猫在身边。</h1>
-<p data-en="Play with a 3D cat between tasks. Get a gentle nudge to stretch or a heads-up when an AI tool needs you.">工作间隙，陪桌面上的小猫玩一会儿。到了休息时间，或是 AI 任务需要你确认时，灵犀会轻声提醒。</p>
-<div class="actions"><a class="cta" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-en="Download for Mac ↓">下载 macOS 版 ↓</a><a href="#film" data-en="▶ Watch demo">▶ 看演示</a></div>
-<p class="fine" data-en="macOS 12+ · Apple silicon & Intel. 3D requires Chrome with WebGPU and a separate local model pack.">macOS 12+ · Apple 芯片与 Intel。3D 功能需要支持 WebGPU 的 Chrome 和单独安装的本地模型包。</p>
+<section id="models" class="story">
+<div class="pin">
+<div class="intro"><div><small>LINGXI &nbsp; / &nbsp; MAC DESKTOP COMPANION</small>
+<h1 data-en="Meet your desktop crew.">你的桌面，今天谁来陪？</h1></div>
+<div class="actions"><a href="#film" data-en="▶ Watch film">▶ 看短片</a><a class="cta" href="#setup" data-en="Get Lingxi ↓">下载灵犀 ↓</a></div></div>
+<div class="stage">
+<div class="screen">
+<div id="reel"></div>
+<button class="prev" aria-label="Previous model">‹</button><button class="next" aria-label="Next model">›</button>
 </div>
+<aside class="guide"><div class="speech"><small data-en="NOVA · 3D GUIDE">星穹领航员 · 3D 向导</small><div id="talk" aria-live="polite"></div></div>
+<div class="pilot"><canvas id="pilot" aria-label="3D guide"></canvas></div></aside>
+</div>
+<div class="steps"></div>
+<div class="hint"><span data-en="↓ Scroll or choose a companion">↓ 下滚切换伙伴，也可以直接点选</span><span data-en="Preview · Local model pack required">新版预览 · 需本地模型包</span></div>
+</div></section>
+<section class="hero" id="desktop">
+<div><small>LINGXI 2.1 &nbsp; / &nbsp; macOS</small>
+<h2 data-en="Your cat knows when the build is done.">代码跑完了，<br>猫会叫你。</h2>
+<p data-en="Keep working while your agents run. Lingxi lives on your Mac desktop and reacts when a task finishes, a test fails or a tool needs your approval.">让 Agent 在后台跑。任务完成、测试出错、需要你确认时，灵犀会在 Mac 桌面上抬起爪子，把消息带给你。</p>
+<div class="actions"><a class="cta" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-en="Download for Mac ↓">下载 macOS 版 ↓</a><a href="#film" data-en="▶ Watch demo">▶ 看演示</a></div>
+<p class="fine" data-en="macOS 12+ · Apple silicon & Intel. 3D needs Chrome with WebGPU and a separate local model pack.">macOS 12+ · Apple 芯片与 Intel。3D 伙伴需支持 WebGPU 的 Chrome 和单独的本地模型包。</p></div>
+<div class="demo">
+<div class="desktop">
+<div class="menubar"><strong>Lingxi</strong>　 Finder　 Terminal <span>◒　 ▰　 <i id="clock">10:00</i></span></div>
+<div class="terminal"><div class="traffic">● <em>●</em> <i>●</i> <span>~/studio</span></div>
+<div class="lines"><div id="agent"></div><div id="cmd"></div><div id="result"></div><div class="prompt">❯ ▍</div></div></div>
+<div class="bubble" role="status"><b id="source"></b><div id="reply"></div></div>
+<button id="pet" aria-label="摸摸小猫"><img alt="" id="actor" src="/desktop/lingxi-0.webp"></button>
+<div class="dock" aria-hidden="true"><strong>❯_</strong><img src="/marks/codex.svg" alt=""><img src="/marks/claude.svg" alt=""><img src="/marks/cursor.svg" alt=""><img src="/icon.png" alt=""></div>
+</div>
+<div class="events"><button data-event="0" data-en="✓ Done">✓ 完成</button><button data-event="1" data-en="↗ Approval">↗ 待确认</button><button data-event="2" data-en="! Failed">! 出错</button><button data-event="3" data-en="☕ Break">☕ 休息</button></div>
+<div class="switcher"></div>
+<div class="caption"><span id="modelName"></span> · <span data-en="Interactive simulation · Try an event or pet the cat">桌面模拟演示 · 点选事件或摸摸小猫</span></div>
+</div></section>
+<section id="agents"><small>01 &nbsp; / &nbsp; AGENTS + MCP</small><h2 data-en="Know which agent needs you.">哪一个 Agent 在等你？</h2>
+<p data-en="Connect your tools to route task updates to the desktop. The bubble identifies the source. Approve requests in the original tool. Review access and recent calls in Lingxi.">把常用工具接入灵犀。气泡标明消息来源，任务有进展再切回对应窗口。授权操作仍在原工具里完成，灵犀的设置中可查看权限与最近调用。</p>
+<div class="hosts"></div></section>
+<section id="looks" class="paper"><div><small>02 &nbsp; / &nbsp; WEBGPU</small>
+<h2 data-en="One desktop. A different companion every day.">换个伙伴，<br>换种心情。</h2>
+<p data-en="Switch between four cats above. Try 38 coats in Looks, or play with a wand, yarn and a laser. Compatible local packs can add a fifth cat or human companions. External assets are separate.">在上方切换四种猫咪。应用里有 38 种毛色，还能玩逗猫棒、毛线球和激光笔。匹配的本地资源可解锁第五种猫和人形伙伴，外部角色资源需单独准备。</p><a class="back" href="#models" data-en="Try the models ↑">回到桌面换模型 ↑</a></div>
 <figure><img id="view" src="/studio/home.png" width="960" height="680" alt="Lingxi 2.1">
 <figcaption><button data-view="home" aria-pressed="true" data-en="Home">主页</button><button data-view="health" data-en="Health">健康</button><button data-view="play" data-en="Play">互动</button></figcaption></figure>
 </section>
 <section id="health" class="paper">
-<div><small>01 &nbsp; / &nbsp; DAILY BREAKS</small><h2 data-en="When did you last look up?">上次抬头，<br>是什么时候？</h2>
-<p data-en="Turn on Health for five daily reminders. Switch it off anytime without losing your own schedule. Missed breaks over half an hour old are skipped.">打开「健康」，每天五次提醒。随时关闭，自己添加的日程依然保留。错过超过半小时的休息提醒会自动跳过。</p></div>
-<ol><li><time>10:00</time><b data-en="Drink water and relax your shoulders">喝口水，放松肩膀</b></li>
-<li><time>11:30</time><b data-en="Look into the distance">抬头看看远处</b></li>
-<li><time>14:30</time><b data-en="Change position and stretch">换个姿势，伸个懒腰</b></li>
-<li><time>16:00</time><b data-en="Refill your water">给杯子添点水</b></li>
-<li><time>17:30</time><b data-en="Stand up and take a short walk">起身走走</b></li></ol>
+<div><small>03 &nbsp; / &nbsp; IN PREVIEW</small><h2 data-en="Breaks that follow your rhythm.">跟着你的节奏，<br>提醒你歇一歇。</h2>
+<p data-en="In the new preview, Lingxi suggests breaks based on focus time and interaction frequency. Tell it when you’ve rested to reset the timer. The current 2.1 release uses a fixed schedule.">新版预览会根据连续专注时长与交互频率建议休息时机。点「刚休息过」即可重新计时。当前公开版 2.1 仍使用固定日程。</p></div>
+<img class="well" src="/studio/health.png" alt="Lingxi Health" loading="lazy">
 </section>
-<section id="models"><small>02 &nbsp; / &nbsp; WEBGPU</small>
-<h2 data-en="Pick a companion.">今天，谁陪你？</h2>
-<p data-en="Explore 38 coats in Looks. A compatible pack adds a fifth model, the white tabby. Availability depends on your local files.">在「装扮」里挑选体型和 38 种毛色。支持第五种体型「狸花加白猫」，可用模型以本地资源包为准。</p>
-<div class="cats">
-<figure><img src="/cats/lingxi.webp" alt="" loading="lazy"><b data-en="Lingxi kitten">灵犀奶猫</b></figure>
-<figure><img src="/cats/a.webp" alt="" loading="lazy"><b data-en="Lean shorthair">修长短毛猫</b></figure>
-<figure><img src="/cats/b.webp" alt="" loading="lazy"><b data-en="Round shorthair">圆润短毛猫</b></figure>
-<figure><img src="/cats/c.webp" alt="" loading="lazy"><b data-en="Balinese">长毛巴厘猫</b></figure>
-</div></section>
-<section id="film" class="paper film"><div><small>03 &nbsp; / &nbsp; STUDIO</small><h2 data-en="Inside Lingxi">走进灵犀</h2><p data-en="A silent recording of the new studio, captured in a browser with the live WebGPU model and simulated desktop services.">看小猫转头、查看健康计划、切换空间和互动。新版界面浏览器实录，使用实时 WebGPU 模型和模拟桌面服务，无声。</p></div>
-<video controls playsinline preload="none" poster="/studio/home.png" width="960" height="680" src="/studio/lingxi.mp4" aria-label="Lingxi studio demo"></video></section>
-<section><small>04 &nbsp; / &nbsp; MCP</small><h2 data-en="Leave the terminal in the background.">不用一直盯着终端。</h2>
-<p data-en="Connect a coding tool to see when a task finishes, fails or needs approval. Review permissions and recent calls in Settings. Integrations are optional.">按需接入 AI 工具。任务完成、出错或等待确认时，通过气泡和动作提醒。在「设置」里查看权限和最近的调用记录。</p>
-<div class="hosts"></div></section>
+<section id="film" class="paper film">
+<div><small>04 &nbsp; / &nbsp; DEMO</small><h2 data-en="See Lingxi in action.">看灵犀怎么回应。</h2>
+<p data-en="Follow Nova through four spaces and see how cats respond to agent events. Both films combine the preview UI with recorded WebGPU animations and simulated services.">看四只猫如何回应模拟的桌面事件。也可以切换到界面导览，浏览健康计划、主题和互动。实录使用浏览器实时渲染和模拟桌面服务。</p>
+<div class="actions"><a id="saveFilm" download href="/desktop/Lingxi-X-zh.mp4" data-en="Download the 27s clip ↓">下载 27 秒短片 ↓</a></div></div>
+<figure><video controls playsinline preload="none" poster="/desktop/Lingxi-X-zh.jpg" width="1440" height="1080" src="/desktop/Lingxi-X-zh.mp4" aria-label="Lingxi demo"></video>
+<figcaption><button id="desktopFilm" aria-pressed="true" data-en="Desktop demo">桌面演示</button><button id="studioFilm" aria-pressed="false" data-en="App tour">界面导览</button></figcaption></figure>
+</section>
 <section id="setup"><small>05 &nbsp; / &nbsp; SETUP</small><h2 data-en="Bring Lingxi to your Mac.">把灵犀带到桌面。</h2>
 <p data-en="Download the universal DMG and drag Lingxi to Applications. For 3D, install Google Chrome and a compatible model pack you already have permission to use. External models and audio are excluded from the public download.">下载通用版 DMG，把「灵犀」拖入「应用程序」。使用 3D 伙伴需要安装 Google Chrome，并准备已获授权的匹配模型包。公开安装包不附带外部模型和角色音频。</p>
 <p data-en="Already have a pack? Run this from the repository with Node.js 22+ and restart Lingxi.">已有匹配模型包时，在仓库根目录使用 Node.js 22+ 运行以下命令，然后重启灵犀。</p>
