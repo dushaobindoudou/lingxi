@@ -1,4 +1,5 @@
 import { decodeAlbedo } from './human-albedo.ts';
+import { repairHumanSkinning } from './human-skin-fix.ts';
 import { cuffHeights } from './silk/cuff.ts';
 import wardrobeShader from './silk/wardrobe.glsl?raw';
 import { hosieryHemShader } from './silk/hem.ts';
@@ -1577,6 +1578,9 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
   }
 
   gltf.scene.updateMatrixWorld(true);
+  // Purify cross-skinned arm-to-cloth vertices and stitch upper thigh <-> pelvis seamlessly
+  // so running, high kicks & K-Pop dances never tear thighs or snag coats/sleeves on arms!
+  repairHumanSkinning(root, characterId);
   const fullBox = new THREE.Box3();
   for (const m of meshesToUpgrade) {
     if (!m.visible) continue;

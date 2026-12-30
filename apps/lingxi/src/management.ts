@@ -63,6 +63,7 @@ import './studio.css';
 import type { LookTarget } from './human-contact.ts';
 import { setSheet, setupStudio, notify } from './ui/studio.ts';
 import { setupCatPreview, type CatPreviewController } from './ui/cat-preview.ts';
+import healthPlan from '../../../integrations/skills/lingxi-health/assets/plan.json';
 import homeCatUrl from '../../../assets/tray-menu/v1/lingxi-resting-cat.png';
 import catAvatarUrl from './assets/app-icon.png';
 // The MCP tool table is rendered from the server package's own catalogue rather than typed into
@@ -81,6 +82,7 @@ let activeKittenCoatGroup = '全部';
 let kittenAvailability = 'missing-pack';
 let companionForm: CompanionForm = 'cat';
 let companionName = '灵犀';
+let humanNames: Record<string, string> = {};
 let activeHumanModel: HumanModelId = DEFAULT_HUMAN_MODEL;
 let activeHumanConfigCategory: HumanConfigCategory = 'wardrobe';
 let activeHumanLooks: Record<string, Record<string, string>> = loadHumanLooks();
@@ -250,6 +252,7 @@ interface Status {
   kittenAvailability?: string;
   form?: string;
   humanModel?: string;
+  humanNames?: Record<string, string>;
   humanLooks?: Record<string, Record<string, string>>;
   autoEffects?: { enabled: boolean };
 }
@@ -482,7 +485,8 @@ function renderHomeQuickActions() {
 
 function updateSceneTools() {
   document.getElementById('scene-tools')!.hidden = companionForm !== 'human';
-  document.getElementById('scene-undo')!.hidden = !tearsOf(currentHumanLookMap().tears).length;
+  document.querySelector<HTMLButtonElement>('#scene-undo')!.disabled = !tearsOf(currentHumanLookMap().tears).length;
+  document.getElementById('scene-shoes')!.hidden = !currentHuman().looks.some(group => group.id === 'shoes');
   const shoesBtn = document.getElementById('scene-shoes')!;
   const label = shoesBtn.querySelector('span');
   const text = currentHumanLookMap().shoes === 'off' ? '穿鞋' : '脱鞋';
@@ -495,8 +499,10 @@ function renderHomeHero() {
   const human = companionForm === 'human';
   document.getElementById('pet-expand-preview')!.hidden = human;
   document.getElementById('home-portrait-stage')!.hidden = !human;
-  catPreview?.setActive(!human);
+  document.getElementById('camera-section')!.hidden = human;
+  document.getElementById('human-camera-section')!.hidden = !human;
   if (!human) catPreview?.setAppearance(activeKittenModel, activeKittenCoat);
+  catPreview?.setActive(!human);
   renderHomeQuickActions();
   const treatsLabel = document.getElementById('metric-treats-label');
   if (treatsLabel) treatsLabel.textContent = human ? '投喂' : '鱼干';
@@ -572,9 +578,7 @@ function setVisibilityButtonLabel(visible: boolean) {
 }
 
 function setIdentityFields(name: string, personality: string) {
-  const nameInput = document.getElementById('cat-name-input') as HTMLInputElement | null;
   const personalityInput = document.getElementById('cat-personality-input') as HTMLTextAreaElement | null;
-  if (nameInput && document.activeElement !== nameInput) nameInput.value = name;
   if (personalityInput && document.activeElement !== personalityInput) personalityInput.value = personality;
   companionName = name;
   renderBrand();
@@ -585,8 +589,13 @@ function setIdentityFields(name: string, personality: string) {
 
 function renderBrand() {
   const isHuman = companionForm === 'human';
-  document.getElementById('sidebar-cat-name')!.textContent =
-    isHuman ? currentHuman().name : companionName || '灵犀猫';
+  const name = isHuman ? humanNames[activeHumanModel] || currentHuman().name : companionName || '灵犀猫';
+  document.getElementById('sidebar-cat-name')!.textContent = name;
+  document.getElementById('choose')!.title = name + ' · 切换伙伴或修改昵称';
+  document.getElementById('nickname-label')!.textContent = isHuman ? '伙伴昵称' : '宠物昵称';
+  const input = document.querySelector<HTMLInputElement>('#cat-name-input')!;
+  if (document.activeElement !== input) input.value = name;
+  input.placeholder = isHuman ? currentHuman().name : '灵犀';
   const avatar = document.getElementById('choose-avatar') as HTMLImageElement | null;
   if (avatar) avatar.src = isHuman ? currentHuman().avatar : catAvatarUrl;
 }
@@ -659,6 +668,7 @@ function renderKittenModelOptions(activeModel: string) {
           void invoke('set_kitten_model', { model: model.id }).catch(() => {
             loadingKittenModel = null;
             renderKittenModelOptions(previousModel);
+            catPreview?.setAppearance(previousModel, activeKittenCoat);
             notify('切换失败，请检查桌面应用与模型包');
           });
         });
@@ -728,7 +738,7 @@ function renderHomeModelSwitcher() {
     const isActive = companionForm === 'human' && model.id === activeHumanModel;
     btn.classList.toggle('active', isActive);
     btn.style.setProperty('--chip-accent', model.theme.accent);
-    btn.innerHTML = `<img src="${model.avatar}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(model.name)}</b><small>${escapeHtml(model.title)}</small></span>`;
+    btn.innerHTML = `<img src="${model.avatar}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(humanNames[model.id] || model.name)}</b><small>${escapeHtml(humanNames[model.id] ? model.name : model.title)}</small></span>`;
     btn.addEventListener('click', () => selectHumanModel(model.id));
     return btn;
   });
@@ -1041,7 +1051,7 @@ function openHeroLightbox(mode: 'human' | 'cat') {
     if (humanStage) humanStage.hidden = true;
     if (controls) controls.hidden = true;
     if (petStage) petStage.hidden = false;
-    if (petImg) petImg.src = homeCatUrl;
+    if (petImg) { petImg.src = homeCatUrl; petImg.hidden = !document.getElementById('cat-live-large')!.hidden; }
     if (badge) badge.textContent = '猫咪';
     if (nameEl) nameEl.textContent = companionName || '灵犀';
     if (enEl) enEl.textContent = 'LINGXI CAT';
@@ -1052,7 +1062,7 @@ function openHeroLightbox(mode: 'human' | 'cat') {
   if (humanStage) humanStage.hidden = false;
   if (controls) controls.hidden = false;
   if (badge) badge.textContent = human.title;
-  if (nameEl) nameEl.textContent = human.name;
+  if (nameEl) nameEl.textContent = humanNames[human.id] || human.name;
   if (enEl) enEl.textContent = human.en;
   syncStageEnvironmentVisuals(currentHumanLookMap(human));
   syncHumanPreviews();
@@ -1087,7 +1097,6 @@ function setupAppearanceTabs() {
   const catStage = document.getElementById('pet-expand-preview');
   catStage?.addEventListener('click', () => {
     catPreview?.triggerPet();
-    void emit('do-cute', {}).catch(() => {});
   });
   catStage?.addEventListener('dblclick', () => openHeroLightbox('cat'));
   // Lightbox close handlers
@@ -1270,21 +1279,38 @@ function renderHumanConfig() {
       }
 
       const options = document.createElement('div');
-      options.className = 'human-config-options';
+      const hasThumbs = (group.options ?? []).some((o) => Boolean(o.preview));
+      options.className = hasThumbs ? 'human-config-options has-thumbs' : 'human-config-options';
       for (const option of group.options ?? []) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'human-config-option';
+        button.className = option.preview ? 'human-config-option is-thumb' : 'human-config-option';
         button.dataset.lookOption = option.id;
         button.classList.toggle('active', option.id === selected);
         button.setAttribute('aria-pressed', option.id === selected ? 'true' : 'false');
-        if (option.swatch) {
-          const dot = document.createElement('i');
-          dot.className = 'option-swatch';
-          dot.style.backgroundColor = option.swatch;
-          button.append(dot);
+        if (option.preview) {
+          const thumbWrap = document.createElement('span');
+          thumbWrap.className = 'option-thumb-wrap';
+          const img = document.createElement('img');
+          img.className = 'option-thumb';
+          img.src = option.preview;
+          img.alt = option.label;
+          img.loading = 'lazy';
+          img.draggable = false;
+          thumbWrap.append(img);
+          const caption = document.createElement('span');
+          caption.className = 'option-thumb-label';
+          caption.textContent = option.label;
+          button.append(thumbWrap, caption);
+        } else {
+          if (option.swatch) {
+            const dot = document.createElement('i');
+            dot.className = 'option-swatch';
+            dot.style.backgroundColor = option.swatch;
+            button.append(dot);
+          }
+          button.append(document.createTextNode(option.label));
         }
-        button.append(document.createTextNode(option.label));
         button.addEventListener('click', () => {
           if (group.id === 'hosieryPreset') {
             const p = HOSIERY_PRESET_BY_ID[option.id];
@@ -1456,10 +1482,10 @@ function renderHumanActionGrid() {
   const motionGrid = document.getElementById('human-motion-grid');
   if (motionGrid) {
     motionGrid.replaceChildren(
-      ...HUMAN_ACTIONS.filter(a=>a.id==='entrance'||a.id==='squat'||a.id.startsWith('dance-')).map(action=>{
+      ...HUMAN_ACTIONS.filter(a=>a.id==='entrance'||a.id==='squat'||a.id.startsWith('dance-')||a.id.startsWith('ult-')).map(action=>{
         const chip=document.createElement('button');
         chip.type='button';
-        chip.className='action-chip';
+        chip.className=action.id.startsWith('ult-')?'action-chip action-chip-ult':'action-chip';
         chip.dataset.stageAction=action.id;
         chip.textContent=action.label;
         chip.title=action.label+' · '+(action.durationMs/1000).toFixed(1)+' 秒';
@@ -1803,6 +1829,7 @@ interface AgentCall {
 }
 
 interface HomeActivity {
+  stale?: boolean;
   key: string;
   attention: boolean;
   revision: number;
@@ -1875,6 +1902,40 @@ function renderHomeAgents(data: AgentActivity): { key: string; revision: number 
     Number(b.attention) - Number(a.attention) || b.updatedAt - a.updatedAt,
   );
   const registered = data.agents.filter((agent) => agent.seen);
+  const strip = document.querySelector<HTMLElement>('#agent-strip > span')!;
+  const statuses = new Map<string, {look: AgentLook; label: string; time: number; attention: boolean}>();
+  for (const row of recent) {
+    const id = row.agent || row.provider;
+    const key = agentTarget(id) || id;
+    if (statuses.has(key)) continue;
+    const display = registered.find(agent => agent.id === id);
+    statuses.set(key, {
+      look: agentLook({...display, id, provider:row.provider, name:row.name || display?.name}),
+      label: row.stale ? '暂无更新' : TASK_STATE_LABELS[row.state] ?? row.state,
+      time: row.updatedAt, attention: row.attention,
+    });
+  }
+  for (const agent of registered) {
+    const key = agentTarget(agent.id) || agent.id;
+    if (!statuses.has(key)) statuses.set(key, {look:agentLook(agent), label:'已接入', time:agent.lastSeen, attention:false});
+  }
+  const reports = Array.from(statuses.values()).sort((a,b) => b.time - a.time);
+  const nodes = reports.map(({look, label, time, attention}) => {
+    const item = document.createElement('span');
+    item.title = [look.name, label, relativeTime(time)].join(' · ');
+    item.className = 'live-agent';
+    if (attention) item.classList.add('needs-attention');
+    const state = document.createElement('small');
+    state.textContent = label;
+    const labelNode = document.createElement('span');
+    labelNode.textContent = look.name;
+    item.append(agentChip(look, 'live-mark'), labelNode, state);
+    return item;
+  });
+  strip.classList.toggle('compact', nodes.length > 2);
+  strip.replaceChildren(...(nodes.length ? nodes : ['Agent 暂无报告']));
+  strip.parentElement!.setAttribute('aria-label', nodes.map(n => n.title).join('，') || 'Agent 暂无报告');
+
   for (const host of ['dsh', 'agy', 'workbuddy', 'doubao', 'cursor']) {
     const badge = document.getElementById(`${host}-status-badge`);
     const activity = recent.find((row) => agentTarget(row.agent || row.provider) === host);
@@ -2107,7 +2168,12 @@ async function initAgentPermissions(): Promise<void> {
   await refresh();
   // The log is the live half of this page: a user who just granted a tier is watching for the
   // next call to land.
-  window.setInterval(() => void refresh(), 4000);
+  let update = 0;
+  void listen('agent-activity-changed', () => {
+    if (update || document.hidden) return;
+    update = window.setTimeout(() => { update = 0; void refresh(); }, 150);
+  }).catch(() => {});
+  window.setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
   window.addEventListener('focus', () => void refresh());
   window.addEventListener('lingxi-page-change', () => void refresh());
   document.addEventListener('visibilitychange', () => {
@@ -2154,13 +2220,64 @@ async function initHomeReminders(): Promise<void> {
   const result = document.getElementById('home-reminder-result');
   if (!list) return;
 
+  const toggle = document.querySelector<HTMLInputElement>('#health-toggle')!;
+  const health = document.getElementById('health')!;
+  const plans = document.getElementById('health-list')!;
+  const summary = document.getElementById('health-state')!;
+  const entries = healthPlan.map(({time,text}) => {
+    const li = document.createElement('li');
+    const clock = document.createElement('time');
+    clock.textContent = time;
+    li.append(clock, text);
+    plans.append(li);
+    return {li, time};
+  });
+  let changing = false;
+  let request = 0;
+  toggle.onchange = async () => {
+    const enabled = toggle.checked;
+    changing = toggle.disabled = true;
+    request++;
+    try {
+      const times = enabled ? entries.map(({time}) => {
+        const [h,m] = time.split(':').map(Number);
+        const due = new Date();
+        due.setHours(h, m, 0, 0);
+        if (due.getTime() <= Date.now() + 1000) due.setDate(due.getDate()+1);
+        return due.getTime();
+      }) : null;
+      await invoke('set_health_plan', {times});
+      notify(enabled ? '每日健康计划已开启' : '已关闭健康计划，其他日程保留');
+    } catch (err) {
+      toggle.checked = !enabled;
+      notify(String(err));
+    } finally {
+      changing = false;
+      await refresh();
+      toggle.disabled = false;
+    }
+  };
+
   async function refresh() {
+    if (changing) return;
+    const ticket = ++request;
     let reminders: Reminder[];
     try {
       reminders = await invoke<Reminder[]>('get_reminders');
     } catch (error) {
       console.error('[lingxi-management] get_reminders failed', error);
       return;
+    }
+    if (ticket !== request) return;
+    const scheduled = reminders.filter(r => r.id.startsWith('health:'));
+    toggle.checked = scheduled.length > 0;
+    toggle.disabled = false;
+    health.classList.toggle('is-on', toggle.checked);
+    summary.textContent = scheduled.length
+      ? '下次提醒 · ' + reminderWhen(scheduled[0].due)
+      : '开启后每天由桌面伙伴提醒你休息。';
+    for (const {li, time} of entries) {
+      li.hidden = toggle.checked && !scheduled.some(r => r.id === 'health:' + time);
     }
     list!.replaceChildren();
     if (!reminders.length) {
@@ -2191,7 +2308,7 @@ async function initHomeReminders(): Promise<void> {
       if (reminder.from) {
         const from = document.createElement('span');
         from.className = 'home-reminder-from';
-        from.textContent = reminder.from === '你' ? '你设的' : `${agentLook({ id: reminder.from }).name} 设的`;
+        from.textContent = reminder.id.startsWith('health:') ? '健康计划' : reminder.from === '你' ? '你设的' : `${agentLook({ id: reminder.from }).name} 设的`;
         row.append(from);
       }
       const cancel = document.createElement('button');
@@ -2436,7 +2553,6 @@ async function initClaudeAdapter() {
 async function main() {
   mountIcons();
   setupNav();
-  catPreview = setupCatPreview();
   setupHomeHero();
   document.getElementById('scene-undo')!.onclick=undoDamage;
   document.addEventListener('keydown',e=>{
@@ -2473,12 +2589,15 @@ async function main() {
     if (v) version.textContent = `灵犀 v${v}`;
   }
   const status = await invoke<Status>('get_status').catch(() => null);
+  catPreview = setupCatPreview();
   if (!status) {
+    renderHomeHero();
     document.getElementById('kitten-model-hint')!.textContent = '3D 实时';
     return;
   }
   setCompanionForm(status.form);
   setHumanModel(status.humanModel);
+  humanNames = status.humanNames ?? {};
   if (status.humanLooks && typeof status.humanLooks === 'object') {
     activeHumanLooks = { ...activeHumanLooks, ...status.humanLooks };
     saveHumanLooks();
@@ -2640,16 +2759,30 @@ async function main() {
     });
   }
 
-  document.getElementById('save-identity')?.addEventListener('click', () => {
-    const name = (document.getElementById('cat-name-input') as HTMLInputElement).value;
-    const personality = (document.getElementById('cat-personality-input') as HTMLTextAreaElement).value;
-    void invoke('set_cat_identity', { name, personality });
-    const hint = document.getElementById('identity-saved-hint');
-    if (hint) {
-      hint.hidden = false;
-      setTimeout(() => { hint.hidden = true; }, 1500);
-    }
+  const save = document.querySelector<HTMLButtonElement>('#save-identity')!;
+  const input = document.querySelector<HTMLInputElement>('#cat-name-input')!;
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { input.blur(); save.click(); }
   });
+  save.onclick = async () => {
+    const name = input.value.trim();
+    const model = activeHumanModel;
+    save.disabled = true;
+    try {
+      if (companionForm === 'human') {
+        await invoke('set_human_name', {model, name});
+        humanNames[model] = name;
+      } else {
+        const personality = document.querySelector<HTMLTextAreaElement>('#cat-personality-input')!.value;
+        await invoke('set_cat_identity', {name, personality});
+        companionName = name || '灵犀';
+      }
+      renderBrand();
+      renderHomeModelSwitcher();
+      notify('昵称已保存');
+    } catch { notify('昵称保存失败，请重试'); }
+    finally { save.disabled = false; }
+  };
 
   // Committed on 'change' (pointer release), not every 'input' tick - these persist to
   // disk and broadcast an event on every call (see TrayState::persist), so firing on
@@ -2672,7 +2805,10 @@ async function main() {
     setIdentityFields(event.payload.name, event.payload.personality);
   });
   void listen<PersonalityTraits>('set-personality-traits', (event) => setTraitSliders(event.payload));
-  void listen<string>('set-kitten-model', (event) => renderKittenModelOptions(event.payload));
+  void listen<string>('set-kitten-model', (event) => {
+    renderKittenModelOptions(event.payload);
+    catPreview?.setAppearance(activeKittenModel, activeKittenCoat);
+  });
   void listen<string>('set-form', (event) => {
     setCompanionForm(event.payload);
     renderCompanionForm();
@@ -2687,6 +2823,7 @@ async function main() {
   });
   void listen<string>('set-kitten-coat', (event) => {
     activeKittenCoat = normalizeKittenCoat(event.payload);
+    catPreview?.setAppearance(activeKittenModel, activeKittenCoat);
     renderKittenCoatCards(activeKittenCoat);
   });
   void listen<string>('set-camera', (event) => renderCameraOptions(event.payload));

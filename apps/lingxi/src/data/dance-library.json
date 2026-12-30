@@ -1,1 +1,76 @@
-[]
+[
+  {
+    "id": "dance-super-shy",
+    "label": "韩团舞 · Super Shy",
+    "bpm": 150,
+    "keys": [
+      [0, {}],
+      [1, { "sway": 0.055, "roll": -6, "twist": -14, "turn": 10, "look": -8, "tilt": 10, "openL": 78, "openR": 32, "reachL": -46, "reachR": -28, "elbowL": -44, "elbowR": -86, "waveL": 24, "waveR": -18, "hipL": -26, "kneeL": 44, "ankleL": -14, "hipR": -8, "kneeR": 16, "ankleR": -8, "sideL": 8 }],
+      [2, { "sway": -0.055, "roll": 6, "twist": 14, "turn": -10, "look": 8, "tilt": -10, "openL": 32, "openR": 78, "reachL": -28, "reachR": -46, "elbowL": -86, "elbowR": -44, "waveL": -18, "waveR": 24, "hipL": -8, "kneeL": 16, "ankleL": -8, "hipR": -26, "kneeR": 44, "ankleR": -14, "sideR": 8 }],
+      [3, { "sway": 0.062, "roll": -7, "twist": -16, "turn": 12, "look": -10, "tilt": 11, "openL": 86, "openR": 36, "reachL": -52, "reachR": -30, "elbowL": -38, "elbowR": -90, "waveL": 28, "waveR": -22, "hipL": -28, "kneeL": 46, "ankleL": -14, "hipR": -10, "kneeR": 18, "ankleR": -8, "sideL": 10 }],
+      [4, { "sway": -0.062, "roll": 7, "twist": 16, "turn": -12, "look": 10, "tilt": -11, "openL": 36, "openR": 86, "reachL": -30, "reachR": -52, "elbowL": -90, "elbowR": -38, "waveL": -22, "waveR": 28, "hipL": -10, "kneeL": 18, "ankleL": -8, "hipR": -28, "kneeR": 46, "ankleR": -14, "sideR": 10 }],
+      [5, { "sway": 0.072, "lean": 6, "roll": -8, "twist": 22, "turn": -14, "look": 14, "tilt": 9, "openL": 58, "openR": 18, "reachL": -58, "reachR": -44, "elbowL": -54, "elbowR": -78, "waveL": 18, "waveR": 26, "hipL": -22, "kneeL": 38, "ankleL": -16, "hipR": -14, "kneeR": 26, "ankleR": -12, "sideL": 10, "sideR": 6 }],
+      [6, { "sway": -0.072, "lean": 6, "roll": 8, "twist": -22, "turn": 14, "look": -14, "tilt": -9, "openL": 18, "openR": 58, "reachL": -44, "reachR": -58, "elbowL": -78, "elbowR": -54, "waveL": 26, "waveR": 18, "hipL": -14, "kneeL": 26, "ankleL": -12, "hipR": -22, "kneeR": 38, "ankleR": -16, "sideL": 6, "sideR": 10 }],
+      [7, { "sway": 0.068, "lean": 7, "roll": -8, "twist": 24, "turn": -16, "look": 14, "tilt": 10, "openL": 64, "openR": 20, "reachL": -62, "reachR": -46, "elbowL": -48, "elbowR": -82, "waveL": 22, "waveR": 24, "hipL": -24, "kneeL": 40, "ankleL": -16, "hipR": -14, "kneeR": 26, "ankleR": -12, "sideL": 11, "sideR": 6 }],
+      [8, { "sway": -0.068, "lean": 7, "roll": 8, "twist": -24, "turn": 16, "look": -14, "tilt": -10, "openL": 20, "openR": 64, "reachL": -46, "reachR": -62, "elbowL": -82, "elbowR": -48, "waveL": 24, "waveR": 22, "hipL": -14, "kneeL": 26, "ankleL": -12, "hipR": -24, "kneeR": 40, "ankleR": -16, "sideL": 6, "sideR": 11 }],
+      [10, { "turn": 180, "openL": 54, "openR": 54, "reachL": -44, "reachR": -44, "elbowL": -46, "elbowR": -46, "look": 16, "hipR": -40, "kneeR": 68, "ankleR": 18, "hipL": -6, "kneeL": 12, "ankleL": -6 }],
+      [12, { "turn": 360, "sway": 0.048, "lean": 8, "roll": -7, "twist": -14, "look": 12, "tilt": 12, "openL": 14, "openR": 14, "reachL": -62, "reachR": -62, "elbowL": -88, "elbowR": -88, "hipL": -22, "kneeL": 38, "ankleL": -14, "hipR": -12, "kneeR": 22, "ankleR": -10 }],
+      [13, { "turn": 360, "sway": -0.048, "lean": 8, "roll": 7, "twist": 14, "look": -12, "tilt": -12, "openL": 16, "openR": 16, "reachL": -64, "reachR": -64, "elbowL": -90, "elbowR": -90, "hipL": -12, "kneeL": 22, "ankleL": -10, "hipR": -22, "kneeR": 38, "ankleR": -14 }],
+      [14, { "turn": 360, "sway": 0.050, "roll": -6, "twist": -12, "look": 10, "tilt": 10, "openL": 46, "openR": 24, "reachL": -64, "reachR": -46, "elbowL": -48, "elbowR": -58, "waveL": 28, "waveR": -16, "hipL": -24, "kneeL": 38, "ankleL": -14, "hipR": -10, "kneeR": 18, "ankleR": -8 }],
+      [15, { "turn": 360, "sway": -0.050, "roll": 6, "twist": 12, "look": -10, "tilt": -10, "openL": 24, "openR": 46, "reachL": -46, "reachR": -64, "elbowL": -58, "elbowR": -48, "waveL": -16, "waveR": 28, "hipL": -10, "kneeL": 18, "ankleL": -8, "hipR": -24, "kneeR": 38, "ankleR": -14 }],
+      [16.5, { "turn": 346, "sway": -0.048, "roll": 9, "twist": 18, "look": 12, "tilt": -12, "openL": 28, "openR": 58, "reachL": -22, "reachR": -72, "elbowL": -50, "elbowR": -96, "waveR": 24, "hipL": -8, "kneeL": 14, "ankleL": -6, "hipR": 12, "kneeR": 64, "ankleR": 22 }],
+      [18, { "turn": 360 }]
+    ]
+  },
+  {
+    "id": "dance-whiplash",
+    "label": "酷飒舞 · Whiplash",
+    "bpm": 126,
+    "keys": [
+      [0, {}],
+      [1.5, { "sway": 0.060, "lean": -8, "roll": -10, "twist": -18, "turn": 20, "look": 14, "tilt": 14, "openL": 28, "openR": 54, "reachL": -18, "reachR": -70, "elbowL": -20, "elbowR": -102, "hipL": -22, "kneeL": 38, "ankleL": -16, "hipR": -22, "kneeR": 38, "ankleR": -16, "sideL": 12, "sideR": 12 }],
+      [3, { "sway": -0.060, "lean": -8, "roll": 10, "twist": 18, "turn": -20, "look": -14, "tilt": -14, "openL": 54, "openR": 28, "reachL": -70, "reachR": -18, "elbowL": -102, "elbowR": -20, "hipL": -22, "kneeL": 38, "ankleL": -16, "hipR": -22, "kneeR": 38, "ankleR": -16, "sideL": 12, "sideR": 12 }],
+      [4.5, { "sway": 0.064, "travel": 0.032, "roll": -11, "twist": 24, "turn": -18, "look": 16, "tilt": 8, "openL": 46, "openR": 26, "reachL": -66, "reachR": -52, "elbowL": -42, "elbowR": -64, "waveL": 32, "waveR": -26, "hipL": -30, "kneeL": 38, "ankleL": -8, "hipR": 8, "kneeR": 12, "ankleR": -10, "sideL": -6, "sideR": 6 }],
+      [6, { "sway": -0.064, "travel": 0.032, "roll": 11, "twist": -24, "turn": 18, "look": -16, "tilt": -8, "openL": 26, "openR": 46, "reachL": -52, "reachR": -66, "elbowL": -64, "elbowR": -42, "waveL": -26, "waveR": 32, "hipL": 8, "kneeL": 12, "ankleL": -10, "hipR": -30, "kneeR": 38, "ankleR": -8, "sideL": 6, "sideR": -6 }],
+      [8, { "sway": -0.056, "lean": -8, "roll": 10, "twist": 20, "turn": -16, "look": 14, "tilt": -8, "openL": 44, "openR": 64, "reachL": -40, "reachR": -26, "elbowL": -22, "elbowR": -18, "hipR": -62, "kneeR": 14, "ankleR": 28, "sideR": 14, "hipL": -8, "kneeL": 14, "ankleL": -6 }],
+      [10, { "turn": 180, "openL": 48, "openR": 48, "reachL": -50, "reachR": -50, "elbowL": -64, "elbowR": -64, "look": 18, "hipR": -42, "kneeR": 72, "ankleR": 20, "hipL": -6, "kneeL": 10, "ankleL": -4 }],
+      [12, { "turn": 360, "lean": 18, "openL": 24, "openR": 24, "reachL": -54, "reachR": -54, "elbowL": -48, "elbowR": -48, "hipL": -52, "kneeL": 82, "ankleL": -24, "hipR": -52, "kneeR": 82, "ankleR": -24, "sideL": 12, "sideR": 12 }],
+      [13.5, { "turn": 360, "sway": 0.052, "roll": -9, "twist": -16, "openL": 64, "openR": 24, "reachL": -52, "reachR": -36, "elbowL": -28, "elbowR": -46, "waveL": 24, "hipL": -16, "kneeL": 26, "ankleL": -10, "hipR": -8, "kneeR": 14, "ankleR": -6 }],
+      [15, { "turn": 342, "sway": 0.058, "roll": -11, "twist": 22, "look": 16, "tilt": -9, "openL": 62, "openR": 32, "reachL": -48, "reachR": -18, "elbowL": -86, "elbowR": -72, "hipL": -16, "kneeL": 22, "ankleL": 18, "sideL": 14, "hipR": -4, "kneeR": 8, "ankleR": -4 }],
+      [16.5, { "turn": 360 }]
+    ]
+  },
+  {
+    "id": "dance-idol",
+    "label": "偶像舞台 · 综合高难舞",
+    "bpm": 128,
+    "keys": [
+      [0, {}],
+      [1.5, { "sway": 0.062, "travel": 0.025, "lean": 6, "roll": -8, "twist": -14, "turn": 16, "look": 12, "tilt": 10, "openL": 60, "openR": 22, "reachL": -46, "reachR": -16, "elbowL": -64, "elbowR": -36, "hipL": -26, "kneeL": 44, "ankleL": -14, "hipR": -8, "kneeR": 16, "ankleR": -8, "sideL": 8 }],
+      [3, { "sway": -0.062, "travel": -0.025, "lean": 6, "roll": 8, "twist": 14, "turn": -16, "look": -12, "tilt": -10, "openL": 22, "openR": 60, "reachL": -16, "reachR": -46, "elbowL": -36, "elbowR": -64, "hipL": -8, "kneeL": 16, "ankleL": -8, "hipR": -26, "kneeR": 44, "ankleR": -14, "sideR": 8 }],
+      [5, { "sway": -0.058, "lean": -7, "roll": 10, "twist": 18, "turn": -14, "look": 12, "tilt": -9, "openL": 30, "openR": 68, "reachL": -44, "reachR": -20, "elbowL": -20, "elbowR": -14, "hipR": -64, "kneeR": 14, "ankleR": 30, "sideR": 14, "hipL": -8, "kneeL": 14, "ankleL": -6 }],
+      [7, { "sway": 0.058, "lean": -7, "roll": -10, "twist": -18, "turn": 14, "look": -12, "tilt": 9, "openL": 68, "openR": 30, "reachL": -20, "reachR": -44, "elbowL": -14, "elbowR": -20, "hipL": -64, "kneeL": 14, "ankleL": 30, "sideL": 14, "hipR": -8, "kneeR": 14, "ankleR": -6 }],
+      [9.5, { "turn": 180, "lean": -4, "openL": 74, "openR": 74, "reachL": -52, "reachR": -52, "elbowL": -48, "elbowR": -48, "look": 15, "hipR": -46, "kneeR": 78, "ankleR": 22, "hipL": -6, "kneeL": 12, "ankleL": -6, "sideR": 14 }],
+      [11.5, { "turn": 360, "lean": 16, "openL": 36, "openR": 36, "reachL": -44, "reachR": -44, "elbowL": -56, "elbowR": -56, "hipL": -56, "kneeL": 88, "ankleL": -28, "hipR": -56, "kneeR": 88, "ankleR": -28, "sideL": 12, "sideR": 12 }],
+      [13.5, { "turn": 360, "sway": 0.054, "roll": -7, "twist": -16, "openL": 54, "openR": 24, "reachL": -38, "reachR": -24, "elbowL": -44, "elbowR": -52, "waveL": 24, "waveR": -18, "hipL": -24, "kneeL": 40, "ankleL": -14, "hipR": -10, "kneeR": 18, "ankleR": -8 }],
+      [15, { "turn": 344, "sway": 0.044, "roll": 7, "twist": 14, "look": 10, "tilt": -11, "openL": 72, "openR": 42, "reachL": -40, "reachR": -30, "elbowL": -46, "elbowR": -78, "waveL": 26, "waveR": 22, "hipL": -12, "kneeL": 20, "ankleL": -8, "hipR": -6, "kneeR": 12, "ankleR": -6 }],
+      [16.5, { "turn": 360 }]
+    ]
+  },
+  {
+    "id": "dance-catwalk",
+    "label": "时尚猫步 · T台走秀",
+    "bpm": 114,
+    "keys": [
+      [0, {}],
+      [1, { "sway": 0.048, "travel": 0.036, "roll": -9, "twist": 16, "turn": -10, "look": 10, "tilt": -4, "openL": 14, "openR": 18, "reachL": 18, "reachR": -22, "elbowL": -14, "elbowR": -24, "hipL": -28, "kneeL": 26, "ankleL": 6, "hipR": 16, "kneeR": 18, "ankleR": -14, "sideL": -7, "sideR": 4 }],
+      [2, { "sway": -0.048, "travel": 0.036, "roll": 9, "twist": -16, "turn": 10, "look": -10, "tilt": 4, "openL": 18, "openR": 14, "reachL": -22, "reachR": 18, "elbowL": -24, "elbowR": -14, "hipL": 16, "kneeL": 18, "ankleL": -14, "hipR": -28, "kneeR": 26, "ankleR": 6, "sideL": 4, "sideR": -7 }],
+      [3, { "sway": 0.052, "travel": 0.036, "roll": -10, "twist": 18, "turn": -12, "look": 12, "tilt": -5, "openL": 16, "openR": 20, "reachL": 20, "reachR": -24, "elbowL": -14, "elbowR": -26, "hipL": -30, "kneeL": 28, "ankleL": 6, "hipR": 16, "kneeR": 20, "ankleR": -14, "sideL": -8, "sideR": 4 }],
+      [4, { "sway": -0.052, "travel": 0.036, "roll": 10, "twist": -18, "turn": 12, "look": -12, "tilt": 5, "openL": 20, "openR": 16, "reachL": -24, "reachR": 20, "elbowL": -26, "elbowR": -14, "hipL": 16, "kneeL": 20, "ankleL": -14, "hipR": -30, "kneeR": 28, "ankleR": 6, "sideL": 4, "sideR": -8 }],
+      [5.5, { "sway": 0.056, "roll": -12, "twist": 24, "turn": -24, "look": 22, "tilt": -7, "openL": 22, "openR": 36, "reachL": -10, "reachR": -20, "elbowL": -24, "elbowR": -76, "hipL": -14, "kneeL": 18, "ankleL": 12, "sideL": 10, "hipR": -4, "kneeR": 8, "ankleR": -4 }],
+      [7.5, { "turn": 180, "openL": 32, "openR": 32, "reachL": -20, "reachR": -20, "elbowL": -28, "elbowR": -28, "look": 20, "hipR": -22, "kneeR": 38, "ankleR": 10 }],
+      [9.5, { "turn": 344, "sway": -0.052, "roll": 11, "twist": -20, "look": -16, "tilt": 8, "openL": 36, "openR": 22, "reachL": -20, "reachR": -10, "elbowL": -78, "elbowR": -24, "hipR": -14, "kneeR": 18, "ankleR": 12, "sideR": 10, "hipL": -4, "kneeL": 8, "ankleL": -4 }],
+      [11, { "turn": 360 }]
+    ]
+  }
+]

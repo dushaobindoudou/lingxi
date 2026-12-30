@@ -10,23 +10,33 @@
   <body>
     <div class="studio" data-scene="atelier" data-appearance="light" data-page="home">
       <header class="scene-bar">
-        <button id="journal" data-icon="bell" class="glass pill-btn" title="陪伴记录与提醒" aria-label="陪伴记录与提醒" aria-pressed="false">
-          <span>动态</span>
-        </button>
-
         <button id="choose" class="glass pill-btn" aria-expanded="false" aria-controls="roster" title="切换伙伴">
           <img id="choose-avatar" src="./src/assets/app-icon.png" alt="" draggable="false" />
           <span id="sidebar-cat-name">灵犀</span>
           <i data-icon="chevron-down"></i>
         </button>
 
+        <button id="agent-strip" class="glass pill-btn" title="查看 Agent 动态" aria-label="Agent 状态"><span>Agent 暂无报告</span></button>
+        <button id="health" class="glass pill-btn" data-icon="heart" aria-expanded="false" aria-controls="health-panel"><span>健康</span></button>
         <button id="themes" class="glass pill-btn" data-icon="scene" aria-expanded="false" aria-controls="scenes" title="切换空间主题">
           <span>空间</span>
         </button>
+        <button id="journal" data-icon="bell" class="glass pill-btn" title="陪伴记录与提醒" aria-label="陪伴记录与提醒" aria-pressed="false">
+          <span>动态</span>
+        </button>
       </header>
 
+      <aside id="health-panel" class="popover glass" hidden aria-label="健康计划">
+        <label class="health-row"><strong>每日健康计划</strong>
+          <input id="health-toggle" type="checkbox" role="switch" disabled />
+        </label>
+        <p id="health-state">开启后每天由桌面伙伴提醒你休息。</p>
+        <ul id="health-list"></ul>
+        <button type="button" class="btn-soft" id="health-manage">管理日程提醒</button>
+      </aside>
+
       <div id="showcase">
-        <div id="home-portrait-stage" class="human-stage" data-stage-bg="atelier" hidden title="拖动旋转 · 滚轮缩放 · 桌面按住 ⌥ Alt 移动伙伴" aria-label="人物 3D 预览"></div>
+        <div id="home-portrait-stage" class="human-stage" data-stage-bg="atelier" hidden title="左右拖动旋转 · 滚轮缩放 · 桌面按住 ⌥ Alt 移动伙伴" aria-label="人物 3D 预览"></div>
         <div id="pet-expand-preview" role="button" tabindex="0" title="点按轻抚 · 双击放大">
           <div id="cat-live-loader" class="cat-live-loader" aria-hidden="true"><span></span></div>
           <img id="home-cat-image" alt="猫咪预览" draggable="false" hidden />
@@ -47,9 +57,12 @@
       </nav>
 
       <div id="scene-tools" class="glass" hidden>
+        <button id="scene-toggle" data-icon="sliders" aria-controls="scene-actions" aria-expanded="false" title="展开快捷操作"><span>操作</span></button>
+        <div id="scene-actions" hidden>
         <button id="scene-shoes" data-icon="footprints" title="切换鞋履"><span>脱鞋</span></button>
-        <button id="scene-undo" data-icon="undo" title="撤销最近一处破损 (⌘Z)" hidden><span>撤销</span></button>
+        <button id="scene-undo" data-icon="undo" title="撤销最近一处破损 (⌘Z)" disabled><span>撤销</span></button>
         <button id="scene-reset" data-icon="rotate-ccw" title="恢复默认镜头"><span>复位</span></button>
+        </div>
       </div>
 
       <aside class="popover glass" id="roster" hidden aria-label="切换伙伴">
@@ -58,6 +71,21 @@
           <span class="popover-meta">实时同步桌面</span>
         </div>
         <div id="home-style-switcher"></div>
+          <section class="nickname-panel">
+            <div class="panel-head">
+              <h2 class="head-with-icon" data-icon="tag"><span id="nickname-label">伙伴昵称</span></h2>
+              <span class="panel-sub">仅对当前伙伴生效</span>
+            </div>
+            <div class="inline-input-row">
+              <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" aria-label="名字" />
+              <button id="save-identity" class="btn-primary btn-sm" type="button">保存</button>
+            </div>
+            <label class="field" hidden>
+              <span>性格备注</span>
+              <textarea id="cat-personality-input" maxlength="120" rows="2"></textarea>
+            </label>
+            <p class="hint" id="identity-saved-hint" hidden>已保存</p>
+          </section>
       </aside>
 
       <aside class="popover glass" id="scenes" hidden aria-label="空间主题">
@@ -229,16 +257,7 @@
 
         <!-- 装扮 -->
         <section class="page" id="page-appearance">
-          <section class="panel panel-compact">
-            <div class="hall-size-inline">
-              <span class="hall-size-label head-with-icon" data-icon="maximize"><span>桌面尺寸</span></span>
-              <div class="size-options size-options-compact" id="size-options">
-                <button data-scale="0.25">小</button>
-                <button data-scale="0.5" class="active">中</button>
-                <button data-scale="1">大</button>
-              </div>
-            </div>
-          </section>
+
 
           <!-- 猫咪配置 -->
           <div id="appearance-cat-panel" class="appearance-panel">
@@ -254,13 +273,7 @@
                 <div class="option-grid" id="kitten-model-options"></div>
               </section>
 
-              <section class="panel" id="camera-section">
-                <div class="panel-head">
-                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
-                  <span class="panel-sub">实时生效</span>
-                </div>
-                <div class="option-grid option-grid-dense" id="camera-options"></div>
-              </section>
+
             </div>
 
             <section class="panel">
@@ -325,13 +338,7 @@
                 </div>
               </section>
 
-              <section class="panel">
-                <div class="panel-head">
-                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
-                  <span class="panel-sub">控制桌面站立俯仰角</span>
-                </div>
-                <div class="option-grid option-grid-dense" id="human-camera-options"></div>
-              </section>
+
             </div>
             <p class="hint" id="human-select-hint"></p>
           </div>
@@ -339,21 +346,7 @@
 
         <!-- 性格 -->
         <section class="page" id="page-personality">
-          <section class="panel">
-            <div class="panel-head">
-              <h2 class="head-with-icon" data-icon="tag"><span>伙伴昵称</span></h2>
-              <span class="panel-sub">自定义猫咪称呼</span>
-            </div>
-            <div class="inline-input-row">
-              <input id="cat-name-input" type="text" maxlength="24" placeholder="灵犀" aria-label="名字" />
-              <button id="save-identity" class="btn-primary btn-sm" type="button">保存</button>
-            </div>
-            <label class="field" hidden>
-              <span>性格备注</span>
-              <textarea id="cat-personality-input" maxlength="120" rows="2"></textarea>
-            </label>
-            <p class="hint" id="identity-saved-hint" hidden>已保存</p>
-          </section>
+
 
           <section class="panel">
             <div class="panel-head">
@@ -399,6 +392,30 @@
 
         <!-- 设置 -->
         <section class="page" id="page-settings">
+          <section class="panel panel-compact">
+            <div class="hall-size-inline">
+              <span class="hall-size-label head-with-icon" data-icon="maximize"><span>桌面尺寸</span></span>
+              <div class="size-options size-options-compact" id="size-options">
+                <button data-scale="0.25">小</button>
+                <button data-scale="0.5" class="active">中</button>
+                <button data-scale="1">大</button>
+              </div>
+            </div>
+          </section>
+              <section class="panel" id="camera-section">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
+                  <span class="panel-sub">实时生效</span>
+                </div>
+                <div class="option-grid option-grid-dense" id="camera-options"></div>
+              </section>
+              <section class="panel" id="human-camera-section">
+                <div class="panel-head">
+                  <h2 class="head-with-icon" data-icon="eye"><span>桌面视角</span></h2>
+                  <span class="panel-sub">控制桌面站立俯仰角</span>
+                </div>
+                <div class="option-grid option-grid-dense" id="human-camera-options"></div>
+              </section>
           <button class="nav-item nav-item-secondary" data-page="agent" data-icon="bot"><span>AI 扩展联动</span></button>
 
           <section class="panel">

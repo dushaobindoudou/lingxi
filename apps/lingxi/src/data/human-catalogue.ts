@@ -13,6 +13,7 @@ export interface HumanLookOption {
   readonly id: string;
   readonly label: string;
   readonly swatch?: string;
+  readonly preview?: string;
 }
 
 export interface HumanLookGroup {
@@ -83,7 +84,7 @@ const HOSIERY_GROUPS: readonly HumanLookGroup[] = [
     defaultOption: 'on',
   },
   {
-    // 17 styles ported 1:1 from upstream HOSIERY_STYLES (Look0..Look16).
+    // 17 styles ported 1:1 from upstream HOSIERY_STYLES (Look0..Look16) with authentic thumbnails.
     id: 'hosieryPreset',
     category: 'hosiery',
     kind: 'pills',
@@ -92,6 +93,7 @@ const HOSIERY_GROUPS: readonly HumanLookGroup[] = [
       id: preset.id,
       label: preset.title,
       swatch: `#${preset.dye}`,
+      preview: preset.preview,
     })),
     defaultOption: 'p0',
   },

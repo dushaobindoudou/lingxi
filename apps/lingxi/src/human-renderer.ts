@@ -1,5 +1,7 @@
 import { GroundContact } from './human-contact.ts';
 import { HumanStageFx } from './fx/human-stage.ts';
+import { HumanBodyRain3D } from './fx/human-body-rain.ts';
+import { HumanUltimateFx3D } from './fx/human-ultimate-fx.ts';
 import { WardrobeGesture, coveredAt, type GestureResult } from './wardrobe-gesture.ts';
 import { RainOverlay, rainEnabled, rainParamsFromLooks } from './human-rain.ts';
 // Desktop companion WebGL renderer for humanoid characters (Silk & Shade Anime Toon v3).
@@ -126,6 +128,8 @@ export function createHumanRenderer(
   const scene = new THREE.Scene();
   const pivot = new THREE.Group();
   scene.add(pivot);
+  const bodyRain3D = new HumanBodyRain3D(scene);
+  const ultimateFx3D = new HumanUltimateFx3D(scene);
   const camera = new THREE.PerspectiveCamera(FOV, 2 / 3, 0.1, 40);
 
   // Offscreen CPU alpha mask for O(1) click-through hitTest
@@ -214,7 +218,7 @@ export function createHumanRenderer(
   function computeCanvasMetrics(): void {
     const baseH = perfHeightFraction != null
       ? viewportH * perfHeightFraction
-      : viewportH * (0.20 + 0.34 * Math.pow(userScale, 0.72));
+      : viewportH * (0.17 + 0.29 * Math.pow(userScale, 0.72));
     const h = Math.round(THREE.MathUtils.clamp(baseH, 200, Math.min(640, viewportH * 0.82)));
     const w = Math.round(h * 1.06);
     if (w !== canvasW || h !== canvasH) {
@@ -601,9 +605,9 @@ export function createHumanRenderer(
           id: a.id,
           name: a.label,
           label: a.label,
-          category: a.id.startsWith('dance-')?'舞蹈':a.id==='entrance'?'展示':actionCat[a.id] ?? '互动',
+          category: a.id.startsWith('ult-') ? '大招' : a.id.startsWith('dance-')?'舞蹈':a.id==='entrance'?'展示':actionCat[a.id] ?? '互动',
           duration: Number((a.durationMs / 1000).toFixed(1)),
-          expression: a.id.startsWith('dance-')||a.id==='entrance'?'开心':actionExpr[a.id] ?? '安然',
+          expression: a.id.startsWith('ult-')?'专注':a.id.startsWith('dance-')||a.id==='entrance'?'开心':actionExpr[a.id] ?? '安然',
           description: a.label,
           source: 'builtin',
         })),
@@ -759,8 +763,13 @@ export function createHumanRenderer(
       }
 
       const rainOn = propForceRain || rainEnabled(currentLooks);
-      rainOverlay?.setParams(rainParamsFromLooks(currentLooks));
+      const rainParams = rainParamsFromLooks(currentLooks);
+      rainOverlay?.setParams(rainParams);
       rainOverlay?.update(dt, rainOn);
+      const windNumForFx = Number(currentLooks.wind);
+      const effWindFx = (Number.isFinite(windNumForFx) ? (windNumForFx / 100) * 1.6 : 0.72) + propBreezeBoost;
+      bodyRain3D.update(dt, rainOn, rainParams, animator, effWindFx);
+      ultimateFx3D.sync(animator?.cue ?? null, dt, 0, 0, 0);
       bundle?.renderKnitTransfer(webgl, camera);
       webgl.render(scene, camera);
       if(animator)stageFx.draw(currentModel,animator,camera,canvas,loco);
@@ -786,6 +795,8 @@ export function createHumanRenderer(
       webgl = null;
       rainOverlay?.dispose();
       rainOverlay = null;
+      bodyRain3D.dispose();
+      ultimateFx3D.dispose();
       stageFx.dispose();
       canvas.remove();
     },

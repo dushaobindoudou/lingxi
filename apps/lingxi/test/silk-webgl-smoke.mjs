@@ -178,6 +178,7 @@ try {
   await close();
   for(let i=0;i<6;i++){
     if(i){await page.click('#next');await ready();}
+    await page.click('#scene-toggle');
     await page.click('#scene-shoes');
     await page.waitForTimeout(1300);
     assert.equal(await page.innerText('#scene-shoes'),'穿鞋');

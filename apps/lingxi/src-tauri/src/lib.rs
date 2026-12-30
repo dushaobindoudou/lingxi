@@ -35,6 +35,7 @@ mod focused_input;
 mod auto_effects;
 mod voice;
 mod kitten;
+mod health_plan;
 
 /// Read-only trust check, never prompting. Mouse tracking needs no permission;
 /// the optional focused-input avoidance does. Its dedicated UI button is the only
@@ -317,6 +318,8 @@ struct PersistedSettings {
     form: String,
     #[serde(default = "default_human_model", alias = "humanModel")]
     human_model: String,
+    #[serde(default, alias = "humanNames")]
+    human_names: HashMap<String, String>,
     #[serde(default, alias = "humanLooks")]
     human_looks: HashMap<String, HashMap<String, String>>,
     #[serde(default = "default_input_avoidance")]
@@ -404,6 +407,7 @@ impl PersistedSettings {
             kitten_coat: default_kitten_coat(),
             form: default_form(),
             human_model: default_human_model(),
+            human_names: HashMap::new(),
             human_looks: HashMap::new(),
             input_avoidance: true,
             auto_effects: false,
@@ -488,6 +492,7 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         kitten_coat,
         form,
         human_model,
+        human_names: settings.human_names,
         human_looks: settings.human_looks,
         input_avoidance: settings.input_avoidance,
         auto_effects: settings.auto_effects,
@@ -536,6 +541,8 @@ struct TrayState {
     kitten_coat: Mutex<String>,
     form: Mutex<String>,
     human_model: Mutex<String>,
+    toy_submenu: Submenu<tauri::Wry>,
+    human_names: Mutex<HashMap<String, String>>,
     human_looks: Mutex<HashMap<String, HashMap<String, String>>>,
     input_avoidance: AtomicBool,
     auto_effects: auto_effects::AutoEffects,
@@ -574,7 +581,17 @@ impl TrayState {
     /// changed - it runs on every perception report (every couple of seconds) so a session that
     /// died mid-turn stops counting as "working" without an event to say so.
     fn refresh_status(&self, app: &tauri::AppHandle) {
-        let name = self.cat_name.lock().unwrap().clone();
+        let form = self.form.lock().unwrap().clone();
+        let name = if form == "human" {
+            let model = self.human_model.lock().unwrap().clone();
+            self.human_names.lock().unwrap().get(&model).cloned().unwrap_or_else(|| match model.as_str() {
+                "keqing" => "刻晴", "huangquan" => "黄泉", "jinliu" => "镜流",
+                "yaemiko" => "八重神子", "raiden" => "雷电将军", "furina" => "芙宁娜",
+                _ => "伙伴",
+            }.into())
+        } else {
+            self.cat_name.lock().unwrap().clone()
+        };
         let text = tray_status_text(&name, self.visible.load(Ordering::SeqCst), &working_agent_names(app));
         // The lock is released BEFORE the menu is touched. A menu setter called off the main thread waits for the main
         // thread to run it, and report_perception (a sync command, so ON the main thread) comes through here too: an HTTP
@@ -586,6 +603,9 @@ impl TrayState {
         };
         if changed {
             let _ = self.status_summary.set_text(&text);
+            if let Some(icon) = app.tray_by_id("main-tray") {
+                let _ = icon.set_tooltip(Some(format!("灵犀 · {name}")));
+            }
         }
     }
 
@@ -706,6 +726,13 @@ impl TrayState {
     fn apply_form(&self, app: &tauri::AppHandle, form: &str) {
         let form = if KNOWN_FORMS.contains(&form) { form } else { DEFAULT_FORM };
         *self.form.lock().unwrap() = form.to_string();
+        let _ = self.toy_submenu.set_enabled(form != "human");
+        if form != "human" {
+            if let (Some(tray), Ok(image)) = (app.tray_by_id("main-tray"), tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))) {
+                let _ = tray.set_icon_with_as_template(Some(image), true);
+            }
+        }
+        self.refresh_status(app);
         let _ = app.emit("set-form", form);
         self.persist();
     }
@@ -714,6 +741,7 @@ impl TrayState {
     fn apply_human_model(&self, app: &tauri::AppHandle, model: &str) {
         let model = if KNOWN_HUMAN_MODELS.contains(&model) { model } else { DEFAULT_HUMAN_MODEL };
         *self.human_model.lock().unwrap() = model.to_string();
+        self.refresh_status(app);
         let _ = app.emit("set-human-model", model);
         self.persist();
     }
@@ -757,6 +785,7 @@ impl TrayState {
             kitten_coat: self.kitten_coat.lock().unwrap().clone(),
             form: self.form.lock().unwrap().clone(),
             human_model: self.human_model.lock().unwrap().clone(),
+            human_names: self.human_names.lock().unwrap().clone(),
             human_looks: self.human_looks.lock().unwrap().clone(),
             input_avoidance: self.input_avoidance.load(Ordering::Relaxed),
             auto_effects: self.auto_effects.enabled(),
@@ -964,6 +993,28 @@ fn set_human_model(app: tauri::AppHandle, state: State<TrayState>, model: String
 }
 
 #[tauri::command]
+fn set_human_name(app: tauri::AppHandle, state: State<TrayState>, model: String, name: String) -> Result<(), String> {
+    if !KNOWN_HUMAN_MODELS.contains(&model.as_str()) { return Err("未知伙伴".into()); }
+    let name: String = name.trim().chars().take(24).collect();
+    {
+        let mut names = state.human_names.lock().unwrap();
+        if name.is_empty() { names.remove(&model); } else { names.insert(model, name); }
+    }
+    state.persist();
+    state.refresh_status(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_tray_avatar(app: tauri::AppHandle, state: State<TrayState>, model: String, rgba: Vec<u8>) {
+    if rgba.len() != 40 * 40 * 4 || *state.form.lock().unwrap() != "human" ||
+        *state.human_model.lock().unwrap() != model { return; }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_icon_with_as_template(Some(tauri::image::Image::new_owned(rgba, 40, 40)), false);
+    }
+}
+
+#[tauri::command]
 fn set_human_looks(
     app: tauri::AppHandle,
     state: State<TrayState>,
@@ -1032,6 +1083,7 @@ fn get_status(app: tauri::AppHandle, state: State<TrayState>, power: State<Power
         "knownKittenModels": KNOWN_KITTEN_MODELS,
         "form": *state.form.lock().unwrap(),
         "humanModel": *state.human_model.lock().unwrap(),
+        "humanNames": *state.human_names.lock().unwrap(),
         "humanLooks": *state.human_looks.lock().unwrap(),
         "knownHumanModels": KNOWN_HUMAN_MODELS,
         "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
@@ -1350,6 +1402,14 @@ struct TaskEvent {
     /// summary is written to be said to the user.
     #[serde(skip)]
     from_hook: bool,
+    /// One clip this event asks for, when the moment is a highlight and the reaction map's own
+    /// choice is not it. Optional and rare by design: the map stays the default so the user can
+    /// retune every agent at once, and this is the one escape hatch for "this particular one
+    /// deserves a bow". Validated against the renderer's live list before it is played; an id
+    /// that is not there is dropped and the mapped clip plays instead. Never serialized - it is
+    /// a display decision, not part of the event's record.
+    #[serde(skip)]
+    action: Option<String>,
     /// The hook event that closes a conversational turn - Claude's Stop, Codex's turn-complete -
     /// including one turned into needs_input because the reply ended on a question. When the
     /// agent already reported this turn's result itself, this one stays quiet.
@@ -1493,6 +1553,10 @@ fn normalize_generic_task_event(raw: &serde_json::Value, sequence: u64) -> Optio
         session: bounded_str(raw.get("session"), 128),
         label: bounded_str(raw.get("label"), SESSION_LABEL_MAX_CHARS),
         result: question.or_else(|| result_text.and_then(turn_line)),
+        // Only an agent's own report may direct the performance. A hook sees lifecycle, not
+        // content, so an action it asked for would be a guess about a moment it cannot see -
+        // and the one thing this field is for is a highlight somebody actually judged.
+        action: if from_hook { None } else { bounded_str(raw.get("action"), 64) },
         echo: from_hook && (raw.get("echo").and_then(|v| v.as_bool()) == Some(true)
             || raw.get("hook_event_name").and_then(|v| v.as_str()) == Some("Notification")),
         label_is_folder: false,
@@ -1589,6 +1653,7 @@ fn normalize_codex_notify_event(raw: &serde_json::Value, sequence: u64) -> Optio
         label_is_folder: false,
         from_hook: true,
         turn_end,
+        action: None,
     })
 }
 
@@ -1657,6 +1722,7 @@ fn codex_title_turn_event(sequence: u64) -> TaskEvent {
         label_is_folder: false,
         from_hook: true,
         turn_end: false,
+        action: None,
     }
 }
 
@@ -1681,15 +1747,51 @@ const SESSION_LABEL_MAX_CHARS: usize = 40;
 /// always near the end; reading the whole file would cost megabytes per hook on a long session.
 const TRANSCRIPT_TAIL_BYTES: u64 = 512 * 1024;
 
+/// How a reply OPENS when it has not got to the point yet. A bubble has room for one line and it
+/// belongs to the conclusion, so these are skipped when there is anything behind them.
+const FILLER_OPENERS: [&str; 20] = [
+    "好的", "好呀", "收到", "明白", "了解", "没问题", "当然", "稍等", "等一下", "我来",
+    "我先", "让我", "马上", "抱歉", "不好意思", "ok", "sure", "got it", "understood", "alright",
+];
+
+/// Whether a sentence is nothing but an acknowledgement - "好的，我来看看。" is how a reply
+/// starts, not what it came to say.
+///
+/// Deliberately narrow, because the cost of being wrong is a missing conclusion: the sentence has
+/// to be SHORT, must not end on a question (a question is content, never filler) and must not
+/// introduce something with a colon. "明白了：「不采集」指的是…" opens the same way and is kept.
+fn is_filler(sentence: &str) -> bool {
+    let bare = sentence
+        .trim()
+        .trim_end_matches(['。', '！', '!', '，', ',', '：', ':', '；', ';', '、', '~', '～', ' '])
+        .trim();
+    if bare.is_empty() || bare.chars().count() > 16 {
+        return false;
+    }
+    if bare.ends_with('？') || bare.ends_with('?') || bare.contains('：') || bare.contains(':') {
+        return false;
+    }
+    let lower = bare.to_lowercase();
+    FILLER_OPENERS.iter().any(|opener| lower.starts_with(opener))
+}
+
 /// One bubble-sized line from a host's final message: its first sentence of prose, with the
 /// markdown taken off, cut at a clause boundary when it is too long to read in one go.
 ///
 /// Claude's replies lead with the conclusion more often than not ("新版已经装好了，…"), so the
 /// first sentence is usually the result. Code blocks, tables, headings and horizontal rules are
-/// skipped: none of them reads as a line a cat could say.
+/// skipped: none of them reads as a line a cat could say. So is an opening acknowledgement when
+/// the reply says anything after it - "好的，我来看看。登录已修好。" is a bubble about the login.
 fn turn_line(text: &str) -> Option<String> {
     let lines = prose_lines(text);
-    let line = lines.iter().find(|line| first_sentence(line).chars().count() >= 4)?;
+    let substantial = |line: &str| {
+        let first = first_sentence(line);
+        first.chars().count() >= 4 && !is_filler(&first) && !is_filler(line.trim())
+    };
+    // Every line an acknowledgement: the reply said nothing else, so the old rule stands rather
+    // than the cat going silent about a turn the user has not heard from it.
+    let line = lines.iter().find(|line| substantial(line.as_str()))
+        .or_else(|| lines.iter().find(|line| first_sentence(line.as_str()).chars().count() >= 4))?;
     // Whole sentences of the reply's first paragraph, as many as fit: the conclusion and what
     // comes next, the way an agent's own report reads. A first sentence too long on its own is
     // cut at a clause.
@@ -1706,16 +1808,20 @@ fn turn_line(text: &str) -> Option<String> {
     if !current.trim().is_empty() {
         sentences.push(current.trim().to_string());
     }
+    // Drop the acknowledgements this paragraph opens with, unless that is all it has.
+    let all: Vec<&String> = sentences.iter().filter(|s| !s.is_empty()).collect();
+    let without_openers: Vec<&String> = all.iter().skip_while(|s| is_filler(s.as_str())).copied().collect();
+    let chosen: &[&String] = if without_openers.is_empty() { &all } else { &without_openers };
     let mut out = String::new();
-    for sentence in sentences.iter().filter(|s| !s.is_empty()) {
-        let joined = if out.is_empty() { sentence.clone() } else { format!("{out} {sentence}").replace("。 ", "。").replace("！ ", "！").replace("？ ", "？") };
+    for sentence in chosen {
+        let joined = if out.is_empty() { (*sentence).clone() } else { format!("{out} {sentence}").replace("。 ", "。").replace("！ ", "！").replace("？ ", "？") };
         if joined.chars().count() > BUBBLE_SAY_CHARS {
             break;
         }
         out = joined;
     }
     if out.is_empty() {
-        return Some(fit_bubble(&first_sentence(line)));
+        return chosen.first().map(|sentence| fit_bubble(&first_sentence(sentence.as_str())));
     }
     Some(out.trim_end_matches(['：', ':', '，', ',', '；', ';']).trim().to_string())
 }
@@ -2129,6 +2235,7 @@ fn normalize_claude_hook_event(raw: &serde_json::Value, sequence: u64) -> TaskEv
         label_is_folder,
         from_hook: true,
         turn_end: hook_event_name == "Stop",
+        action: None,
     }
 }
 
@@ -2756,6 +2863,7 @@ fn get_agent_activity(app: tauri::AppHandle) -> serde_json::Value {
             let mut value = serde_json::to_value(row).unwrap_or(serde_json::Value::Null);
             if let Some(object) = value.as_object_mut() {
                 object.insert("key".into(), serde_json::json!(key));
+                object.insert("stale".into(), serde_json::json!(row.busy && now_millis().saturating_sub(row.updated_at) > TRAY_WORKING_FRESH_MS));
                 object.insert("attention".into(), serde_json::json!(activity_needs_attention(row, now_millis())));
             }
             if let (Some(object), Some(identity)) = (value.as_object_mut(), identity) {
@@ -4716,8 +4824,9 @@ fn spawn_reminder_ticker(app: tauri::AppHandle) {
         // a pet); the implementation has to DEFER the others, not discard them. The next tick is
         // 30 seconds away, so a backlog still drains, one gentle mention at a time.
         let next: Option<Reminder> = {
-            let reminders = state.reminders.lock().unwrap();
+            let mut reminders = state.reminders.lock().unwrap();
             let now = now_millis();
+            health_plan::skip_missed(&mut reminders, now);
             reminders
                 .iter()
                 .filter(|reminder| !reminder.done && reminder.due <= now)
@@ -4918,7 +5027,7 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                             "schemaVersion": 1,
                             "howToIntegrate": [
                                 "1. POST /agents once with {id, name, badge, color} - the badge is one emoji you pick for yourself, and it is how the user tells your reactions from another agent's.",
-                                "2. Report WHAT IS HAPPENING via POST /task-event {provider, taskId, state, kind, summary}. Do NOT pick expressions or clips yourself - the cat maps state+kind to a reaction, and the user can retune that mapping for every agent at once.",
+                                "2. Report WHAT IS HAPPENING via POST /task-event {provider, taskId, state, kind, summary}. Do NOT pick expressions or clips yourself - the cat maps state+kind to a reaction, and the user can retune that mapping for every agent at once. The one exception is `action`: on a genuine highlight you may name ONE clip id from GET /capabilities, and it plays for that event only.",
                                 "3. Include a `mood` on every task event. It is the difference between a pet and a status light: state and kind describe a process, mood describes the person. The cat ANSWERS the mood rather than mirroring it - failure is met with comfort, not alarm.",
                                 "4. Send `agent` and `priority` on any direct POST /control call so the cat can decide whose reaction the user needs to see.",
                                 "5. A 400 'stage busy' means a more urgent reaction is showing. DROP yours - do not retry. By the time the stage frees up, yours describes something that already finished.",
@@ -4928,6 +5037,8 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                                 "kinds": TASK_KINDS,
                                 "moods": TASK_MOODS,
                                 "progress": "0..1, optional. Send it for long work: `running` updates are swallowed except the first and the crossing of halfway, so a progress stream does not become a reaction stream.",
+                                "action": "optional clip id from GET /capabilities, for a highlight only - a milestone, a risk cleared, a delivery. It overrides the mapped clip for THIS event and nothing else, so the reaction map the user can retune stays the default. An id that is not in the current library is ignored and the mapped clip plays. A hook's event never carries one: it sees lifecycle, not content.",
+                                "keyContent": "The bubble has room for one line and it belongs to the conclusion. An event whose reply opens with an acknowledgement (\"好的，我来看看\") is spoken from the first sentence that says something; a turn that is nothing but an acknowledgement still updates the session's row without a speech bubble.",
                                 "moodGuidance": "YOU are the only thing that can judge this - you have the content. state and kind describe a process; someone writing to their mother and someone fighting a flaky test are both running/write. Pick the mood of the WORK, not your own confidence.",
                                 "example": {
                                     "provider": "my-ci", "agent": "my-ci", "taskId": "build-4821",
@@ -6422,6 +6533,7 @@ fn record_activity(app: &tauri::AppHandle, event: &TaskEvent, report_on_row: boo
         },
     );
     drop(map);
+    let _ = app.emit("agent-activity-changed", ());
     update_tray_attention(app);
 }
 
@@ -6462,7 +6574,9 @@ fn update_tray_attention(app: &tauri::AppHandle) {
 /// mark earns a second look. Everything terminal always gets through - those are the moments the
 /// user actually wants.
 fn should_react(app: &tauri::AppHandle, event: &TaskEvent) -> bool {
-    if event.state != "running" {
+    // An event that names its own clip is a highlight somebody judged on purpose, so it is
+    // never swallowed as "just another progress update".
+    if event.state != "running" || event.action.is_some() {
         return true;
     }
     let state = app.state::<TaskProgressState>();
@@ -6676,6 +6790,22 @@ fn react_to_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
     let Some((expression, action, line)) = resolved else {
         log_task_event(app, serde_json::json!({ "dir": "react", "taskId": event.task_id, "state": event.state, "outcome": "silent: no reaction mapped" }));
         return;
+    };
+    // A highlight may name its own clip (TaskEvent::action). It wins over the map for THIS event
+    // only, and only when the renderer really has that clip: an id from a library the user has
+    // since edited falls back to the mapped one rather than silently playing nothing.
+    let action = match event.action.as_deref().map(resolve_action_alias) {
+        Some(requested) => {
+            let caps = app.state::<CapabilitiesState>().latest.lock().unwrap().clone();
+            if check_known(&caps, "actions", "id", requested, "action").is_ok() {
+                Some(requested.to_string())
+            } else {
+                log_task_event(app, serde_json::json!({ "dir": "react", "taskId": event.task_id, "state": event.state,
+                    "outcome": "requested action is not in capabilities; playing the mapped one", "requested": requested }));
+                action
+            }
+        }
+        None => action,
     };
     let (expression, action, line) = (
         expression.as_str(),
@@ -7163,6 +7293,8 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
         kitten_coat: Mutex::new(DEFAULT_KITTEN_COAT.to_string()),
         form: Mutex::new(DEFAULT_FORM.to_string()),
         human_model: Mutex::new(DEFAULT_HUMAN_MODEL.to_string()),
+        toy_submenu,
+        human_names: Mutex::new(HashMap::new()),
         human_looks: Mutex::new(HashMap::new()),
         input_avoidance: AtomicBool::new(true),
         auto_effects: auto_effects::AutoEffects::default(),
@@ -7493,6 +7625,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             kitten::kitten_frame,
             kitten::stop_kitten,
+            health_plan::set_health_plan,
+            set_human_name,
+            set_tray_avatar,
             get_reminders,
             delete_reminder,
             add_reminder,
@@ -7658,6 +7793,7 @@ pub fn run() {
                 // Set this before apply_* writes any restored snapshot back to disk.
                 state.input_avoidance.store(saved.input_avoidance, Ordering::Relaxed);
                 state.auto_effects.set_enabled(saved.auto_effects);
+                *state.human_names.lock().unwrap() = saved.human_names.clone();
                 state.apply_scale(handle, saved.scale);
                 state.apply_identity(handle, &saved.cat_name, &saved.cat_personality);
                 state.apply_active_agent(handle, &saved.active_agent);
@@ -8125,7 +8261,7 @@ mod tests {
                 sequence: 1, observed_at: 0, summary: String::new(),
                 kind: "other".into(), mood: "focused".into(), progress: Some(0.1),
                 session: None, label: None, result: None, echo: false, label_is_folder: false,
-                from_hook: false, turn_end: false,
+                from_hook: false, turn_end: false, action: None,
             };
             // should_react needs app state, so assert the rule it encodes directly: only
             // "running" is ever a candidate for suppression.
@@ -8542,6 +8678,46 @@ mod tests {
         // ...but a line that merely opens with a bracket is still prose.
         assert!(turn_line("[WIP] 气泡修好了。").is_some_and(|line| line.contains("气泡修好了")));
         assert_eq!(turn_line(""), None);
+    }
+
+    #[test]
+    fn an_opening_acknowledgement_is_skipped_when_the_reply_says_anything_after_it() {
+        // The bubble has room for one line and it belongs to the conclusion, not to the way the
+        // reply opens.
+        assert_eq!(
+            turn_line("好的，我来看看。登录已修好，18 项用例通过。").as_deref(),
+            Some("登录已修好，18 项用例通过。"),
+        );
+        // A whole line of acknowledgement: the conclusion is on the next one.
+        assert_eq!(turn_line("收到。\n\n构建已经全绿。").as_deref(), Some("构建已经全绿。"));
+        // Nothing BUT an acknowledgement: still said, rather than a silent turn.
+        assert_eq!(turn_line("好的，我来看看。").as_deref(), Some("好的，我来看看。"));
+        // An opener that carries the point is kept - it is not an acknowledgement.
+        assert!(turn_line("明白了：问题出在 token 刷新上。").is_some_and(|line| line.contains("token")));
+        // A question is content, never filler.
+        assert!(turn_line("好的，要我继续吗？").is_some_and(|line| line.contains("继续吗")));
+    }
+
+    #[test]
+    fn only_an_agents_own_report_may_name_a_clip() {
+        let agent = normalize_generic_task_event(&serde_json::json!({
+            "state": "completed", "kind": "build", "summary": "发布完成", "action": "cheer",
+        }), 1).unwrap();
+        assert_eq!(agent.action.as_deref(), Some("cheer"));
+        // A hook sees lifecycle, not content: a clip it asked for would be a guess about a
+        // moment it cannot see, and this field exists for moments somebody judged.
+        let hook = normalize_generic_task_event(&serde_json::json!({
+            "state": "completed", "kind": "chat", "origin": "hook",
+            "summary": "本轮回复结束", "action": "cheer",
+        }), 2).unwrap();
+        assert_eq!(hook.action, None);
+        // Bounded like every other string that arrives from outside the process.
+        let long = normalize_generic_task_event(&serde_json::json!({
+            "state": "completed", "action": "x".repeat(200),
+        }), 3).unwrap();
+        assert_eq!(long.action.as_deref().map(|id| id.chars().count()), Some(64));
+        // Claude's own hook payload never carries one either.
+        assert_eq!(claude("Stop", serde_json::json!({ "last_assistant_message": "修好了。" })).action, None);
     }
 
     #[test]
@@ -9391,6 +9567,7 @@ command = "node"
             kitten_coat: "27".to_string(),
             form: "human".to_string(),
             human_model: "furina".to_string(),
+            human_names: HashMap::new(),
             human_looks: HashMap::new(),
             input_avoidance: false,
             auto_effects: true,

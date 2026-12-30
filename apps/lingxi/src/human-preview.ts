@@ -1,4 +1,6 @@
 import { HumanStageFx } from './fx/human-stage.ts';
+import { HumanBodyRain3D } from './fx/human-body-rain.ts';
+import { HumanUltimateFx3D } from './fx/human-ultimate-fx.ts';
 import { toggleHoseHem } from './silk/cuff.ts';
 import { cuffTop } from './silk/tear-profile.ts';
 import { FabricPullSpring, pickHumanZone, reactionForZone, silkSfx } from './human-interactions.ts';
@@ -73,8 +75,6 @@ export class HumanPreview {
   private yaw = 0;
   private idleYaw = 0;
   private targetYaw = 0;
-  private pitch = 0;
-  private targetPitch = 0;
   private zoom = 1;
   private targetZoom = 1;
   private panY = 0;
@@ -107,6 +107,8 @@ export class HumanPreview {
   private modelSize = new THREE.Vector3(0.75, 1.65, 0.55);
   private cameraDistance = 4.8;
   private rain: RainOverlay | null = null;
+  private bodyRain3D: HumanBodyRain3D | null = null;
+  private ultimateFx3D: HumanUltimateFx3D | null = null;
   private disposed = false;
 
   constructor(container: HTMLElement, options: HumanPreviewOptions = {}) {
@@ -144,6 +146,8 @@ export class HumanPreview {
 
       const scene = new THREE.Scene();
       scene.add(this.pivot);
+      this.bodyRain3D = new HumanBodyRain3D(scene);
+      this.ultimateFx3D = new HumanUltimateFx3D(scene);
       this.scene = scene;
 
       const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 40);
@@ -250,7 +254,6 @@ export class HumanPreview {
 
   resetView(): void {
     this.targetYaw = 0;
-    this.targetPitch = 0;
     this.targetZoom = 1;
     this.targetPanY = 0;
   }
@@ -264,7 +267,6 @@ export class HumanPreview {
       this.targetPanY = -this.modelSize.y * 0.20;
     } else {
       this.targetYaw = 0;
-      this.targetPitch = 0;
       this.targetZoom = 1;
       this.targetPanY = 0;
     }
@@ -290,6 +292,10 @@ export class HumanPreview {
     this.resizeObserver.disconnect();
     this.rain?.dispose();
     this.rain = null;
+    this.bodyRain3D?.dispose();
+    this.bodyRain3D = null;
+    this.ultimateFx3D?.dispose();
+    this.ultimateFx3D = null;
     this.currentBundle?.dispose();
     this.currentBundle = null;
     this.currentAnimator = null;
@@ -346,8 +352,6 @@ export class HumanPreview {
     this.stageFx.entrance(animator);
     this.yaw = 0;
     this.targetYaw = 0;
-    this.pitch = 0;
-    this.targetPitch = 0;
     this.resize();
     if (this.options.initialFocus && this.options.initialFocus !== 'full') {
       this.focusPortrait(this.options.initialFocus, true);
@@ -446,10 +450,9 @@ export class HumanPreview {
       updateGesture(event);
       if(this.hit)return;
       const dx = event.clientX - this.lastPointer.x;
-      const dy = event.clientY - this.lastPointer.y;
       this.lastPointer = { x: event.clientX, y: event.clientY };
+      // 只允许左右转（偏航）；竖直拖动不再让角色前后倾倒。
       this.targetYaw += dx * 0.012;
-      this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + dy * 0.0045, -0.18, 0.22);
     });
     el.addEventListener('pointerleave', () => {
       this.gazeX = 0;
@@ -567,7 +570,6 @@ export class HumanPreview {
     const prevYaw = this.yaw;
     const k = Math.min(1, dt * 10);
     this.yaw += (this.targetYaw - this.yaw) * k;
-    this.pitch += (this.targetPitch - this.pitch) * k;
     this.zoom += (this.targetZoom - this.zoom) * k;
     this.panY += (this.targetPanY - this.panY) * k;
     const turnVelocity = dt > 0.001 ? (this.yaw - prevYaw) / dt : 0;
@@ -603,14 +605,20 @@ export class HumanPreview {
       const target = this.options.sway ? Math.sin(this.time * .55) * .06 : 0;
       this.idleYaw += (target - this.idleYaw) * (1 - Math.exp(-dt * 6));
     }
-    this.rain?.setParams(rainParamsFromLooks(this.currentLooks));
-    this.rain?.update(this.paused ? 0 : dt, rainEnabled(this.currentLooks));
+    const rainOn = rainEnabled(this.currentLooks);
+    const rainParams = rainParamsFromLooks(this.currentLooks);
+    this.rain?.setParams(rainParams);
+    this.rain?.update(this.paused ? 0 : dt, rainOn);
     const spinExtra = this.currentAnimator?.extraRootYaw ?? 0;
     this.pivot.rotation.y = this.yaw + this.idleYaw + spinExtra;
-    this.pivot.rotation.x = this.pitch;
+    // 保持角色竖直：禁止上下（俯仰）旋转，避免整个人向前后倾倒。
+    this.pivot.rotation.x = 0;
+    const floorY = -this.modelSize.y * .505;
     this.contact?.align(this.pivot, this.camera, this.shadows, this.currentBundle.getShoesProgress() > .035,
-      this.zoom > .96, -this.modelSize.y * .505);
+      this.zoom > .96, floorY);
     if(this.contact)this.currentBundle.setShoeFloor(this.contact.floorY);
+    this.bodyRain3D?.update(this.paused ? 0 : dt, rainOn, rainParams, this.currentAnimator, windStrength);
+    this.ultimateFx3D?.sync(this.currentAnimator?.cue ?? null, this.paused ? 0 : dt, 0, floorY, 0);
     this.currentBundle?.renderKnitTransfer(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     if(this.currentId && this.currentAnimator)this.stageFx.draw(this.currentId,this.currentAnimator,this.camera,this.renderer.domElement);

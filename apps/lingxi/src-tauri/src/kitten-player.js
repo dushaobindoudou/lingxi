@@ -2365,8 +2365,8 @@ async function run() {
       location.replace(input.navigate);
       return;
     }
-    const wantW = Number.isFinite(input.renderW) ? Math.max(240, Math.min(672, Math.round(input.renderW))) : 576;
-    const wantH = Number.isFinite(input.renderH) ? Math.max(160, Math.min(448, Math.round(input.renderH))) : 384;
+    const wantW = Number.isFinite(input.renderW) ? Math.max(240, Math.min(input.preview ? 1296 : 672, Math.round(input.renderW))) : 576;
+    const wantH = Number.isFinite(input.renderH) ? Math.max(160, Math.min(input.preview ? 864 : 448, Math.round(input.renderH))) : 384;
     if (wantW !== renderW || wantH !== renderH) {
       renderW = wantW;
       renderH = wantH;
@@ -2386,7 +2386,7 @@ async function run() {
       compCtx.drawImage(toyCanvas, 0, 0, renderW, renderH);
       body = await compCanvas.convertToBlob({ type: 'image/webp', quality: 0.78 }).catch(() => compCanvas.convertToBlob({ type: 'image/png' }));
     } else {
-      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
+      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', input.preview ? 0.96 : 0.78));
       if (!body || !body.size) {
         body = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       }

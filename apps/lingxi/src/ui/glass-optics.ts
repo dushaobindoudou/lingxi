@@ -1,6 +1,6 @@
 // Each lens samples the scene in CSS coordinates. Only the curved perimeter
 // stores samples. The flat centre is transparent, including over live models.
-export type LensKind='pill'|'round'|'dock'|'control'|'lens'|'sheet'|'popover';
+export type LensKind='pill'|'round'|'dock'|'sheet'|'popover';
 
 export function cover(w:number,h:number,iw:number,ih:number){
   const scale=Math.max(w/iw,h/ih);
@@ -11,14 +11,14 @@ export function lensMap(width:number,height:number,radius:number,dpr:number,kind
   const w=Math.round(width*dpr),h=Math.round(height*dpr);
   const rx=w/width,ry=h/height;
   const r=Math.min(radius,width/2,height/2);
-  const control=kind==='control';
   const pane=kind==='sheet'||kind==='popover';
-  const bezel=Math.min(r*.78,control?4.8:pane?10:kind==='dock'?12:kind==='lens'?7:9);
+  const bezel=Math.min(r*.56,pane?6:kind==='dock'?5.5:4.5);
   const innerX=width/2-r,innerY=height/2-r;
   const n=Math.min(w*h,2*(w+h)*Math.ceil((bezel+1)*Math.max(rx,ry)));
   const index=new Uint32Array(n);
   const xy=new Float32Array(n*2);
-  const mix=new Float32Array(n*3);
+  const mix=new Float32Array(n*5);
+  const dispersion=new Float32Array(n*2);
   const aa=.55/dpr;
   let count=0;
   for(let y=0;y<h;y++){
@@ -35,45 +35,61 @@ export function lensMap(width:number,height:number,radius:number,dpr:number,kind
       // A rounded edge reverses the background locally, falling smoothly to
       // zero displacement and zero slope at the join with the flat face.
       const fall=(1-t)**2;
-      const offset=bezel*(pane?1.55:2.18)*fall/(1+.65*t);
+      const offset=bezel*(pane?2.4:3.1)*fall/(1+.5*t);
       const coverage=Math.min(1,(depth+aa)/(2*aa));
       const key=Math.max(0,-.63*nx-.78*ny);
       const bounce=Math.max(0,.74*nx+.67*ny);
-      const line=Math.exp(-(((depth-.57)/(.38+.26/dpr))**2));
-      const inner=Math.exp(-(((depth-2.08)/1.05)**2));
-      const caustic=Math.exp(-(((t-.48)/.19)**2));
-      // One directional glint, with a narrower return reflection on the
-      // opposite edge. Do not split RGB: fringing reads as fuzz at 1x.
-      const glint=.5+.5*Math.cos((px/width+py/height)*Math.PI);
-      const spec=Math.min(1,(.115+(.52+.62*glint)*key**2+(.49+.58*glint)*bounce**4)*line
-        +(.08+.19*bounce**3)*caustic + .065*fall);
-      const shade=(.038+.092*key+.057*bounce)*inner +.022*fall;
+      // The outer reflection is neutral white. A narrow band just inside
+      // it catches the coloured return light, including on uniform walls.
+      const line=Math.exp(-(((depth-.52)/(.27+.29/dpr))**2));
+      const band=Math.exp(-(((depth-1.64)/(.55+.28/dpr))**2));
+      const glint=.5+.5*Math.cos((px/width+py/height)*Math.PI*2);
+      const spec=Math.min(1,(.24+(.48+.98*glint)*key**2+(.29+.92*glint)*bounce**3)*line);
+      const corner=Math.abs(nx*ny)*2;
+      const strength=band*(.12+.80*corner+.22*glint)*(dark ? .35 : .48);
+      const phase=(nx-ny+px/width*.88+py/height*.55)*3.5+depth*1.35;
+      const shade=(.052+.10*key+.06*bounce)*band;
+      const returnLight=.10*glint*key*Math.exp(-(((depth-2.65)/.68)**2));
+      const gain=1-spec-returnLight;
+      const split=band*Math.min(.75,.98/dpr);
       index[count]=(y*w+x)*4;
       xy[2*count]=px+width/2-nx*offset;
       xy[2*count+1]=py+height/2-ny*offset;
-      mix[3*count]=coverage*(1-t*t*(3-2*t))*(control ? .44 : pane ? .73 : kind==='lens' ? .79 : .97);
-      mix[3*count+1]=(1-shade)*(1-spec);
-      mix[3*count+2]=spec*(dark?219:255);
+      // Opposing red/blue offsets stay below one physical pixel per side.
+      dispersion[2*count]=nx*split;
+      dispersion[2*count+1]=ny*split;
+      mix[5*count]=coverage*(1-t*t*t);
+      mix[5*count+1]=gain*(1-shade-strength);
+      for(let c=0;c<3;c++){
+        const hue=158+96*Math.cos(phase-c*2*Math.PI/3);
+        mix[5*count+2+c]=(spec+returnLight)*255+gain*strength*hue;
+      }
       count++;
     }
   }
-  return {w,h,count,index,xy,mix};
+  return {w,h,count,index,xy,mix,dispersion};
 }
 
 export function refract(map:ReturnType<typeof lensMap>,pixels:Uint8ClampedArray,
   scene:ImageData,rect:ReturnType<typeof cover>,left:number,top:number){
   const {width:w,height:h,data}=scene;
-  const {index,xy,mix,count}=map;
+  const {index,xy,mix,count,dispersion}=map;
+  const stride=w*4;
   for(let i=0;i<count;i++){
-    const u=Math.min(w-1.001,Math.max(0,(xy[2*i]+left-rect.x)/rect.scale-.5));
-    const v=Math.min(h-1.001,Math.max(0,(xy[2*i+1]+top-rect.y)/rect.scale-.5));
-    const x=Math.floor(u),y=Math.floor(v),tx=u-x,ty=v-y;
-    const j=index[i],k=4*(x+y*w),stride=w*4;
+    const u=(xy[2*i]+left-rect.x)/rect.scale-.5;
+    const v=(xy[2*i+1]+top-rect.y)/rect.scale-.5;
+    const dx=dispersion[2*i]/rect.scale,dy=dispersion[2*i+1]/rect.scale;
+    const j=index[i];
     for(let c=0;c<3;c++){
-      const a=data[k+c]+(data[k+c+4]-data[k+c])*tx;
-      const b=data[k+c+stride]+(data[k+c+stride+4]-data[k+c+stride])*tx;
-      pixels[j+c]=(a+(b-a)*ty)*mix[3*i+1]+mix[3*i+2];
+      const sx=Math.min(w-1,Math.max(0,u+(c-1)*dx));
+      const sy=Math.min(h-1,Math.max(0,v+(c-1)*dy));
+      const x=Math.floor(sx),y=Math.floor(sy),tx=sx-x,ty=sy-y;
+      const k=4*(x+y*w)+c;
+      const right=x+1<w?4:0,down=y+1<h?stride:0;
+      const a=data[k]+(data[k+right]-data[k])*tx;
+      const b=data[k+down]+(data[k+down+right]-data[k+down])*tx;
+      pixels[j+c]=(a+(b-a)*ty)*mix[5*i+1]+mix[5*i+2+c];
     }
-    pixels[j+3]=255*mix[3*i];
+    pixels[j+3]=255*mix[5*i];
   }
 }

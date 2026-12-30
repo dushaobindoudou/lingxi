@@ -24,6 +24,7 @@ export type QuickAction =
   | 'human-think'
   | 'human-spin'
   | 'human-dance'
+  | 'human-ultimate'
   | 'human-entrance'
   | 'human-prop-butterfly'
   | 'human-prop-touch'
@@ -229,7 +230,8 @@ export function createDesktopQuickMenu(
             active: state.humanProp === 'rain',
           },
           { action: 'human-greet', icon: 'heart', label: '打个招呼' },
-          { action: 'human-dance', icon: 'sparkles', label: '查尔斯顿舞' },
+          { action: 'human-dance', icon: 'sparkles', label: '流行热舞' },
+          { action: 'human-ultimate', icon: 'wand', label: '大招特效' },
           { action: 'human-entrance', icon: 'sparkles', label: '再次登场' },
           { action: 'human-spin', icon: 'sparkles', label: '优雅转身' },
           { action: 'human-cycle-hosiery', icon: 'palette', label: '切换丝袜' },

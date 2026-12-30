@@ -1,23 +1,13 @@
+import { currentScene, resolveScene, sceneKey } from './studio-scene.ts';
+export type { StudioSceneId } from './studio-scene.ts';
 import { uiIcon, type IconName } from './icons.ts';
 import { mountLiquidGlass, type LiquidGlassController } from './liquid-glass.ts';
 
 const byId = (id: string) => document.getElementById(id)!;
 const studio = document.querySelector<HTMLElement>('.studio')!;
 const sheet = document.querySelector('main')!;
-const sceneKey = 'lingxi.studio.scene';
 let toastTimer = 0;
 let glassController: LiquidGlassController | null = null;
-
-export type StudioSceneId = 'atelier' | 'mist' | 'dusk' | 'night';
-
-const SCENE_LEGACY_MAP: Record<string, StudioSceneId> = {
-  atelier: 'atelier',
-  studio: 'atelier',
-  mist: 'mist',
-  lake: 'mist',
-  dusk: 'dusk',
-  night: 'night',
-};
 
 const SHEET_ICONS: Record<string, IconName> = {
   journal: 'bell',
@@ -39,6 +29,7 @@ export function notify(message: string) {
 const popovers: ReadonlyArray<readonly [string, string]> = [
   ['choose', 'roster'],
   ['themes', 'scenes'],
+  ['health', 'health-panel'],
 ];
 
 function showPopover(id?: string) {
@@ -52,7 +43,8 @@ export function setSheet(page: string) {
   showPopover();
   studio.dataset.page = page;
   sheet.hidden = page === 'home';
-  sheet.scrollTop = 0;
+  const content = document.getElementById('page-' + page);
+  if (content) content.scrollTop = 0;
   const closeBtn = byId('close-sheet');
   closeBtn.title = page === 'agent' ? '返回设置' : '收起面板';
   const journalBtn = byId('journal');
@@ -64,10 +56,6 @@ export function setSheet(page: string) {
     iconSlot.innerHTML = icon ? uiIcon(icon) : '';
   }
   glassController?.sync();
-}
-
-function resolveScene(name: string | null): StudioSceneId {
-  return (name && SCENE_LEGACY_MAP[name]) || 'atelier';
 }
 
 function applyScene(name: string | null) {
@@ -84,7 +72,7 @@ function applyScene(name: string | null) {
 
 export function setupStudio(navigate: (page: string) => void) {
   glassController = mountLiquidGlass(studio);
-  try { applyScene(localStorage.getItem(sceneKey)); } catch { applyScene(null); }
+  applyScene(currentScene());
   for (const button of document.querySelectorAll<HTMLElement>('[data-theme]')) {
     button.onclick = () => {
       const theme = resolveScene(button.dataset.theme ?? null);
@@ -100,17 +88,35 @@ export function setupStudio(navigate: (page: string) => void) {
     };
   }
   document.addEventListener('pointerdown', (e) => {
-    if (!(e.target as Element).closest('#choose,#themes,.popover')) showPopover();
+    if (!(e.target as Element).closest('#choose,#themes,#health,.popover')) showPopover();
   });
   byId('roster').onclick = (e) => {
-    if ((e.target as Element).closest('button')) {
+    if ((e.target as Element).closest('.home-avatar-chip')) {
       showPopover();
     }
   };
   const step = (delta: number) => {
-    const buttons = Array.from(byId('roster').querySelectorAll('button'));
+    const buttons = Array.from(byId('roster').querySelectorAll<HTMLButtonElement>('.home-avatar-chip'));
     const index = buttons.findIndex((b) => b.classList.contains('active'));
     buttons[(index + buttons.length + delta) % buttons.length]?.click();
+  };
+  const tools = byId('scene-toggle');
+  const actions = byId('scene-actions');
+  const expand = (open: boolean) => {
+    actions.hidden = !open;
+    tools.setAttribute('aria-expanded', String(open));
+    tools.title = open ? '收起快捷操作' : '展开快捷操作';
+    tools.querySelector('span')!.textContent = open ? '收起' : '操作';
+    glassController?.sync();
+  };
+  tools.onclick = () => expand(Boolean(actions.hidden));
+  byId('health-manage').onclick = () => {
+    navigate('journal');
+    byId('home-reminders-heading').scrollIntoView({block:'start'});
+  };
+  byId('agent-strip').onclick = () => {
+    navigate('journal');
+    byId('home-agents-heading').scrollIntoView({block:'start'});
   };
   byId('previous').onclick = () => step(-1);
   byId('next').onclick = () => step(1);
@@ -122,6 +128,7 @@ export function setupStudio(navigate: (page: string) => void) {
     if (e.key === 'Escape') {
       const opened = popovers.find(([, panel]) => !byId(panel).hidden);
       if (opened) { showPopover(); byId(opened[0]).focus(); }
+      else if (!actions.hidden && !byId('scene-tools').hidden) expand(false);
       else if (!sheet.hidden) close();
       return;
     }

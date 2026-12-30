@@ -6,6 +6,7 @@ import {
   getHumanBubblePreset,
   resolveBubbleStyle,
 } from '../src/ui/human-bubble-themes.ts';
+import { resolveScene } from '../src/ui/studio-scene.ts';
 import { createStageFx } from '../src/fx/stage-fx.ts';
 
 class MockElement {
@@ -56,41 +57,54 @@ function withMockDom(fn) {
 test('every human character has a distinct Liquid Glass bubble preset', () => {
   const accents = new Set();
   const gradients = new Set();
-  const ornaments = new Set();
+
 
   for (const model of HUMAN_MODELS) {
     const preset = getHumanBubblePreset(model.id);
     assert.equal(preset.personaId, model.id);
     assert.equal(preset.variant, 'liquid-glass');
-    assert.equal(preset.fontSize, 17);
-    assert.match(preset.fontFamily, /Lingxi WenKai/);
+    assert.equal(preset.fontSize, 16);
+    assert.match(preset.fontFamily, /system-ui/);
     assert.ok(preset.appearance === 'light' || preset.appearance === 'dark');
     assert.ok(preset.glassGradient && preset.glassGradient.includes('linear-gradient'));
-    assert.ok(preset.ornamentSvg && preset.ornamentSvg.includes('<svg'));
+    assert.equal(preset.ornamentSvg, undefined);
     accents.add(preset.glassAccent);
     gradients.add(preset.glassGradient);
-    ornaments.add(preset.ornamentSvg);
+
   }
 
   assert.equal(Object.keys(HUMAN_BUBBLE_PRESETS).length, HUMAN_MODELS.length);
   assert.equal(accents.size, HUMAN_MODELS.length, 'each character should have its own glass accent');
-  assert.equal(gradients.size, HUMAN_MODELS.length, 'each character should have its own glass gradient');
-  assert.equal(ornaments.size, HUMAN_MODELS.length, 'each character should have its own emblem ornament');
-  assert.equal(getHumanBubblePreset('huangquan').appearance, 'dark');
-  assert.equal(getHumanBubblePreset('raiden').appearance, 'dark');
-  assert.equal(getHumanBubblePreset('keqing').appearance, 'light');
-  assert.equal(getHumanBubblePreset('furina').appearance, 'light');
+  assert.equal(gradients.size, 1, 'all partners use the same reading surface');
+
 });
 
-test('human Liquid Glass bubble renders an emblem without a diamond pointer or cat ears/paw, and switches cleanly back to cat', () => {
+test('day and night glass follow the current studio scene for every character', () => {
+  assert.equal(resolveScene('lake'), 'mist');
+  assert.equal(resolveScene('studio'), 'atelier');
+  assert.equal(resolveScene('missing'), 'atelier');
+  for (const scene of ['atelier', 'mist', 'dusk', 'night']) {
+    const inks = new Set();
+    for (const model of HUMAN_MODELS) {
+      const style = resolveBubbleStyle({form:'human', humanModel:model.id, scene});
+      inks.add(style.text);
+      assert.equal(style.glassBlur, '0px');
+      assert.equal(style.appearance, scene === 'night' ? 'dark' : 'light');
+      assert.equal(style.personaId, model.id);
+    }
+    assert.equal(inks.size, 1);
+  }
+});
+
+test('human Liquid Glass bubble renders without an emblem, a diamond pointer or cat ears/paw, and switches cleanly back to cat', () => {
   withMockDom(() => {
     const container = new MockElement();
     const fx = createStageFx({ getBubbleAnchor: () => ({ x: 320, y: 240 }) });
     try {
       fx.mount(container);
 
-      // 1. Switch to dark-glass character (Huangquan)
-      fx.setBubbleStyle(resolveBubbleStyle({ form: 'human', humanModel: 'huangquan' }));
+      // 1. Switch to night scene with Huangquan
+      fx.setBubbleStyle(resolveBubbleStyle({ form: 'human', humanModel: 'huangquan', scene: 'night' }));
       fx.say('路还长，慢慢走。', 3000, null);
       const glassBubble = container.children[0]?.children[0];
       assert.ok(glassBubble, 'human bubble should be mounted');
@@ -99,19 +113,19 @@ test('human Liquid Glass bubble renders an emblem without a diamond pointer or c
       assert.match(glassBubble.className, /\bpersona-huangquan\b/);
       assert.equal(glassBubble.attrs.get('data-persona'), 'huangquan');
       assert.ok(glassBubble.props.get('--bubble-glass-bg')?.includes('linear-gradient'));
-      assert.ok(glassBubble.children.some((c) => c.className === 'lingxi-bubble-ornament'));
+      assert.ok(!glassBubble.children.some((c) => c.className === 'lingxi-bubble-ornament'));
       assert.ok(!glassBubble.children.some((c) => c.className.includes('tail')));
       assert.ok(!glassBubble.children.some((c) => c.className === 'lingxi-bubble-ears'));
       assert.ok(!glassBubble.children.some((c) => c.className === 'lingxi-bubble-paw'));
 
-      // 2. Switch to light-glass character (Yae Miko)
+      // 2. Switch to atelier scene with Yae Miko
       fx.setBubbleStyle(resolveBubbleStyle({ form: 'human', humanModel: 'yaemiko' }));
       fx.say('哎呀，被发现了？', 3000, null);
       const mikoBubble = container.children[0]?.children[0];
       assert.match(mikoBubble.className, /\bvariant-liquid-glass\b/);
       assert.match(mikoBubble.className, /\bappearance-light\b/);
       assert.match(mikoBubble.className, /\bpersona-yaemiko\b/);
-      assert.equal(mikoBubble.props.get('--bubble-radius'), '22px');
+      assert.equal(mikoBubble.props.get('--bubble-radius'), '23px');
 
       // 3. Switch back to cat form -> restores warm cat ears & paw with no glass residue
       fx.setBubbleStyle(resolveBubbleStyle({ form: 'cat', humanModel: 'yaemiko' }));

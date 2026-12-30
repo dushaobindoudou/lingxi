@@ -9,7 +9,7 @@ test('the studio image is cropped using the same origin as the CSS scene',()=>{
   const tall=cover(960,680,900,1200);
   assert.equal(tall.y,(680-1200*tall.scale)*.68);
 });
-test('lens bends detail at the perimeter, keeps the centre clear and samples all channels together',()=>{
+test('lens disperses light at the bevel without painting the face',()=>{
   const data=new Uint8ClampedArray(128*128*4);
   for(let i=0;i<128*128;i++)data.fill((i%128)*2,i*4,i*4+4);
   for(const scale of [1,1.25,2,2.5]){
@@ -22,10 +22,15 @@ test('lens bends detail at the perimeter, keeps the centre clear and samples all
     const at=idx(2,16);
     assert.ok(pixels[at+3]>150);
     assert.ok(pixels[at]>26);
-    assert.equal(pixels[at],pixels[at+1]);
-    assert.equal(pixels[at+1],pixels[at+2]);
-    const id=map.index.subarray(0,map.count).indexOf(at);
+    const rgb=pixels.subarray(at,at+3);
+    assert.ok(Math.max(...rgb)-Math.min(...rgb)>1);
+    const id=map.index.subarray(0,map.count).indexOf(idx(0,16));
     assert.ok(map.xy[2*id]>8);
+    for(let i=0;i<map.count;i++){
+      const offset=Math.hypot(map.dispersion[2*i],map.dispersion[2*i+1]);
+      assert.ok(offset*scale<=1);
+    }
+    for(let y=5;y<27;y++)for(let x=16;x<64;x++)assert.equal(pixels[idx(x,y)+3],0);
   }
 });
 test('large panes use only a narrow perimeter and are safe against viewport boundaries',()=>{

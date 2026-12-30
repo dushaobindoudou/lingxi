@@ -4,6 +4,8 @@
 export interface HosieryPreset {
   id: string;
   title: string;
+  /** Original Silk & Shade preview thumbnail (/human-models/hosiery/look0..16.png). */
+  preview: string;
   /** KnitPattern index: 0 stars, 1 plain, 2 gradient, 3 lace, 4 diamond, 5 net, 6 thigh-high */
   pattern: number;
   /** sRGB hex dye / trim colours (as authored by the original Wardrobe palette). */
@@ -35,6 +37,7 @@ const P = (
 ): HosieryPreset => ({
   id,
   title,
+  preview: `/human-models/hosiery/look${id.slice(1)}.png`,
   pattern,
   dye,
   trim,

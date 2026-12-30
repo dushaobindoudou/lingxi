@@ -21,6 +21,7 @@ export interface BubbleAttribution {
 }
 
 import { createGlass, type Glass } from './glass.ts';
+import { affection } from './affection.ts';
 import { createPottyFx } from './potty-fx.ts';
 
 export interface StageFx {
@@ -154,14 +155,12 @@ export interface BubbleStyle {
   glassOuterBorder?: string;
   /** Subtle interior optical glow tint. */
   glassGlow?: string;
-  /** Accent highlight for chips and emblems. */
+  /** Accent highlight for chips. */
   glassAccent?: string;
   /** Backdrop blur radius, e.g. '16px'. */
   glassBlur?: string;
   /** Scene-adapted optical ink shadow (mirrors --ink-glass-shadow in studio.css). */
   textShadow?: string;
-  /** Optional static character emblem SVG rendered inside liquid-glass bubbles. */
-  ornamentSvg?: string;
 }
 
 export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
@@ -172,7 +171,7 @@ export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
   border: '#E9C5A8',
   borderWidth: 1.5,
   radius: 20,
-  fontFamily: '"PingFang SC", "Hiragino Maru Gothic ProN", "Rounded Mplus 1c", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+  fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
   fontSize: 13,
   fontWeight: 500,
   shape: 'round',
@@ -189,7 +188,6 @@ export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
   glassAccent: undefined,
   glassBlur: undefined,
   textShadow: undefined,
-  ornamentSvg: undefined,
 };
 
 const STYLE_ID = 'lingxi-fx-styles';
@@ -231,13 +229,6 @@ const CSS = `
   55%  { opacity: 1; }
   100% { opacity: 0; }
 }
-.lingxi-fx-heart {
-  position: absolute;
-  font-size: 26px;
-  line-height: 1;
-  will-change: transform, opacity;
-  animation: lingxi-heart-rise var(--dur) cubic-bezier(.25,.6,.3,1) forwards;
-}
 .lingxi-fx-potty { position:absolute; width:120px; height:70px; transform:translate(-50%,-50%); animation:lingxi-potty var(--dur) ease-in-out forwards; }
 .lingxi-fx-potty svg { width:100%; height:100%; overflow:visible; }
 @keyframes lingxi-potty { 0% { opacity:0; transform:translate(-50%,-50%) scale(.35); } 18%,75% { opacity:1; transform:translate(-50%,-50%) scale(1); } 100% { opacity:0; transform:translate(-50%,-50%) scale(1.1); } }
@@ -265,11 +256,7 @@ const CSS = `
   18%  { opacity: 0.95; transform: translate(calc(-50% + var(--mx)), calc(-50% + var(--my))) scale(1); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.7); }
 }
-@keyframes lingxi-heart-rise {
-  0%   { opacity: 0; transform: translate(-50%, 0) scale(.4) rotate(var(--tilt)); }
-  14%  { opacity: 1; transform: translate(-50%, -14px) scale(1.12) rotate(var(--tilt)); }
-  100% { opacity: 0; transform: translate(calc(-50% + var(--drift)), var(--rise)) scale(.85) rotate(var(--tilt)); }
-}
+
 /* 集中線. Centred ON the focus point rather than covering the layer, so the element can simply
    be moved to follow a subject that is travelling. The group scales down toward its own centre
    while fading, so the lines appear to rush inward at whatever they are centred on. */
@@ -505,59 +492,46 @@ const CSS = `
   pointer-events: none;
 }
 
-/* Local, subsetted desktop type. No network request or font installation. */
-@font-face {
-  font-family: "Lingxi WenKai";
-  src: url("/fonts/lingxi-wenkai-sc-500.woff2") format("woff2");
-  font-weight: 500;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Lingxi WenKai";
-  src: url("/fonts/lxgw-wenkai-latin-500-normal.woff2") format("woff2");
-  font-weight: 500;
-  font-display: swap;
-  unicode-range: U+0020-007E, U+00A0-00FF;
-}
 .lingxi-fx-bubble.variant-liquid-glass {
   --enter: lx-moon;
   --pace: 480ms;
-  padding: 10px 18px;
+  /* The desktop projection already provides a pixel-aligned left edge. */
+  transform: translateY(var(--bubble-y));
+  padding: 9px 17px;
   min-width: 0;
   max-width: min(332px, calc(100% - 32px));
   line-height: 1.54;
-  letter-spacing: .025em;
+  letter-spacing: .01em;
   background: var(--bubble-glass-bg, var(--bubble-bg));
   border: var(--bubble-border-width) solid var(--bubble-border);
-  -webkit-backdrop-filter: blur(var(--bubble-glass-blur, 17px)) saturate(130%);
-  backdrop-filter: blur(var(--bubble-glass-blur, 17px)) saturate(130%);
+  -webkit-backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
   box-shadow:
-    inset 0 1px var(--bubble-rim-top, transparent),
+    inset 0 1px 0 var(--bubble-rim-top, transparent),
+    inset 1px 0 1px #ffffff54, inset -1px 0 1px #ffffff2b,
     inset 0 -1px var(--bubble-rim-bottom, transparent),
     0 0 0 .5px var(--bubble-outer-border, transparent),
     var(--bubble-shadow);
   text-shadow: var(--bubble-text-shadow, none);
   animation: var(--enter) var(--pace) cubic-bezier(.2,.75,.22,1) backwards;
 }
-.lingxi-fx-bubble.variant-liquid-glass.has-ornament { padding-left: 45px; }
+.lingxi-fx-bubble.variant-liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 62% 35% at 30% 0%, #ffffff59, transparent 80%),
+    radial-gradient(ellipse 58% 28% at 72% 106%, #ffffff5c, transparent 85%);
+}
+.lingxi-fx-bubble.variant-liquid-glass.appearance-dark::before { opacity: .45; }
 .lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-body {
+  position: relative;
   text-align: start;
   text-wrap: pretty;
   line-break: strict;
 }
-.lingxi-bubble-ornament {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  width: 25px;
-  height: 25px;
-  margin-top: -12.5px;
-  color: var(--bubble-glass-accent, var(--bubble-accent-text));
-  pointer-events: none;
-  background: radial-gradient(ellipse, var(--bubble-glass-glow,transparent), transparent 72%);
-  animation: lx-signet var(--pace) ease-out backwards;
-}
-.lingxi-bubble-ornament svg { display: block; width: 100%; height: 100%; }
 .lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-source {
   font: 600 12px/1.4 -apple-system, "PingFang SC", sans-serif;
   margin-bottom: 3px;
@@ -577,17 +551,14 @@ const CSS = `
 .lingxi-fx-bubble.persona-yaemiko   { --enter: lx-petal;   --pace: 520ms; }
 .lingxi-fx-bubble.persona-raiden    { --enter: lx-thunder; --pace: 380ms; }
 .lingxi-fx-bubble.persona-furina    { --enter: lx-wave;    --pace: 540ms; }
-@keyframes lx-signet {
-  from { opacity: 0; scale: .64; rotate: -25deg; }
-  70% { opacity: 1; scale: 1.1; rotate: 4deg; }
-}
+
 @keyframes lx-star {
   from { opacity: 0; translate: -12px 3px; scale: .93; }
   68% { opacity: 1; translate: 2px 0; }
 }
 @keyframes lx-mist {
-  from { opacity: 0; translate: 0 -6px; filter: blur(3px); }
-  75% { filter: blur(0); }
+  from { opacity: 0; translate: 0 -8px; }
+  65% { opacity: .85; }
 }
 @keyframes lx-moon {
   from { opacity: 0; translate: 0 11px; }
@@ -609,8 +580,7 @@ const CSS = `
 .lingxi-fx-bubble.variant-liquid-glass.leaving { animation: lx-dissolve 230ms ease-in forwards; }
 @keyframes lx-dissolve { to { opacity: 0; translate: 0 -4px; } }
 @media (prefers-reduced-motion: reduce) {
-  .lingxi-fx-bubble.variant-liquid-glass, .lingxi-fx-bubble.variant-liquid-glass.leaving,
-  .lingxi-bubble-ornament { animation: none; }
+  .lingxi-fx-bubble.variant-liquid-glass, .lingxi-fx-bubble.variant-liquid-glass.leaving { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .lingxi-fx-bubble.variant-liquid-glass {
@@ -652,7 +622,7 @@ function ensureStyles() {
   document.head.append(style);
 }
 
-const HEART_GLYPHS = ['💗', '💖', '❤️', '💕', '💞'];
+
 
 /** How long a set attribution waits for its bubble before it is dropped unused. */
 const ATTRIBUTION_TTL_MS = 3000;
@@ -720,7 +690,8 @@ export function createStageFx(options: {
     }
     bubbleAnchoredAt = { bubble, x: rx, y: ry, w: width, h: height, vw: viewportWidth, vh: viewportHeight };
     const inset = 16;
-    const earHeadroom = bubble.className.includes('variant-liquid-glass') ? 0 : 14;
+    const isGlass = bubble.className.includes('variant-liquid-glass');
+    const earHeadroom = isGlass ? 0 : 14;
     const minCenter = Math.min(viewportWidth / 2, width / 2 + inset);
     const maxCenter = Math.max(viewportWidth / 2, viewportWidth - width / 2 - inset);
     const safeX = Math.max(minCenter, Math.min(maxCenter, x));
@@ -744,7 +715,7 @@ export function createStageFx(options: {
     const visualTop = below
       ? belowTop
       : Math.max(inset + earHeadroom, Math.min(Math.max(inset + earHeadroom, viewportHeight - height - inset), aboveTop));
-    bubble.style.left = `${Math.round(safeX)}px`;
+    bubble.style.left = `${Math.round(isGlass ? left : safeX)}px`;
     bubble.style.top = `${Math.round(below ? visualTop : visualTop + height)}px`;
     if (bubble.style.visibility === 'hidden') bubble.style.visibility = '';
   }
@@ -841,42 +812,11 @@ export function createStageFx(options: {
     },
 
     hearts(x, y, count = 9) {
-      if (!layer) return;
-      for (let i = 0; i < count; i += 1) {
-        const heart = document.createElement('div');
-        heart.className = 'lingxi-fx-heart';
-        heart.textContent = HEART_GLYPHS[Math.floor(Math.random() * HEART_GLYPHS.length)];
-        heart.style.left = `${x + (Math.random() - 0.5) * 90}px`;
-        heart.style.top = `${y + (Math.random() - 0.5) * 30}px`;
-        heart.style.fontSize = `${18 + Math.random() * 20}px`;
-        heart.style.setProperty('--rise', `${-130 - Math.random() * 170}px`);
-        heart.style.setProperty('--drift', `${(Math.random() - 0.5) * 120}px`);
-        heart.style.setProperty('--tilt', `${(Math.random() - 0.5) * 40}deg`);
-        heart.style.setProperty('--dur', `${1500 + Math.random() * 900}ms`);
-        heart.style.animationDelay = `${i * 55}ms`;
-        layer.append(heart);
-        autoRemove(heart, 3200);
-      }
+      if (layer) affection(layer, x, y, count);
     },
 
     treats(x, y, count = 8) {
-      if (!layer) return;
-      const glyphs = ['🐟', '✨', '💛', '🐾', '🐟'];
-      for (let i = 0; i < count; i += 1) {
-        const piece = document.createElement('div');
-        piece.className = 'lingxi-fx-heart';
-        piece.textContent = glyphs[i % glyphs.length];
-        piece.style.left = `${x + (Math.random() - 0.5) * 96}px`;
-        piece.style.top = `${y + (Math.random() - 0.5) * 34}px`;
-        piece.style.fontSize = `${19 + Math.random() * 14}px`;
-        piece.style.setProperty('--rise', `${-125 - Math.random() * 145}px`);
-        piece.style.setProperty('--drift', `${(Math.random() - 0.5) * 115}px`);
-        piece.style.setProperty('--tilt', `${(Math.random() - 0.5) * 32}deg`);
-        piece.style.setProperty('--dur', `${1450 + Math.random() * 750}ms`);
-        piece.style.animationDelay = `${i * 65}ms`;
-        layer.append(piece);
-        autoRemove(piece, 3000);
-      }
+      if (layer) affection(layer, x, y, count, true);
     },
 
     tapRipple(x, y) {
@@ -1107,14 +1047,12 @@ export function createStageFx(options: {
       const node = document.createElement('div');
       const isGlass = bubbleStyle.variant === 'liquid-glass';
       const isDarkGlass = isGlass && bubbleStyle.appearance === 'dark';
-      const hasOrnament = isGlass && Boolean(bubbleStyle.ornamentSvg);
       const classes = [
         'lingxi-fx-bubble',
         `shape-${bubbleStyle.shape}`,
         isGlass ? 'variant-liquid-glass' : 'variant-cat',
         isDarkGlass ? 'appearance-dark' : 'appearance-light',
       ];
-      if (hasOrnament) classes.push('has-ornament');
       if (bubbleStyle.personaId) classes.push(`persona-${bubbleStyle.personaId}`);
       node.className = classes.join(' ');
       if (bubbleStyle.personaId && typeof node.setAttribute === 'function') {
@@ -1150,7 +1088,7 @@ export function createStageFx(options: {
             : isGlass
               ? isDarkGlass
                 ? '0 6px 16px rgba(13, 8, 36, .21), 0 2px 4px rgba(13, 8, 36, .12)'
-                : '0 6px 16px rgba(16, 20, 32, .11), 0 2px 4px rgba(16, 20, 32, .07)'
+                : '0 1px 2px #191d281c, 0 5px 15px #161a2919'
               : '0 2px 6px rgba(47, 42, 51, 0.07), 0 14px 32px rgba(47, 42, 51, 0.13)',
       );
       const body = document.createElement('div');
@@ -1206,7 +1144,6 @@ export function createStageFx(options: {
       } else if (source?.badge) {
         sourceRow?.append(makeBadge()!);
       }
-      // Cute cat ears (cat variant) OR character emblem ornament (liquid-glass variant).
       if (typeof document.createElementNS === 'function') {
         if (!isGlass) {
           const ears = document.createElement('div');
@@ -1216,12 +1153,6 @@ export function createStageFx(options: {
             '<svg class="lingxi-bubble-ear left" viewBox="0 0 20 14"><path d="M2 13 C2 5 6 1 9.5 1.5 C13 2 16 7 18 13 Z" fill="var(--bubble-bg)" stroke="var(--bubble-border)" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.5 12 C6 7.5 8 4.8 9.6 5.2 C11.4 5.6 13 8.2 14.2 12 Z" fill="#FFD1DC"/><rect x="2.2" y="10.2" width="15.6" height="5" fill="var(--bubble-bg)"/></svg>' +
             '<svg class="lingxi-bubble-ear right" viewBox="0 0 20 14"><path d="M18 13 C18 5 14 1 10.5 1.5 C7 2 4 7 2 13 Z" fill="var(--bubble-bg)" stroke="var(--bubble-border)" stroke-width="1.5" stroke-linejoin="round"/><path d="M14.5 12 C14 7.5 12 4.8 10.4 5.2 C8.6 5.6 7 8.2 5.8 12 Z" fill="#FFD1DC"/><rect x="2.2" y="10.2" width="15.6" height="5" fill="var(--bubble-bg)"/></svg>';
           node.append(ears);
-        } else if (bubbleStyle.ornamentSvg) {
-          const ornament = document.createElement('span');
-          ornament.className = 'lingxi-bubble-ornament';
-          ornament.setAttribute('aria-hidden', 'true');
-          ornament.innerHTML = bubbleStyle.ornamentSvg;
-          node.append(ornament);
         }
       }
       if (sourceRow && source) {
@@ -1280,9 +1211,7 @@ export function createStageFx(options: {
       if (next.variant !== bubbleStyle.variant || next.personaId !== bubbleStyle.personaId) {
         // A carried-over line must not appear to come from the next companion.
         if (bubble) this.hush();
-        if (next.variant === 'liquid-glass' && typeof document !== 'undefined') {
-          void document.fonts?.load('500 17px "Lingxi WenKai"', '灵犀 LX').catch(() => {});
-        }
+
       }
       bubbleStyle = next;
     },

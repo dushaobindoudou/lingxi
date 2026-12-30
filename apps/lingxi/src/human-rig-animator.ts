@@ -1,5 +1,6 @@
 import {LimbChain, shoeMotion} from './human-kinematics.ts';
 import { dances, danceFor, danceDuration, sampleDance, type DanceId } from './human-dance.ts';
+import { HUMAN_ULTIMATES, type HumanUltimateId } from './fx/human-ultimate-fx.ts';
 // Pose channels run in character space. The limb solver handles joint axes
 // and normalized contact timing before the secondary garment simulation.
 import * as THREE from 'three';
@@ -8,6 +9,7 @@ import type { HumanLocomotionPose } from './human-locomotion.ts';
 
 export type HumanActionId =
   | DanceId
+  | HumanUltimateId
   | 'entrance'
   | 'wave'
   | 'wink-tilt'
@@ -39,6 +41,7 @@ export interface HumanActionMeta {
 export const HUMAN_ACTIONS: readonly HumanActionMeta[] = [
   { id:'entrance',label:'登场',durationMs:1850 },
   ...dances.map(d=>({id:d.id,label:d.label,durationMs:Math.round(danceDuration(d)*1000)})),
+  ...HUMAN_ULTIMATES.map(u=>({id:u.id,label:u.label,durationMs:u.durationMs})),
   { id: 'wave', label: '挥手打招呼', durationMs: 2400 },
   { id: 'wink-tilt', label: '歪头眨眼', durationMs: 2300 },
   { id: 'nod', label: '乖巧点头', durationMs: 1400 },
@@ -121,6 +124,14 @@ const ACTION_ALIAS: Record<string, HumanActionId> = {
   'stocking-put-on': 'stocking-put-on',
   'put-on-stocking': 'stocking-put-on',
   'hosiery-on': 'stocking-put-on',
+  'ult-electro': 'ult-electro',
+  'ult-eclipse': 'ult-eclipse',
+  'ult-hydro': 'ult-hydro',
+  'ult-sakura': 'ult-sakura',
+  'angry-claw': 'ult-electro',
+  'climax-cutin': 'ult-eclipse',
+  'kiss-rush': 'ult-hydro',
+  'zoomies': 'ult-sakura',
 };
 
 export function resolveHumanAction(id: string): HumanActionId | null {
@@ -151,6 +162,8 @@ interface RigBones {
   chest?: THREE.Object3D;
   neck?: THREE.Object3D;
   head?: THREE.Object3D;
+  clavicleL?: THREE.Object3D;
+  clavicleR?: THREE.Object3D;
   upperArmL?: THREE.Object3D;
   upperArmR?: THREE.Object3D;
   forearmL?: THREE.Object3D;
@@ -299,7 +312,7 @@ export class HumanRigAnimator {
       const nk = normBoneKey(obj.name);
       if (!byNorm.has(nk)) byNorm.set(nk, obj);
       if ((obj as THREE.Mesh).isMesh) return;
-      if (lower.includes('effect') || lower.includes('innerskirt')) return;
+      if (lower.includes('effect') || lower.includes('innerskirt') || lower.includes('bowknot') || lower.includes('obi')) return;
       if (
         lower.includes('hair') ||
         lower.includes('ribbon') ||
@@ -323,6 +336,8 @@ export class HumanRigAnimator {
       chest: findBone(byNorm, ['Bip001 Spine2', 'Bip001 Spine1', 'Chest', 'UpperChest']),
       neck: findBone(byNorm, ['Bip001 Neck', 'Neck']),
       head: findBone(byNorm, ['Bip001 Head', 'Head']),
+      clavicleL: findBone(byNorm, ['Bip001 L Clavicle', 'ClavicleL', 'ShoulderL', 'LeftShoulder']),
+      clavicleR: findBone(byNorm, ['Bip001 R Clavicle', 'ClavicleR', 'ShoulderR', 'RightShoulder']),
       upperArmL: findBone(byNorm, ['Bip001 L UpperArm', 'ArmL', 'UpperArmL', 'LeftUpperArm']),
       upperArmR: findBone(byNorm, ['Bip001 R UpperArm', 'ArmR', 'UpperArmR', 'RightUpperArm']),
       forearmL: findBone(byNorm, ['Bip001 L Forearm', 'ForeArmL', 'ElbowL', 'LeftLowerArm']),
@@ -415,10 +430,13 @@ export class HumanRigAnimator {
         angleX: 0,
         velX: 0,
         // Tips have softer stiffness & slower lag for lush cascading secondary motion
-        stiffness: (isHair ? 26 : 32) / (1 + depth * 0.28),
-        damping: (isHair ? 5.6 : 6.4) / (1 + depth * 0.14),
+        stiffness: (isHair ? 26 : 36) / (1 + depth * 0.28),
+        damping: (isHair ? 5.8 : 7.4) / (1 + depth * 0.14),
         sideSign: _tmpVec.x >= 0 ? 1 : -1,
-        frontPanel:depth===0 && /^(?:[+](?:Hem|Skirt)F|Skirt[LR]$)/i.test(obj.name),
+        frontPanel: depth === 0 && (
+          /^(?:[+](?:Hem|Skirt)F|Skirt[LR]$)/i.test(obj.name) ||
+          (kind === 'skirt' && _tmpVec.z > 0.015 && /^\+(Hem|Skirt)/i.test(obj.name))
+        ),
       });
     }
     const coreOrdered: Array<THREE.Object3D | undefined> = [
@@ -427,6 +445,8 @@ export class HumanRigAnimator {
       this.bones.chest,
       this.bones.neck,
       this.bones.head,
+      this.bones.clavicleL,
+      this.bones.clavicleR,
       this.bones.upperArmL,
       this.bones.upperArmR,
       this.bones.forearmL,
@@ -473,8 +493,12 @@ export class HumanRigAnimator {
     const duration = (spec?.durationMs ?? 2000) / 1000;
     this.activeAction = { id: resolved, elapsed: 0, duration };
     this.activeMicro = null;
-    if (resolved.startsWith('dance-') || resolved === 'entrance' || resolved === 'cheer' || resolved === 'wave' || resolved === 'pet-happy' || resolved === 'wink-tilt') {
+    if (resolved.startsWith('dance-') || resolved === 'entrance' || resolved === 'cheer' || resolved === 'wave' || resolved === 'pet-happy' || resolved === 'wink-tilt' || resolved === 'ult-hydro') {
       this.playExpression('开心', Math.round(duration * 1000) + 600);
+    } else if (resolved === 'ult-electro' || resolved === 'ult-eclipse') {
+      this.playExpression('专注', Math.round(duration * 1000) + 700);
+    } else if (resolved === 'ult-sakura') {
+      this.playExpression('温柔', Math.round(duration * 1000) + 700);
     } else if (resolved === 'shy' || resolved === 'fabric-react') {
       this.playExpression('害羞', Math.round(duration * 1000) + 800);
     } else if (resolved === 'take-off-shoes' || resolved === 'stocking-take-off') {
@@ -536,8 +560,9 @@ export class HumanRigAnimator {
 
   // World-space particle emitters follow the animated bones through zoom,
   // perspective and turns, including rigs with a missing hand marker.
-  anchor(part:'handL'|'handR'|'footL'|'footR'|'hips',out:THREE.Vector3){
-    return (this.bones[part]??this.bones.hips??this.bundle.root).getWorldPosition(out);
+  anchor(part:'head'|'chest'|'handL'|'handR'|'footL'|'footR'|'hips',out:THREE.Vector3){
+    const target = part === 'chest' ? (this.bones.chest ?? this.bones.spine) : this.bones[part];
+    return (target??this.bones.hips??this.bundle.root).getWorldPosition(out);
   }
 
   get headYaw(): number {
@@ -1187,6 +1212,81 @@ export class HumanRigAnimator {
           forearmRPitch -= 0.22 * env;
           break;
         }
+        case 'ult-electro': {
+          // Anticipation crouch -> explosive lightning cross-slash -> poised finish
+          const charge = smoothstep(0.0, 0.16, actU) * (1 - smoothstep(0.18, 0.30, actU));
+          const burst = smoothstep(0.18, 0.32, actU) * (1 - smoothstep(0.76, 0.98, actU));
+          const slashSpin = smoothstep(0.20, 0.56, actU);
+          this.spinExtraYaw = slashSpin * Math.PI * 2;
+          hipsBob += -0.045 * charge + 0.025 * burst;
+          spinePitch += 0.18 * charge - 0.10 * burst;
+          chestYaw += -0.35 * charge + 0.28 * burst;
+          headPitch -= 0.12 * burst;
+          armROutward += 0.42 * charge + 1.42 * burst;
+          armLOutward += 0.30 * charge + 0.92 * burst;
+          armRPitch -= 0.65 * burst;
+          armLPitch -= 0.32 * burst;
+          forearmRPitch -= 0.45 * charge + 0.18 * burst;
+          forearmLPitch -= 0.55 * charge + 0.38 * burst;
+          thighLPitch -= 0.24 * charge;
+          thighRPitch -= 0.24 * charge;
+          calfLPitch += 0.42 * charge;
+          calfRPitch += 0.42 * charge;
+          break;
+        }
+        case 'ult-eclipse': {
+          // Calm crimson-eclipse draw -> sweeping horizontal iaido cut
+          const draw = smoothstep(0.02, 0.26, actU) * (1 - smoothstep(0.34, 0.50, actU));
+          const cut = smoothstep(0.34, 0.48, actU) * (1 - smoothstep(0.78, 0.98, actU));
+          hipsYaw += -0.34 * draw + 0.38 * cut;
+          chestYaw += -0.28 * draw + 0.42 * cut;
+          spinePitch += 0.12 * draw - 0.06 * cut;
+          headYaw += 0.24 * draw - 0.28 * cut;
+          armRPitch -= 0.52 * draw + 0.88 * cut;
+          armROutward += 0.22 * draw + 1.25 * cut;
+          armLPitch -= 0.36 * draw;
+          armLOutward += 0.55 * cut;
+          forearmRPitch -= 0.85 * draw + 0.14 * cut;
+          forearmLPitch -= 0.72 * draw + 0.30 * cut;
+          break;
+        }
+        case 'ult-hydro': {
+          // Joyful Fontainian spotlight twirl & dual-arm starlight flourish
+          const bloom = envelope(actU, 0.14, 0.22);
+          const twirl = smoothstep(0.10, 0.62, actU);
+          this.spinExtraYaw = twirl * Math.PI * 2;
+          hipsBob += Math.sin(actU * Math.PI * 2) * 0.025 * bloom;
+          chestPitch -= 0.12 * bloom;
+          headRoll += Math.sin(actU * Math.PI * 3) * 0.14 * bloom;
+          armLOutward += (1.15 + 0.25 * Math.sin(actU * Math.PI * 4)) * bloom;
+          armROutward += (1.15 - 0.25 * Math.sin(actU * Math.PI * 4)) * bloom;
+          armLPitch -= 0.38 * bloom;
+          armRPitch -= 0.38 * bloom;
+          forearmLPitch -= 0.45 * bloom;
+          forearmRPitch -= 0.45 * bloom;
+          forearmLWave += 0.42 * Math.sin(actU * Math.PI * 5) * bloom;
+          forearmRWave -= 0.42 * Math.sin(actU * Math.PI * 5) * bloom;
+          break;
+        }
+        case 'ult-sakura': {
+          // Graceful shrine maiden foxfire summoning sway
+          const summon = envelope(actU, 0.18, 0.24);
+          const swayS = Math.sin(actU * Math.PI * 3.0);
+          hipsSwayX += swayS * 0.032 * summon;
+          hipsRoll += swayS * 0.06 * summon;
+          chestYaw -= swayS * 0.22 * summon;
+          headRoll += swayS * 0.15 * summon;
+          headPitch -= 0.08 * summon;
+          armROutward += (0.98 + 0.22 * swayS) * summon;
+          armLOutward += (0.78 - 0.22 * swayS) * summon;
+          armRPitch -= 0.54 * summon;
+          armLPitch -= 0.42 * summon;
+          forearmRPitch -= 0.72 * summon;
+          forearmLPitch -= 0.58 * summon;
+          wristR += 0.36 * Math.cos(actU * Math.PI * 6) * summon;
+          wristL -= 0.36 * Math.cos(actU * Math.PI * 6) * summon;
+          break;
+        }
       }
     }
 
@@ -1206,6 +1306,10 @@ export class HumanRigAnimator {
     this.rotateInRootSpace(this.bones.head, WORLD_Y, headYaw);
     this.rotateInRootSpace(this.bones.head, WORLD_X, headPitch);
     this.rotateInRootSpace(this.bones.head, WORLD_Z, headRoll);
+
+    // Natural scapulohumeral clavicle elevation (22% coupling when arms lift >20° -> smooth shoulders in dances!)
+    if (armLOutward > 0.34) this.rotateInRootSpace(this.bones.clavicleL, WORLD_Z, (armLOutward - 0.34) * 0.22 * S);
+    if (armROutward > 0.34) this.rotateInRootSpace(this.bones.clavicleR, WORLD_Z, -(armROutward - 0.34) * 0.22 * S);
 
     // Outward arm elevation: left arm at +X*S raises by +Z*S; right arm at -X*S raises by -Z*S!
     this.rotateInRootSpace(this.bones.upperArmL, WORLD_Z, armLOutward * S);
@@ -1278,25 +1382,28 @@ export class HumanRigAnimator {
       // HemGrid is an origin-space deformation lattice. Rotating it about
       // the floor would swing the whole dress away from the hips.
       if(node.bone.name==='HemGrid')continue;
-      const jointAtten = 1 / (1 + node.depth * 0.55);
+      const jointAtten = 1 / (1 + node.depth * 0.65);
       const isSkirt = node.kind === 'skirt';
-      const maxZ = isSkirt ? 0.11 : 0.16;
-      const maxX = isSkirt ? 0.12 : 0.18;
-      const breeze = (Math.sin(this.time * 1.65 + node.phase) * 0.022 + Math.sin(this.time * 3.1 + node.phase * 1.4) * 0.010) * windMul * jointAtten;
+      const maxZ = isSkirt ? 0.085 : 0.14;
+      const maxX = isSkirt ? 0.095 : 0.16;
+      // Gravity-respecting calm breeze: keeps HuangQuan/YaeMiko/Raiden coats & skirts draped naturally at rest (ZERO flare!)
+      const skirtWindScale = isSkirt ? 0.45 : 1.0;
+      const breeze = (Math.sin(this.time * 1.65 + node.phase) * 0.016 + Math.sin(this.time * 3.1 + node.phase * 1.4) * 0.007) * windMul * skirtWindScale * jointAtten;
 
-      let targetZ = THREE.MathUtils.clamp(-(turnVel + spinBoost) * 0.022 * jointAtten + breeze, -maxZ, maxZ);
+      let targetZ = THREE.MathUtils.clamp(-(turnVel + spinBoost) * 0.019 * jointAtten + breeze, -maxZ, maxZ);
       let targetX = THREE.MathUtils.clamp(
-        (runAirflow + forwardImpulse * 0.03 + Math.abs(spinBoost) * 0.02) * jointAtten +
-          Math.cos(this.time * 1.45 + node.phase) * 0.012 * windMul * jointAtten,
-        -maxX * 0.7,
+        (runAirflow + forwardImpulse * 0.025 + Math.abs(spinBoost) * 0.018) * jointAtten +
+          Math.cos(this.time * 1.45 + node.phase) * 0.008 * windMul * skirtWindScale * jointAtten,
+        -maxX * 0.65,
         maxX,
       );
 
-      // Gentle skirt clearance over moving thighs without flipping cape/coattails upward
-      if (isSkirt && walk > 0.05) {
-        const legPush = Math.max(Math.abs(thighLPitch), Math.abs(thighRPitch));
-        targetX = THREE.MathUtils.clamp(targetX + (node.sideSign * (thighLPitch-thighRPitch)*0.065 + legPush*0.05) * jointAtten, -maxX * 0.6, maxX);
-        targetZ = THREE.MathUtils.clamp(targetZ + node.sideSign * legPush * 0.115 * jointAtten, -maxZ, maxZ);
+      // Gentle skirt clearance over moving thighs only when actually stepping/dancing (ZERO static flare!)
+      const legMotion = Math.max(walk, dance ? 1 : 0);
+      if (isSkirt && legMotion > 0.05) {
+        const legPush = Math.max(0, Math.max(-thighLPitch, -thighRPitch) - 0.08);
+        targetX = THREE.MathUtils.clamp(targetX + (node.sideSign * (thighLPitch - thighRPitch) * 0.05 + legPush * 0.04) * legMotion * jointAtten, -maxX * 0.55, maxX);
+        targetZ = THREE.MathUtils.clamp(targetZ + node.sideSign * legPush * 0.08 * legMotion * jointAtten, -maxZ, maxZ);
       }
 
       // Live mouse tug on matching secondary zone (hair / skirt)
@@ -1311,12 +1418,16 @@ export class HumanRigAnimator {
       node.angleX += node.velX * dt;
 
       this.rotateInRootSpace(node.bone, WORLD_Z, node.angleZ);
-      // Front panels follow the rising thigh at the first joint only.
-      // Accumulating the full angle down the chain curls the hem backwards.
-      const ipsilateral=node.sideSign===S?thighLPitch:thighRPitch;
-      const onSpine=node.bone.parent===this.bones.spine;
-      const follow=node.frontPanel?((onSpine?1.27+spinePitch:.52)*squat+.56*Math.max(0,-ipsilateral)*walk):0;
-      this.rotateInRootSpace(node.bone, WORLD_X, node.angleX-follow);
+      // Front panels follow the rising thigh smoothly at the chain root ONLY when thigh actually advances (>0.10 rad)
+      // or during squat/dance kicks -> ZERO Raiden/YaeMiko clipping during motion, ZERO flaring at rest!
+      const ipsilateral = node.sideSign === S ? thighLPitch : thighRPitch;
+      const fwdLift = Math.max(0, -ipsilateral - 0.10);
+      const liftOnset = smoothstep(0.0, 0.36, fwdLift);
+      const onSpine = node.bone.parent === this.bones.spine;
+      const follow = node.frontPanel
+        ? ((onSpine ? 1.24 + spinePitch : 0.52) * squat + 0.92 * fwdLift * liftOnset * Math.max(walk, dance ? 1 : 0))
+        : 0;
+      this.rotateInRootSpace(node.bone, WORLD_X, node.angleX - follow);
     }
 
     this.bundle.setTime(this.time,walk,changing?actU:undefined);

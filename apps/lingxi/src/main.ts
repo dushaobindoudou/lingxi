@@ -46,6 +46,7 @@ import { frameDelta } from './animation-clock.ts';
 import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx, type BubbleAttribution } from './fx/stage-fx.ts';
+import { currentScene, sceneKey } from './ui/studio-scene.ts';
 import { resolveBubbleStyle } from './ui/human-bubble-themes.ts';
 import { createDesktopToys } from './fx/desktop-toys.ts';
 import { GROUNDED_PIN_ACTIONS, LYING_ACTIONS, yarnBallRadiusForWidth } from './kitten-toy-contact.ts';
@@ -398,14 +399,48 @@ async function main() {
   desktopToys.mount(stage);
   humanProps.mount(stage);
   fx.mount(stage);
+  // Reuse the active local portrait, including in builds with optional model packs.
+  // The native side verifies the model again after image decoding.
+  let trayModel = '';
+  async function syncTrayPortrait() {
+    const id = currentForm === 'human' ? currentHumanModel : '';
+    if (trayModel === id) return;
+    trayModel = id;
+    if (!id) return;
+    try {
+      const portrait = new Image();
+      portrait.src = findHumanModel(id).avatar;
+      await portrait.decode();
+      if (trayModel !== id) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 40;
+      const ctx = canvas.getContext('2d')!;
+      ctx.arc(20, 20, 19, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = '#eee5d9';
+      ctx.fillRect(0, 0, 40, 40);
+      ctx.drawImage(portrait, 0, 0, 40, 40);
+      ctx.strokeStyle = '#ffffffbb';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      await invoke('set_tray_avatar', {model:id, rgba:Array.from(ctx.getImageData(0,0,40,40).data)});
+    } catch {
+      if (trayModel === id) trayModel = '';
+    }
+  }
   function syncBubbleTheme(): void {
+    void syncTrayPortrait();
     fx.setBubbleStyle(resolveBubbleStyle({
       form: currentForm,
       humanModel: currentHumanModel,
+      scene: currentScene(),
       customStyle: renderer.customBubbleStyle,
     }));
   }
   syncBubbleTheme();
+  window.addEventListener('storage', event => {
+    if (event.key === sceneKey || event.key === null) syncBubbleTheme();
+  });
   dlog('renderer + fx layer mounted');
 
   let workArea: WorkArea = await host.ready();
@@ -980,7 +1015,7 @@ async function main() {
     if (!playing) return;
     // Refresh while playing. A click or drag can interrupt a long performance
     // without leaving a hold for the unused remainder of the choreography.
-    if(renderer.activeStyle==='human' && (playing.id==='entrance'||playing.id.startsWith('dance-'))){
+    if(renderer.activeStyle==='human' && (playing.id==='entrance'||playing.id.startsWith('dance-')||playing.id.startsWith('ult-'))){
       if(engine.state!=='dragged')engine.hold(220,now,true);
       return;
     }
@@ -1335,9 +1370,28 @@ async function main() {
       renderer.playExpression?.('好奇', 2800);
       return;
     }
-    if (action === 'human-dance' || action === 'human-entrance') {
-      if(renderer.playAction?.(action === 'human-dance'?'dance-charleston':'entrance')){
-        pinEngineForAction(performance.now(),true);
+    if (action === 'human-dance' || action === 'human-entrance' || action === 'human-ultimate') {
+      const dancePool = ['dance-super-shy', 'dance-whiplash', 'dance-idol', 'dance-catwalk', 'dance-charleston'];
+      const defaultUltByChar: Record<string, string> = {
+        keqing: 'ult-electro',
+        raiden: 'ult-electro',
+        huangquan: 'ult-eclipse',
+        jinliu: 'ult-eclipse',
+        furina: 'ult-hydro',
+        yaemiko: 'ult-sakura',
+      };
+      const curPlaying = renderer.playingAction?.id ?? '';
+      let targetClip = 'entrance';
+      if (action === 'human-dance') {
+        const curIdx = dancePool.indexOf(curPlaying);
+        targetClip = dancePool[(curIdx + 1) % dancePool.length];
+      } else if (action === 'human-ultimate') {
+        const ultPool = ['ult-electro', 'ult-eclipse', 'ult-hydro', 'ult-sakura'];
+        const curIdx = ultPool.indexOf(curPlaying);
+        targetClip = curIdx >= 0 ? ultPool[(curIdx + 1) % ultPool.length] : (defaultUltByChar[currentHumanModel] ?? 'ult-electro');
+      }
+      if (renderer.playAction?.(targetClip)) {
+        pinEngineForAction(performance.now(), true);
       }
       return;
     }

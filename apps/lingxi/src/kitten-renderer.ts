@@ -2,7 +2,6 @@
 // isolated Chrome instance. World coordinates never leave the desktop window.
 import type { Renderer } from '../../../packages/desktop-host-contract/index.d.ts';
 
-import { serveCatPreview } from './ui/cat-preview.ts';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
 import { createKittenDirectorDriver } from './kitten-director.ts';
@@ -278,10 +277,9 @@ export function createKittenRenderer(
   initial?: { model?: string; coat?: string; scale?: number },
 ): Renderer & { ready: Promise<void> } {
   const native = isTauri() && !(import.meta.env.DEV && import.meta.env.VITE_LINGXI_KITTEN === '1');
-  const preview = serveCatPreview();
   let sample: DirectorFrame | undefined;
   let elevation = 0;
-  let zoom = Math.max(0.15, Number.isFinite(initial?.scale) ? initial!.scale! : 1);
+  let zoom = 0.86 * Math.max(0.15, Number.isFinite(initial?.scale) ? initial!.scale! : 1);
   let viewportW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
   let viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
   let isPettingContact = false;
@@ -891,7 +889,6 @@ export function createKittenRenderer(
         }
         g.globalCompositeOperation = 'copy';
         g.drawImage(image, 0, 0);
-        preview.send(blob);
         if (framePos && !isDragged) {
           displayPos = framePos;
           applyCanvasTransform(framePos, frameAnchorY);
@@ -956,7 +953,7 @@ export function createKittenRenderer(
       viewportH = Math.max(1, h);
     },
     setScale(scale) {
-      zoom = Math.max(0.15, scale);
+      zoom = 0.86 * Math.max(0.15, scale);
     },
     setSkin(id) {
       if (isValidKittenCoat(id)) {
@@ -1463,7 +1460,6 @@ export function createKittenRenderer(
       loader.remove();
       burst.remove();
       canvas.remove();
-      preview.dispose();
       driver.dispose();
       if (native) void invoke('stop_kitten').catch(() => {});
     },

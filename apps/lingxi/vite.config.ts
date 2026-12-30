@@ -61,7 +61,12 @@ export default defineConfig(async ({ command }) => ({
     {
     name: "production-cat-assets",
     apply: "build",
-    async closeBundle() { copyRealcatAssets(resolve("dist")); copyVoicePack(resolve("dist")); await copyHumanModels(resolve("dist")); },
+    async closeBundle() {
+      const dist = resolve("dist");
+      copyRealcatAssets(dist);
+      copyVoicePack(dist);
+      await copyHumanModels(dist);
+    },
   }],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

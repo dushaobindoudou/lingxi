@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 
 const wardrobe = fileURLToPath(new URL('../../../3d-cat-run/megyo-wardrobe/', import.meta.url));
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const VALID_MODELS = new Set(['lingxi', 'a', 'b', 'c']);
+const VALID_MODELS = new Set(['lingxi', 'a', 'b', 'c', 'e']);
 
 function pageUrlFor(origin, model) {
   const params = new URLSearchParams({
@@ -82,6 +82,11 @@ export async function openKitten(root = wardrobe, initialModel = 'lingxi') {
         const { data, part } = await page.evaluate(async input => {
           const cat = window.__catToy;
           const { dt } = input;
+          if (input.preview) {
+            const view = document.getElementById('view');
+            view.style.width = '1296px';
+            view.style.height = '864px';
+          }
           window.applyKitten(input);
           // Request the snapshot in the same task as submit, before the WebGPU
           // canvas is presented. A snapshot after a later RAF can be empty.
@@ -105,84 +110,86 @@ export function kittenPlugin() {
     name: 'lingxi-local-kitten',
     apply: 'serve',
     configureServer(server) {
-      let running, idle, busy = false;
-      const stop = () => {
-        clearTimeout(idle);
-        const old = running;
-        running = null;
-        old?.then(cat => cat.close()).catch(() => {});
-      };
-      server.httpServer?.once('close', stop);
-      server.middlewares.use('/__kitten/frame', async (req, res) => {
-        const host = req.headers.host;
-        if (
-          req.method !== 'POST'
-          || !/^(localhost|127\.0\.0\.1):\d+$/.test(host)
-          || req.headers.origin !== 'http://' + host
-          || req.headers['x-lingxi-preview'] !== '1'
-        ) {
-          res.writeHead(403).end();
-          return;
-        }
-        if (busy) { res.writeHead(429).end(); return; }
-        const args = new URL(req.url, 'http://' + host).searchParams;
-        const coat = args.get('coat') || 'lingxi';
-        const model = args.get('model') || 'lingxi';
-        const input = {
-          x: Number(args.get('x')),
-          y: Number(args.get('y')),
-          dt: Number(args.get('dt')),
-          model,
-          coat,
-          nap: args.get('nap') === '1',
+      for (const preview of [false, true]) {
+        let running, idle, busy = false;
+        const stop = () => {
+          clearTimeout(idle);
+          const old = running;
+          running = null;
+          old?.then(cat => cat.close()).catch(() => {});
         };
-        if (
-          ![input.x, input.y, input.dt].every(Number.isFinite)
-          || input.dt <= 0
-          || input.dt > 0.125
-          || !VALID_MODELS.has(model)
-          || !/^(lingxi|original|[0-9]|[12]\d|3[0-5])$/.test(coat)
-        ) {
-          res.writeHead(400).end();
-          return;
-        }
-        busy = true;
-        clearTimeout(idle);
-        let watchdog;
-        try {
-          let raw = '';
-          for await (const chunk of req) {
-            raw += chunk;
-            if (raw.length > 16000) throw Error('Invalid motion');
+        server.httpServer?.once('close', stop);
+        server.middlewares.use(preview ? '/__kitten/preview' : '/__kitten/frame', async (req, res) => {
+          const host = req.headers.host;
+          if (
+            req.method !== 'POST'
+            || !/^(localhost|127\.0\.0\.1):\d+$/.test(host)
+            || req.headers.origin !== 'http://' + host
+            || req.headers['x-lingxi-preview'] !== '1'
+          ) {
+            res.writeHead(403).end();
+            return;
           }
-          const { offsets, face, blink, voiceOpen, action, walk, travel, gait, speed, turn, heading, turnHeading, dragged, elevation, toyMode, toyDrawLocal, toyActive, toyTap } = JSON.parse(raw || '{}');
-          Object.assign(input, { offsets, face, blink, voiceOpen, action, walk, travel, gait, speed, turn, heading, turnHeading, dragged, elevation, toyMode, toyDrawLocal, toyActive, toyTap });
-          const current = running ? await running : null;
-          const switching = current && current.model !== model;
-          const timeout = !current || switching ? 95000 : 10000;
-          running ??= openKitten(process.env.LINGXI_WARDROBE, model);
-          const result = await Promise.race([
-            running.then(cat => cat.frame(input)),
-            new Promise((_, reject) => {
-              watchdog = setTimeout(() => reject(Error('奶猫渲染超时')), timeout);
-            }),
-          ]);
-          res.writeHead(200, {
-            'content-type': 'image/png',
-            'cache-control': 'no-store',
-            'x-kitten-touch': result.part || '',
-          });
-          res.end(result.bytes);
-        } catch (error) {
-          stop();
-          console.error('[kitten]', error.message);
-          res.writeHead(503).end('奶猫渲染失败，请检查开发终端');
-        } finally {
-          clearTimeout(watchdog);
-          busy = false;
-          idle = setTimeout(stop, 15000);
-        }
-      });
+          if (busy) { res.writeHead(429).end(); return; }
+          const args = new URL(req.url, 'http://' + host).searchParams;
+          const coat = args.get('coat') || 'lingxi';
+          const model = args.get('model') || 'lingxi';
+          const input = {
+            x: Number(args.get('x')),
+            y: Number(args.get('y')),
+            dt: Number(args.get('dt')),
+            model,
+            coat,
+            nap: args.get('nap') === '1',
+          };
+          if (
+            ![input.x, input.y, input.dt].every(Number.isFinite)
+            || input.dt <= 0
+            || input.dt > 0.125
+            || !VALID_MODELS.has(model)
+            || !/^(lingxi|original|[0-9]|[12]\d|3[0-5])$/.test(coat)
+          ) {
+            res.writeHead(400).end();
+            return;
+          }
+          busy = true;
+          clearTimeout(idle);
+          let watchdog;
+          try {
+            let raw = '';
+            for await (const chunk of req) {
+              raw += chunk;
+              if (raw.length > 16000) throw Error('Invalid motion');
+            }
+            const { petting, offsets, face, blink, voiceOpen, action, walk, travel, gait, speed, turn, heading, turnHeading, dragged, elevation, toyMode, toyDrawLocal, toyActive, toyTap } = JSON.parse(raw || '{}');
+            Object.assign(input, { preview, petting, offsets, face, blink, voiceOpen, action, walk, travel, gait, speed, turn, heading, turnHeading, dragged, elevation, toyMode, toyDrawLocal, toyActive, toyTap });
+            const current = running ? await running : null;
+            const switching = current && current.model !== model;
+            const timeout = !current || switching ? 95000 : 10000;
+            running ??= openKitten(process.env.LINGXI_WARDROBE, model);
+            const result = await Promise.race([
+              running.then(cat => cat.frame(input)),
+              new Promise((_, reject) => {
+                watchdog = setTimeout(() => reject(Error('奶猫渲染超时')), timeout);
+              }),
+            ]);
+            res.writeHead(200, {
+              'content-type': 'image/png',
+              'cache-control': 'no-store',
+              'x-kitten-touch': result.part || '',
+            });
+            res.end(result.bytes);
+          } catch (error) {
+            stop();
+            console.error('[kitten]', error.message);
+            res.writeHead(503).end('奶猫渲染失败，请检查开发终端');
+          } finally {
+            clearTimeout(watchdog);
+            busy = false;
+            idle = setTimeout(stop, 15000);
+          }
+        });
+      }
     },
   };
 }
