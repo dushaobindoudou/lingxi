@@ -25,7 +25,7 @@
 
 | 命令 | 说明 |
 |---|---|
-| `task <state> [kind] [mood] [summary]` | **首选**。任务状态 + 心情 + 一句话 |
+| `task <state> [kind] [mood] [summary] [--action <clip id>]` | **首选**。任务状态 + 心情 + 一句话；`--action` 只在重点时刻点名一个动作 |
 | `say <text>` | 让猫说一句话（气泡） |
 | `express <expression> [action]` | 换表情，可带一个动作 |
 | `do <action>` | 播一个动作 |

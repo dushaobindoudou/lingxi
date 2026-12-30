@@ -70,6 +70,11 @@
       "type": "string",
       "maxLength": 240
     },
+    "action": {
+      "description": "One action clip id, for a HIGHLIGHT only - a milestone, a risk cleared, a delivery. It overrides the reaction map's clip for this one event and nothing else, so the mapping the user can retune stays the default and ordinary reports never need it. Must be an id from GET /capabilities; an id that is not in the current library is ignored and the mapped clip plays. At most one per task. A lifecycle hook's event never carries one: it sees that a turn started or ended, not whether the moment was special.",
+      "type": "string",
+      "maxLength": 64
+    },
     "provider": {
       "description": "Which tool this came from - \"claude-code\", \"codex\", a CI name. Used for grouping in the event log.",
       "type": "string",

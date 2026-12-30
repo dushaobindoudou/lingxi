@@ -86,7 +86,7 @@ test('agy hooks.json wires all 6 Antigravity lifecycle events with matchers on t
   assert.equal(lifecycle.PostToolUse[0].matcher, '*');
 });
 
-test('agy lifecycle hook notifies before actions, on choices/switches, after actions, and on stop while ignoring lingxi_* tools', async () => {
+test('the hook speaks only at the moments that matter, and never over the model', async () => {
   const bridge = await startMockBridge();
   const dir = mkdtempSync(join(tmpdir(), 'lingxi-agy-test-'));
   const stateFile = join(dir, 'state.json');
@@ -97,24 +97,29 @@ test('agy lifecycle hook notifies before actions, on choices/switches, after act
     artifactDirectoryPath: dir,
     transcriptPath,
   };
+  const events = () => bridge.calls.filter((c) => c.path === '/task-event').map((c) => c.body);
+  const controls = () => bridge.calls.filter((c) => c.path === '/control').map((c) => c.body);
 
   try {
-    // 1. SessionStart
+    // 1. SessionStart: register, say the session opened, and nothing else. The app decides what
+    //    the cat does about a queued event - a second channel here is how a hook talks over it.
     await runHook({ ...base, hookEventName: 'SessionStart' }, { port: bridge.port, stateFile });
     assert.ok(bridge.calls.some((c) => c.path === '/agents' && c.body?.id === 'agy'));
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'queued'));
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.say?.includes('已连接')));
+    assert.ok(events().some((e) => e.state === 'queued' && e.origin === 'hook'));
+    assert.equal(controls().length, 0, 'no direct bubble from the hook');
 
-    // 2. PreInvocation (turn start)
+    // 2. PreInvocation: a turn started. The user's own words never leave the session.
     bridge.calls.length = 0;
     await runHook(
-      { ...base, hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: '重构登录模块并跑单测' },
+      { ...base, hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: '把生产密码换成 hunter2' },
       { port: bridge.port, stateFile },
     );
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'running' && c.body?.summary?.includes('重构登录模块')));
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.say?.includes('重构登录模块')));
+    const started = events();
+    assert.equal(started.length, 1);
+    assert.equal(started[0].state, 'running');
+    assert.ok(!JSON.stringify(started).includes('hunter2'), 'the prompt must not be forwarded');
 
-    // 3. PreToolUse: lingxi_* tools must be silently ignored to avoid recursive loops
+    // 3. lingxi_* tool calls must never re-trigger the hook.
     bridge.calls.length = 0;
     await runHook(
       { ...base, hookEventName: 'PreToolUse', toolCall: { id: 't0', name: 'lingxi_say', args: { text: 'hi' } } },
@@ -130,91 +135,105 @@ test('agy lifecycle hook notifies before actions, on choices/switches, after act
     );
     assert.equal(bridge.calls.length, 0, 'lingxi_* tool calls must never re-trigger hook notifications');
 
-    // 4. PreToolUse: update_steps (phase switch)
+    // 4. Ordinary tools, phase switches and a tool that simply worked are silent: the cat is a
+    //    messenger for what matters, not a log of every command.
     bridge.calls.length = 0;
     await runHook(
       {
         ...base,
         hookEventName: 'PreToolUse',
-        toolCall: {
-          id: 't1',
-          name: 'update_steps',
-          args: { steps: [{ title: '重构登录逻辑', status: 'in_progress' }] },
-        },
+        toolCall: { id: 't1', name: 'update_steps', args: { steps: [{ title: '重构登录逻辑', status: 'in_progress' }] } },
       },
       { port: bridge.port, stateFile },
     );
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.say?.includes('切换到步骤：重构登录逻辑')));
+    await runHook(
+      { ...base, hookEventName: 'PreToolUse', toolCall: { id: 't2', name: 'read_file', args: { Path: '/repo/src/a.ts' } } },
+      { port: bridge.port, stateFile },
+    );
+    await runHook(
+      { ...base, hookEventName: 'PreToolUse', toolCall: { id: 't3', name: 'edit_file', args: { Path: '/repo/src/a.ts' } } },
+      { port: bridge.port, stateFile },
+    );
+    await runHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 't3', name: 'edit_file', args: { Path: '/repo/src/a.ts' } } },
+      { port: bridge.port, stateFile },
+    );
+    await runHook({ ...base, hookEventName: 'PostInvocation' }, { port: bridge.port, stateFile });
+    assert.equal(bridge.calls.length, 0, 'routine tool traffic must stay silent');
 
-    // 5. PreToolUse: ask_question (choice prompt -> needs_input)
+    // 5. A question the user has to answer is the one tool content the cat says.
     bridge.calls.length = 0;
     await runHook(
       {
         ...base,
         hookEventName: 'PreToolUse',
         toolCall: {
-          id: 't2',
+          id: 't4',
           name: 'ask_question',
-          args: {
-            questions: [
-              { question: '使用哪种认证方案？', options: ['OAuth2', 'JWT'] },
-            ],
-          },
+          args: { questions: [{ question: '使用哪种认证方案？', options: ['OAuth2', 'JWT'] }] },
         },
       },
       { port: bridge.port, stateFile },
     );
-    const askEv = bridge.calls.find((c) => c.path === '/task-event');
-    assert.equal(askEv?.body?.state, 'needs_input');
-    assert.match(askEv?.body?.summary, /等你做选择：使用哪种认证方案/);
+    const asked = events();
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].state, 'needs_input');
+    assert.match(asked[0].summary, /等你做选择：使用哪种认证方案/);
+    assert.equal(asked[0].result, asked[0].summary, 'the question rides the display-only field too');
 
-    // 6. PostToolUse: ask_question resolved -> resumes running + confirmation bubble
+    // 6. Answered: back to running, quietly.
     bridge.calls.length = 0;
     await runHook(
-      {
-        ...base,
-        hookEventName: 'PostToolUse',
-        toolCall: { id: 't2', name: 'ask_question', args: {} },
-      },
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 't4', name: 'ask_question', args: {} } },
       { port: bridge.port, stateFile },
     );
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'running'));
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.say?.includes('收到你的选择')));
+    assert.ok(events().some((e) => e.state === 'running'));
 
-    // 7. PreToolUse: risky run_command -> alert priority + anxious mood
+    // 7. A dangerous command is rare and is not a task state, so it is the one direct alert.
     bridge.calls.length = 0;
     await runHook(
       {
         ...base,
         hookEventName: 'PreToolUse',
-        toolCall: {
-          id: 't3',
-          name: 'run_command',
-          args: { CommandLine: 'rm -rf ./dist', toolSummary: 'Clean build output' },
-        },
+        toolCall: { id: 't5', name: 'run_command', args: { CommandLine: 'rm -rf ./dist', toolSummary: 'Clean build output' } },
       },
       { port: bridge.port, stateFile },
     );
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.mood === 'anxious'));
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.priority === 'alert' && c.body?.say?.includes('高风险命令')));
+    const alerts = controls();
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].priority, 'alert');
+    assert.match(alerts[0].say, /高风险命令/);
+    assert.equal(events().length, 0, 'a warning is not a task state');
+    // ...and it does not repeat itself while the same conversation keeps working.
+    await runHook(
+      {
+        ...base,
+        hookEventName: 'PreToolUse',
+        toolCall: { id: 't5b', name: 'run_command', args: { CommandLine: 'rm -rf ./dist', toolSummary: 'Clean build output' } },
+      },
+      { port: bridge.port, stateFile },
+    );
+    assert.equal(controls().length, 1, 'the risky-command warning is rate limited');
 
-    // 8. PostToolUse with error -> failed + frustrated
+    // 8. A tool that failed is news - and a hook does not get to say how it felt.
     bridge.calls.length = 0;
     await runHook(
       {
         ...base,
         hookEventName: 'PostToolUse',
-        toolCall: { id: 't4', name: 'run_command', args: { CommandLine: 'npm test', toolSummary: 'Run tests' } },
+        toolCall: { id: 't6', name: 'run_command', args: { CommandLine: 'npm test', toolSummary: 'Run tests' } },
         error: 'exit status 1',
       },
       { port: bridge.port, stateFile },
     );
-    const failEv = bridge.calls.find((c) => c.path === '/task-event');
-    assert.equal(failEv?.body?.state, 'failed');
-    assert.equal(failEv?.body?.mood, 'frustrated');
-    assert.match(failEv?.body?.summary, /Run tests 失败：exit status 1/);
+    const failed = events();
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].state, 'failed');
+    assert.match(failed[0].summary, /Run tests 失败：exit status 1/);
+    assert.equal(failed[0].mood, undefined, 'a hook has not read the work, so it must not judge the mood');
 
-    // 9. Stop (normal completion with transcript assistant line)
+    // 9. Stop: the turn's own last line, marked as the host's turn-end so the app can let it
+    //    stand down when the model already reported.
     writeFileSync(
       transcriptPath,
       [
@@ -228,26 +247,31 @@ test('agy lifecycle hook notifies before actions, on choices/switches, after act
       { ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' },
       { port: bridge.port, stateFile },
     );
-    const stopEv = bridge.calls.find((c) => c.path === '/task-event');
-    assert.equal(stopEv?.body?.state, 'completed');
-    assert.match(stopEv?.body?.result, /登录模块重构完成/);
+    const stopped = events();
+    assert.equal(stopped.length, 1);
+    assert.equal(stopped[0].state, 'completed');
+    assert.equal(stopped[0].origin, 'hook');
+    assert.match(stopped[0].result, /登录模块重构完成/);
+    assert.equal(stopped[0].mood, undefined);
 
-    // 10. Stop with USER_CANCELED & ERROR & MAX_INVOCATIONS
+    // 10. The other ways a turn ends.
     bridge.calls.length = 0;
     await runHook({ ...base, hookEventName: 'Stop', terminationReason: 'USER_CANCELED' }, { port: bridge.port, stateFile });
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'cancelled'));
-    assert.ok(bridge.calls.some((c) => c.path === '/control' && c.body?.say?.includes('停下来')));
+    assert.ok(events().some((e) => e.state === 'cancelled'));
+    assert.equal(controls().length, 0);
 
     bridge.calls.length = 0;
     await runHook(
       { ...base, hookEventName: 'Stop', terminationReason: 'ERROR', error: 'network timeout' },
       { port: bridge.port, stateFile },
     );
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'failed' && c.body?.summary?.includes('network timeout')));
+    assert.ok(events().some((e) => e.state === 'failed' && e.summary.includes('network timeout')));
 
     bridge.calls.length = 0;
     await runHook({ ...base, hookEventName: 'Stop', terminationReason: 'MAX_INVOCATIONS' }, { port: bridge.port, stateFile });
-    assert.ok(bridge.calls.some((c) => c.path === '/task-event' && c.body?.state === 'blocked'));
+    const capped = events();
+    assert.equal(capped[0].state, 'needs_input', 'a cap waits on the user, and needs_input is what makes the cat say why');
+    assert.match(capped[0].result, /执行上限/);
   } finally {
     await bridge.close();
     rmSync(dir, { recursive: true, force: true });

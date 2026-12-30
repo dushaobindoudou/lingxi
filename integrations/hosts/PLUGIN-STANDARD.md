@@ -43,6 +43,7 @@
 | U3 | 提供"装/修/升级"和"看状态"两个入口（Claude 是 `/lingxi:setup`、`/lingxi:status`），输出给模型读、由模型转述 |
 | U4 | 给模型的说明（skill / 规则文件）写清：安装和启动不归模型管；应用正在安装或没装时这个会话别调 `lingxi` |
 | U5 | **接入引导**：宿主层必须有「接入引导」一节，指回系统层「第二步：接入引导」并给出本宿主的 `lingxi connect` 写法。模型每个会话首次用猫时扫描一次，`OFFER: yes` 才问用户，同意后 `lingxi connect --all`、拒绝则 `--decline`；接入只走 `lingxi connect`（各宿主官方插件命令，或 release 里经 SHA256 校验的 `Lingxi-*-integrations.tar.gz`），模型不手改别的宿主配置。`integrations/test/skill-layers.test.mjs` 守着每个宿主层都引用它 |
+| U6 | **hook 只报关键节点，且只走一条通道**：会话开始、一轮开始、需要用户回答或授权、失败、回合结束——其余一律静默。普通工具调用、阶段切换、正常完成都不发事件；hook 不自己发 `/control` 气泡（气泡与去重由应用统一仲裁）、不猜 `mood`、不把用户原话写进事件、绝不带 `action` | 每个工具调用都上报，猫就成了一台进度条：用户看到的不是重点。绕过应用直接发气泡还会躲开 `take_pending_report` 去重，于是模型报告一次、hook 再念一次。hook 只看得到生命周期，判断不了这个时刻特不特别，所以 `mood` 和 `action` 都只能由模型自己报告时给 |
 
 ## 五、工程
 

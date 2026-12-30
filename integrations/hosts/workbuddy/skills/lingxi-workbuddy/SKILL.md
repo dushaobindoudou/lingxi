@@ -31,7 +31,7 @@ Stop 由独立 workbuddy 适配器读取原生 transcript 的最终回复；取�
 只代表回合结束，不代表用户任务完成。你报过同一轮的结果后，应用仍会让 hook 让位。
 同一等待的 Notification 是重复提示，不会反复念或重新挂起已读数字。
 
-每条任务命令都带同一个 `LINGXI_TASK_ID`，不要只换表情。结束前报具体结论，例如：
+每条任务命令都带同一个 `LINGXI_TASK_ID`，不要只换表情。结束前报具体结论，例如（重点时刻可在末尾加 `--action <动作 id>`，先 `lingxi caps` 查真实 id，一次任务最多一次）：
 
 ```bash
 LINGXI_AGENT=workbuddy LINGXI_TASK_ID=fix-login "$HOME/Library/Application Support/com.dushaobin.lingxi-desktop/bin/lingxi" task completed test proud "登录测试已修复，相关用例通过，可以继续发布"

@@ -18,6 +18,8 @@ LINGXI_TASK_ID=weekly-report lingxi task running write focused "整理本周周�
 LINGXI_TASK_ID=weekly-report lingxi task completed write proud "周报已整理好，三个项目各一段；还差你补一句下周计划"
 ```
 
+重点时刻可以在命令末尾加 `--action <动作 id>`（先 `lingxi caps` 查当前真实 id），一次任务最多一次。
+
 **只用 CLI。** 豆包任务里的 MCP 调用从没送达过本机，所以灵犀的连接器在豆包里不提供任何工具；
 看到别处写着 `lingxi_task` 之类的工具名，在这里一律换成对应的 `lingxi` 命令。
 

@@ -3,13 +3,14 @@
 本目录提供符合 Antigravity（`agy`）原生插件规范的完整集成包，一次安装即可同时获得：
 
 1. **14 个 `lingxi_*` MCP 工具**（通过 `plugin/mcp_config.json` 启动零依赖本机 MCP 服务，含最新组合控制工具 `lingxi_act` 与任务上报 `lingxi_task`）；
-2. **完整 6 阶段生命周期钩子**（`plugin/hooks.json` → `hooks/agy-event.mjs`）：
-   - `SessionStart`：向灵犀登记 `agy`（`Antigravity` / `AG`）身份；若应用未启动且未设置 `LINGXI_AUTOSTART=0`，后台静默拉起桌面应用，并提示会话已连接；
-   - `PreInvocation`：新一轮指令发出前上报 `running` 状态与任务摘要，并在用户刚完成选择后播报继续推进；
-   - `PreToolUse`（`matcher: "*"`）：任何必要动作发出来之前提示角色（执行命令含高风险警觉、修改/写入文件、派出子代理、联网查阅）；遇到 `ask_question` 立刻上报 `needs_input` 提醒选择；遇到 `update_steps` / 协同模型切换及时播报阶段切换；自动过滤 `lingxi_*` 工具防递归；
-   - `PostToolUse`（`matcher: "*"`）：必要动作结束之后汇报完成结果；工具失败立刻上报 `failed` + 委屈安慰；选择完成后立即切回 `running`；
-   - `PostInvocation`：工具批次收尾时平滑刷新阶段进度；
-   - `Stop`：回合结束后精准区分正常完成（自动读取 `transcriptPath` 末条助手结论句作为 `result`）、`ERROR`、`USER_CANCELED` 与上限阻塞，保证桌面角色清晰收尾；
+2. **6 阶段生命周期钩子**（`plugin/hooks.json` → `hooks/agy-event.mjs`），**只报关键节点**：
+   - `SessionStart`：向灵犀登记 `agy`（`Antigravity` / `AG`）身份；应用未启动且未设置 `LINGXI_AUTOSTART=0` 时后台静默拉起；上报 `queued`；
+   - `PreInvocation`：一轮开始时上报一次 `running`（不带用户原话）；刚答完选择题时再报一次 `running`；
+   - `PreToolUse`（`matcher: "*"`）：只有 `ask_question` 报 `needs_input`（带上问题原文）；高风险命令前发一次 `alert` 提醒；其余工具调用静默；自动过滤 `lingxi_*` 防递归；
+   - `PostToolUse`（`matcher: "*"`）：只有工具失败报 `failed`（写清哪一步、什么错）；选择题答完切回 `running`；正常完成不报；
+   - `PostInvocation`：不报——回合怎么结束由 `Stop` 说；
+   - `Stop`：正常结束读取 `transcriptPath` 末条助手结论句作为 `result`；`ERROR`→`failed`；`USER_CANCELED`→`cancelled`；达到执行上限→`needs_input`（等你指示是否继续）；
+   - 钩子不猜 `mood`、不转发用户原话、不自己发气泡（唯一例外是高风险命令那一条 alert）：事件走 `origin: hook`，由应用决定猫怎么反应，模型自己报过这一轮时应用会让 `Stop` 闭嘴；
    - 全部请求直连 `127.0.0.1:47811`（绕过系统代理，带本地 token 鉴权与 650ms 超时），始终输出合法空 JSON `{}`，绝不阻塞会话；
 3. **规则与宿主技能**（`rules/AGENTS.md` + `skills/lingxi-agy/SKILL.md`）。
 

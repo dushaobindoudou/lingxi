@@ -18,6 +18,7 @@ Cordis 工具以及桌面应用的安装与升级引导。
 - 插件固定以 `dsh` 身份调用。CLI 备用入口每条命令带 `LINGXI_AGENT=dsh`。
 - 每件真实任务沿用同一个 `taskId`，开始报 `running`、结束报对应终态，`summary` 写清具体任务与结果。
   插件加载和身份注册不代表用户任务完成。有真实会话 id 时传 `session`，不知道就省略。
+- `lingxi_task` 的可选 `action`：只在重点时刻给一个动作 id（先 `lingxi_capabilities` 查），一次任务最多一次。
 
 ## 确定性的一半本来就不存在
 

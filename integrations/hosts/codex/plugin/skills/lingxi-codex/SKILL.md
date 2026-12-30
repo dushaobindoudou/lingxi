@@ -19,6 +19,9 @@ LINGXI_AGENT=codex LINGXI_TASK_ID=fix-login lingxi task completed test proud "�
 LINGXI_AGENT=codex lingxi remind 09:50 "十分钟后站会，准备加入" --mood focused --every 1440
 ```
 
+重点时刻可以在命令末尾加 `--action <动作 id>`（先 `lingxi caps` 查当前真实 id），一次任务最多一次；
+MCP 的 `lingxi_task` 用同名 `action` 字段。
+
 `lingxi` 不在 PATH 上时用 `"$HOME/Library/Application Support/com.dushaobin.lingxi-desktop/bin/lingxi"`。
 MCP server 的配置里已经写了 `LINGXI_AGENT=codex`，走 MCP 不用再带。
 

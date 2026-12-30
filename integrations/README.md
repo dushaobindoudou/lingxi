@@ -65,6 +65,13 @@ npx skills add https://github.com/dushaobindoudou/lingxi/tree/main/integrations/
 所有接入——hook、notify、MCP、curl——都只产出这一个对象。
 **再接一个新宿主 = 写一个适配器，不需要动应用。**
 
+重点时刻可以在事件里带一个 `action`（`GET /capabilities` 里的动作 id），只覆盖这一条事件的动作；
+平时交给反应映射，用户改一次所有 agent 一起变。CLI 是 `lingxi task … --action <id>`，MCP 是
+`lingxi_task({ …, action })`；hook 的事件永远不带——它只看到生命周期，判断不了这个时刻特不特别。
+
+**hook 只报关键节点**：会话开始、一轮开始、需要用户回答或授权、失败、回合结束。普通工具调用静默，
+不自己发气泡、不猜 `mood`、不转发用户原话——气泡和去重由应用统一仲裁。
+
 接入时还要按实际场景检查并更新气泡配置：默认样式不适合所有应用。检查气泡与文字是否居中、
 icon 的位置，以及正文与强调文字的颜色；居中和 icon 位置目前没有配置字段，需要结合渲染实现优化。
 **每轮对话都要根据最新上下文更新任务 `summary`，结束时总结实际结果，避免展示的任务标题偏离当前工作。**

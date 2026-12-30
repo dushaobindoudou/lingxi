@@ -406,11 +406,20 @@ export const tools = [
         taskId: { type: 'string', minLength: 1, description: 'Stable internal id; reuse it from running through terminal state. Never show it to the user.' },
         session: { type: 'string', maxLength: 128, description: 'Actual host session/thread id, when known. Matches lifecycle hooks to this report; omit when unknown and never borrow another session id.' },
         summary: { type: 'string', maxLength: 140, description: 'Concrete task and result or exact question, in the user\'s language. Up to 140 characters; do not pre-truncate to a slogan.' },
+        action: {
+          type: 'string',
+          maxLength: 64,
+          description:
+            'Optional clip id from lingxi_capabilities, for a HIGHLIGHT only - a milestone, a risk cleared, a delivery. ' +
+            'It overrides the mapped clip for this one event; the reaction map the user can retune stays the default, ' +
+            'so do not use it for ordinary reports. An id that is not in the current library is ignored. ' +
+            'At most one per task.',
+        },
         agent: { type: 'string', description: 'Override who this is reported as. Defaults to the id this server is configured with - only set it to speak as someone else.' },
       },
       required: ['state', 'taskId', 'summary'],
     },
-    async run({ state, kind, mood, taskId, session, summary, agent }) {
+    async run({ state, kind, mood, taskId, session, summary, action, agent }) {
       const who = agent ?? bridge.agentId();
       const result = await bridge.taskEvent({
         state,
@@ -419,6 +428,7 @@ export const tools = [
         taskId,
         session,
         summary,
+        ...(action ? { action } : {}),
         agent,
         provider: who ?? 'mcp',
       });
@@ -426,7 +436,7 @@ export const tools = [
         attributed(
           result.recorded === false
             ? `Not recorded: ${result.reason ?? 'unrecognised event'}`
-            : `Reported ${kind ?? 'other'} ${state}${mood ? ` (${mood})` : ''}.`,
+            : `Reported ${kind ?? 'other'} ${state}${mood ? ` (${mood})` : ''}${action ? ` with ${action}` : ''}.`,
         ),
       );
     },

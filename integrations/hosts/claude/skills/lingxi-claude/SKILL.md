@@ -23,6 +23,9 @@ LINGXI_TASK_ID=fix-login lingxi task running test focused "修复登录测试并
 LINGXI_TASK_ID=fix-login lingxi task completed test proud "登录测试已修复；18 项用例通过，可以继续发布"
 ```
 
+重点时刻可以在命令末尾加 `--action <动作 id>`（先 `lingxi caps` 查当前真实 id）：一次任务最多一次，
+平时不要带，让猫按映射自己挑动作。
+
 ## 二、hooks 已经自动报了什么
 
 hooks 来自插件，或来自灵犀主界面「Agent 接入 → Claude Code → 一键接入」写进 `~/.claude/settings.json` 的那几行，

@@ -1,33 +1,39 @@
 ---
 name: lingxi-agy
 description: >-
-  在 Antigravity（agy）中驱动灵犀桌面伙伴（猫与小伙伴角色）：通过 lingxi_* MCP 工具与完整 6 阶段生命周期钩子，在动作发出前、结束后及切换选择时同步状态、情绪、气泡、玩具、记忆与提醒。
+  在 Antigravity（agy）中驱动灵犀桌面伙伴（猫与小伙伴角色）：通过 lingxi_* MCP 工具与 6 阶段生命周期钩子，
+  在会话开始、一轮开始、需要用户回答、工具失败与回合结束时同步状态；钩子只报关键节点，其余由模型补内容与心情。
 ---
 
 # lingxi-agy — 灵犀桌面伙伴的 Antigravity 宿主技能
 
 当用户在 Antigravity 会话中提到「灵犀」「桌面猫」「小猫」「小伙伴」或希望和桌面角色互动、设提醒、查状态，或执行重要多步任务时激活本技能。
 
-## 全周期自动提示（6 大生命周期钩子）
+## 钩子已经报了什么（只报关键节点）
 
-本插件的 `hooks.json` + `hooks/agy-event.mjs` 已自动接管 Antigravity 全部 6 个周期节点：
+本插件的 `hooks.json` + `hooks/agy-event.mjs` 接管 Antigravity 全部 6 个周期节点，但**只在要紧的时刻开口**：
 
-| 周期 | 触发时机 | 角色收到的信息 |
-|---|---|---|
-| `SessionStart` | 新会话启动 | 自动登记 `agy`（Antigravity）身份，未启动时后台拉起，并提示已连接 |
-| `PreInvocation` | 新一轮指令发出前 | 上报 `running` + 用户指令摘要，角色立刻知道即将开始处理 |
-| `PreToolUse` | 必要动作发出前 / 切换选择时 | `ask_question` 立刻触发 `needs_input` 提醒选择；`update_steps` 播报步骤切换；命令/改文件/派子代理/联网在发出前给出明确提示（自动过滤 `lingxi_*` 防递归） |
-| `PostToolUse` | 必要动作结束之后 | 工具失败立刻报 `failed` + 委屈安慰；选择确认后立刻切回 `running`；关键命令/修改完成后回执结果 |
-| `PostInvocation` | 工具批次收尾 | 同步阶段进度，衔接下一轮思考 |
-| `Stop` | 整个回合结束之后 | 区分正常完成（读取 transcript 末条结论句）、`ERROR`、`USER_CANCELED` 与步数上限，给出清晰收尾提示 |
+| 周期 | 角色收到的信息 |
+|---|---|
+| `SessionStart` | 登记 `agy`（Antigravity / `AG`）身份；应用没开时后台拉起；上报 `queued` |
+| `PreInvocation` | 一轮开始时上报一次 `running`（**不带用户原话**）；刚答完选择题时再报一次 `running` |
+| `PreToolUse` | 只有 `ask_question` 报 `needs_input`（带上问题原文）；高风险命令前发**一次** `alert` 提醒；其余工具调用静默 |
+| `PostToolUse` | 只有工具**失败**时报 `failed`（写清哪一步、什么错）；选择题答完切回 `running`；正常完成不报 |
+| `PostInvocation` | 不报——回合怎么结束由 `Stop` 说 |
+| `Stop` | 正常结束读 transcript 末条结论句作为 `result`；`ERROR`→`failed`；`USER_CANCELED`→`cancelled`；达到上限→`needs_input`（等你指示是否继续） |
 
-## 配合 `lingxi_task` 补充任务语义与心情（参考 DSH）
+钩子**不猜 `mood`**（它没读内容）、**不转发用户原话**、**不自己发气泡**（唯一例外是高风险命令那一条 alert）。
+普通命令、改文件、查阅资料一律静默——猫是关键消息的传达者，不是每条命令的日志。
 
-钩子负责**确定性的全周期播报**；模型负责补充**只有你读得懂的任务内容与心情（`mood`）**：
+## 你要补的：内容、心情、等待
 
-1. **发之前 / 开始长任务**：调用 `lingxi_task({ state: 'running', taskId, kind, mood, summary })` 写清目标与语气（如 `anxious`、`curious`、`tender`）。
-2. **需要用户切换 / 选择 / 授权**：调用 `lingxi_task({ state: 'needs_input' | 'needs_approval', taskId, summary })` 把核心问题原样写清楚。
-3. **结束之后**：调用 `lingxi_task({ state: 'completed' | 'failed' | 'cancelled', taskId, mood, summary })` 写清「任务名 + 具体结果 + 下一步」（同一 `taskId`，最多 140 字；不写“搞定”）。模型主动上报后，桌面端会自动抑制 `Stop` 钩子的重复兜底，不会念两遍。
+钩子给的是「发生了哪一类事」，只有你读得懂**这件事是什么、做得怎么样**：
+
+1. **开始长任务**：`lingxi_task({ state: 'running', taskId, kind, mood, summary })`，写清目标与语气（`anxious` / `curious` / `tender` …）。
+2. **需要用户决定、授权或补充信息**：`lingxi_task({ state: 'needs_input' | 'needs_approval', taskId, summary })`，把问题原样写清楚。钩子只覆盖 `ask_question`，其余等待（授权、外部流程）只有你知道。
+3. **结束**：`lingxi_task({ state: 'completed' | 'failed' | 'cancelled', taskId, mood, summary })`，写「任务名 + 具体结果 + 下一步」，同一 `taskId`，最多 140 字，不写「搞定」。你报过之后，桌面端会自动让 `Stop` 钩子闭嘴，不会念两遍。
+4. **不漏也不重**：每件真实的事都要有终态；同一结果只报一次；不要因为钩子报过就跳过自己的终态报告，也不要因为它又来一条就补报。
+5. **重点时刻可以点名一个动作**：`lingxi_task({ ..., action })`，先 `lingxi_capabilities` 查真实 id；只用于重要交付、里程碑、风险解除，一次任务最多一次。不认识的 id 会被忽略并回退到默认动作。
 
 ## 工具速查（14 个 MCP 工具）
 

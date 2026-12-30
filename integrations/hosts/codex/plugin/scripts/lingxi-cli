@@ -25,13 +25,17 @@
 #   lingxi register <id> --logo <file.svg> [--name N] [--color #rrggbb]
 #       Your logo is a mark you GENERATE for yourself - a small flat SVG, two or three colours,
 #       no text, readable at 22px. It appears on the cat's speech bubble when it speaks for you.
-#   lingxi task <state> [kind] [mood] [summary]   # the PREFERRED way to drive the cat
+#   lingxi task <state> [kind] [mood] [summary] [--action <clip id>]   # the PREFERRED way to drive the cat
 #       state: queued running blocked needs_input needs_approval completed failed cancelled
 #       kind:  build test deploy review search write chat other
 #       mood:  focused proud tender sad frustrated anxious weary playful curious
 #       mood is what makes it a pet instead of a status light - you have the content,
 #       so you are the only thing that can judge it. The cat ANSWERS the mood
 #       (failure gets comfort, not alarm), it does not mirror it.
+#       --action names ONE clip from `lingxi capabilities`, for a highlight only (a milestone, a
+#       risk cleared, a delivery). It overrides the mapped clip for that one event; the reaction
+#       map the user can retune stays the default, so ordinary reports never need it. An id that
+#       is not in the current library is ignored. At most one per task.
 #
 #   lingxi say <text>
 #   lingxi express <expression> [action]
@@ -778,10 +782,23 @@ if isinstance(rows, list):
     request POST /agents "$(json id="$reg_id" name="$reg_name" color="$reg_color" badge="$reg_badge" logo="$reg_logo")" ;;
 
   task)
-    [ $# -ge 1 ] || die "usage: lingxi task <state> [kind] [mood] [summary]   (lingxi help for the vocabularies)"
+    # Positional <state> [kind] [mood] [summary]; --action names one clip for a highlight. Kept
+    # as an option rather than a fifth positional so an existing call never shifts meaning.
+    task_action=""
+    task_args=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --action)   task_action="${2:-}"; shift 2 ;;
+        --action=*) task_action="${1#--action=}"; shift ;;
+        *)          task_args+=("$1"); shift ;;
+      esac
+    done
+    # bash 3.2 + set -u: expanding an empty array is an error, so the guard is not optional.
+    set -- ${task_args[@]+"${task_args[@]}"}
+    [ $# -ge 1 ] || die "usage: lingxi task <state> [kind] [mood] [summary] [--action <clip id>]   (lingxi help for the vocabularies)"
     task_provider="$(agent_id)"; [ -n "$task_provider" ] || task_provider="cli"
     request POST /task-event \
-      "$(json state="$1" kind="${2:-other}" mood="${3:-focused}" summary="${4:-}" \
+      "$(json state="$1" kind="${2:-other}" mood="${3:-focused}" summary="${4:-}" action="$task_action" \
               provider="$task_provider" taskId="${LINGXI_TASK_ID:-cli-$$}" session="$(agent_session)")" ;;
 
   say)     [ $# -ge 1 ] || die "usage: lingxi say <text>"; request POST /control "$(json say="$*")" ;;
