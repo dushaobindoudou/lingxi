@@ -146,11 +146,11 @@ export function pickCuteMoment(previousLine: string | null, random = Math.random
 }
 
 /** Warm, restrained time-of-day greeting for ambient companionship. */
-export function pickTimeGreeting(hour: number, catName = '灵犀', random = Math.random): string {
+export function pickTimeGreeting(hour: number, _catName = '灵犀', random = Math.random): string {
   const pick = (lines: readonly string[]) => lines[Math.floor(random() * lines.length)] ?? lines[0];
   if (hour >= 6 && hour < 11) {
     return pick([
-      `早安呀～${catName}已经在桌角就位啦`,
+      '早安呀～我已经在桌角就位啦',
       '早上好喵！新的一天慢慢来就好～',
       '早安～先喝口温水再开工吧',
     ]);

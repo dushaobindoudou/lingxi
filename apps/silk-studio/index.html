@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%238c5eff'/></svg>" />
+    <title>Silk Studio v3 · 纯原生 100% 迁移 &amp; 真人步态/舞蹈引擎</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage-wrap">
+        <div id="hud-top">
+          <div class="brand">
+            <span class="dot"></span>
+            <strong>Silk Studio v3</strong>
+            <span class="badge">Zero-Unity · WebGL2 HDR · Rust WASM</span>
+          </div>
+          <div id="telemetry-bar" class="telemetry">Initializing WASM &amp; GLB v3...</div>
+        </div>
+        <div id="hint-bottom">
+          腿部向下拖拽：卷边下滑/自动踢鞋脱袜落地 · 腿部横向拖拽：120Hz 丝袜弹性拉扯与撕裂 · 拖拽胸前/丝带/裙摆：实时拉扯（掀裙右键或 P 钉住） · 点击鞋/地上丝袜：单只脱穿 · 拖入 .vmd/.bvh
+        </div>
+      </div>
+
+      <aside id="panel">
+        <section class="card">
+          <h3>角色 (6 全员原版立绘)</h3>
+          <div id="char-grid" class="avatar-grid"></div>
+          <div id="furina-row" class="row hidden">
+            <label><input type="checkbox" id="chk-white-outfit" /> 芙宁娜白装 + 长发</label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>🚶 真人步态验证 &amp; 全能舞蹈引擎</h3>
+          <div id="gait-quick-grid" class="chip-grid four-col"></div>
+          <div class="row">
+            <select id="sel-dance"></select>
+            <button id="btn-dance-toggle" class="primary">暂停</button>
+          </div>
+          <div class="row">
+            <label>速度 <span id="val-speed">1.00x</span></label>
+            <input id="rng-speed" type="range" min="0.25" max="2" step="0.05" value="1" />
+          </div>
+          <div class="row">
+            <label class="file-btn">
+              导入 .vmd / .bvh
+              <input id="file-dance" type="file" accept=".vmd,.bvh" hidden />
+            </label>
+            <button id="btn-cam-side">侧面步态</button>
+            <button id="btn-colliders">碰撞胶囊</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>✨ 游戏大招 HDR 特效 (对齐猫咪演出)</h3>
+          <div id="ultimate-grid" class="chip-grid two-col"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head-row">
+            <h3>丝袜图鉴 (17 款原版实拍)</h3>
+            <div class="seg-tabs">
+              <button id="tab-hose-all" class="seg active">全部 17</button>
+              <button id="tab-hose-thigh" class="seg">过膝 5</button>
+            </div>
+          </div>
+          <div id="hosiery-grid" class="swatch-grid"></div>
+          <div class="row">
+            <label>丝袜光泽 <span id="val-gloss">56%</span></label>
+            <input id="rng-gloss" type="range" min="0" max="1" step="0.02" value="0.56" />
+          </div>
+          <div class="row">
+            <button id="btn-takeoff-l" class="primary">缓慢脱左袜</button>
+            <button id="btn-takeoff-r" class="primary">缓慢脱右袜</button>
+            <button id="btn-wear-both">穿回双袜</button>
+          </div>
+          <div class="row">
+            <button id="btn-bare-legs">一键全脱落地</button>
+            <button id="btn-tear">模拟撕裂 (+3D抽丝)</button>
+            <button id="btn-undo-tear">撤销</button>
+          </div>
+          <div class="row">
+            <label>左袜口</label>
+            <input id="rng-hem-l" type="range" min="0" max="0.92" step="0.01" value="0.92" />
+            <label>右袜口</label>
+            <input id="rng-hem-r" type="range" min="0" max="0.92" step="0.01" value="0.92" />
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>裙摆 XPBD Pin · 鞋履裸足 · 三姿态</h3>
+          <div class="row">
+            <button id="btn-pin-skirt">掀裙钉住 Pin (<span id="val-pins">0</span>/4)</button>
+            <button id="btn-clear-pins">松开全部</button>
+          </div>
+          <div class="row">
+            <button id="btn-footwear">脱鞋 (真足模 Barefoot)</button>
+            <select id="sel-stance">
+              <option value="standing">姿态：站立</option>
+              <option value="floating">姿态：浮空</option>
+              <option value="seated">姿态：坐姿</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>🌬️ 吹风物理 · 光影 · 3D 全身淋雨</h3>
+          <div class="row">
+            <label><input type="checkbox" id="chk-wind" checked /> 微风吹拂 <span id="val-wind">55%</span></label>
+            <input id="rng-wind-strength" type="range" min="0" max="1.6" step="0.05" value="0.55" />
+            <button id="btn-wind-gust" class="primary">💨 阵风</button>
+          </div>
+          <div class="row">
+            <label>风向 <span id="val-wind-yaw">25°</span></label>
+            <input id="rng-wind-yaw" type="range" min="-180" max="180" step="5" value="25" />
+          </div>
+          <div class="row">
+            <label>昼夜 <span id="val-time">12:00</span></label>
+            <input id="rng-time" type="range" min="0" max="1" step="0.01" value="0" />
+            <label>光向 <span id="val-yaw">22°</span></label>
+            <input id="rng-yaw" type="range" min="-180" max="180" step="1" value="22" />
+          </div>
+          <div class="row">
+            <label><input type="checkbox" id="chk-rain" /> 3D 全身淋雨</label>
+            <input id="rng-rain-amt" type="range" min="0.1" max="1" step="0.05" value="0.7" />
+          </div>
+          <div class="row">
+            <button id="btn-quality">模式：Studio HDR Ultra</button>
+            <button id="btn-reset-cam">重置镜头</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

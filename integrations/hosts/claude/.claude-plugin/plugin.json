@@ -1,7 +1,7 @@
 {
   "name": "lingxi",
   "displayName": "灵犀 Lingxi",
-  "version": "1.2.1",
+  "version": "2.1.0",
   "description": "让灵犀桌面猫陪你用 Claude Code：会话开始时检查并自动安装、打开应用（配置和数据跨重装保留），等你授权时提醒你、回合结束有反应，并教 Claude 在合适的时候报告心情、让猫说话、记住你的事和定提醒。命令：/lingxi:setup、/lingxi:status。",
   "author": {
     "name": "dushaobin",
@@ -21,7 +21,7 @@
     "auto_install": {
       "type": "boolean",
       "title": "没装灵犀时自动安装",
-      "description": "会话开始时如果这台 Mac 上没有灵犀，就在后台从 GitHub Releases 下载、校验并安装（约 16 MB），装好自动打开。关掉后改用 /lingxi:setup 手动安装。",
+      "description": "会话开始时如果这台 Mac 上没有灵犀，就在后台从 GitHub Releases 下载、校验并安装，装好自动打开。关掉后改用 /lingxi:setup 手动安装。",
       "default": true
     },
     "auto_open": {

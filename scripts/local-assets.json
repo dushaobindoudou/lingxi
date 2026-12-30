@@ -1,0 +1,59 @@
+{
+  "release": {
+    "repo": "mergedao/wujing-assets",
+    "tag": "lingxi-assets-2026-12-30",
+    "note": "私有仓库固定 Release，仅限已授权开发机；第三方模型没有书面再分发授权，见 ASSETS-LICENSE.md"
+  },
+  "packs": [
+    {
+      "id": "human-models",
+      "reason": "第三方角色 GLB、头像、音效与丝袜缩略图；默认构建排除，仅 LINGXI_INCLUDE_THIRD_PARTY=1 时打包",
+      "target": "apps/lingxi/public/human-models",
+      "extractTo": "apps/lingxi/public",
+      "archive": "lingxi-human-models-2026-12-30.tar.gz",
+      "bytes": 40319795,
+      "sha256": "47ab88010048814f64cb07128f3dca164c8ada6cfb41bc327f1a20d9b1f8da2f",
+      "files": 39
+    },
+    {
+      "id": "silk-assets",
+      "reason": "Silk Studio 运行时导出的模型与贴图副本（可由 characters-lab 重新导出）",
+      "target": "apps/silk-studio/public/assets",
+      "extractTo": "apps/silk-studio/public",
+      "archive": "lingxi-silk-assets-2026-12-30.tar.gz",
+      "bytes": 53476955,
+      "sha256": "93db326cf9371b7d94ea7567c8fad6d6a00616cde1e8a093fea5d9c34954ec2b",
+      "files": 62
+    },
+    {
+      "id": "characters-lab",
+      "reason": "本地解包的源工程与参考素材（human-models 与 silk 资产的来源）",
+      "target": "characters-lab",
+      "extractTo": ".",
+      "archive": "lingxi-characters-lab-2026-12-30.tar.gz",
+      "bytes": 533496405,
+      "sha256": "c8a7181c6d06a39e2e2f740553b3ac4f268a6b05fee19107e0b719f580efc5c2",
+      "files": 3069
+    },
+    {
+      "id": "assets-characters",
+      "reason": "Blender 源文件与角色渲染素材",
+      "target": "assets/characters",
+      "extractTo": "assets",
+      "archive": "lingxi-assets-characters-2026-12-30.tar.gz",
+      "bytes": 262104890,
+      "sha256": "5ff1b78befc471a0f61b32e6ec5c2c8f80e6e0b6bd77b6ec0a1b5dd666c7de80",
+      "files": 183
+    },
+    {
+      "id": "assets-marketing",
+      "reason": "宣传与营销渲染素材",
+      "target": "assets/marketing",
+      "extractTo": "assets",
+      "archive": "lingxi-assets-marketing-2026-12-30.tar.gz",
+      "bytes": 42183866,
+      "sha256": "556cb34d6948944783018bc9ee938e9cffb92a38efd9ea3c5a82f62568253041",
+      "files": 42
+    }
+  ]
+}

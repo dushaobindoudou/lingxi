@@ -104,7 +104,7 @@ test('unknown notifications get no reply; tools/list still works end to end', as
   assert.equal(frames.length, 1);
   assert.equal(frames[0].id, 9);
   assert.ok(Array.isArray(frames[0].result?.tools));
-  assert.equal(frames[0].result.tools.length, 14);
+  assert.equal(frames[0].result.tools.length, 16);
 });
 
 test('lingxi_act sends a move-only request to the desktop intent endpoint', async () => {

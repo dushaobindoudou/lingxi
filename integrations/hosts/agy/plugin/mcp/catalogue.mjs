@@ -31,6 +31,8 @@ export const catalogue = [
   { name: 'lingxi_remember',      purpose: '写入一条关于主人的记忆（会落盘）',           risk: '中' },
   { name: 'lingxi_recall',        purpose: '读回猫记住的关于主人的事',                   risk: '中' },
   { name: 'lingxi_remind',        purpose: '让猫过一会儿提醒你一件事',                   risk: '低' },
+  { name: 'lingxi_reminders',     purpose: '查看当前待触发日程与健康提醒',               risk: '低' },
+  { name: 'lingxi_cancel_reminder', purpose: '按 id 取消某条日程或健康提醒',             risk: '低' },
   { name: 'lingxi_look',          purpose: '改变取景：视角与主题',                       risk: '低' },
   { name: 'lingxi_register',      purpose: '登记自己的名字、徽章和颜色',                 risk: '低' },
   { name: 'lingxi_task',          purpose: '汇报任务状态，由猫决定怎么表现',             risk: '低' },

@@ -1,56 +1,67 @@
-[中文](README.md) · **English**
+<div align="center">
+<img src="apps/site/public/icon.png" width="82" alt="Lingxi">
 
-<p align="center">
-  <img src="assets/brand/lingxi-icon-v3.png" width="136" alt="Lingxi brand illustration: a gray-brown kitten with white paws" />
-</p>
-<h1 align="center">Lingxi 灵犀</h1>
-<p align="center"><strong>You do your thing. I’ll be here.</strong></p>
-<p align="center">A little cat that lives on your Mac. It wanders, naps, and chases the toy you put down.</p>
-<p align="center"><a href="https://github.com/dushaobindoudou/lingxi/releases/latest"><strong>↓ Download for macOS</strong></a> · <a href="#connect-an-ai-tool-optional">Connect an AI tool</a></p>
-<p align="center">macOS 12 or later · Apple silicon and Intel · No account or agent needed to keep the cat</p>
+# Lingxi · 灵犀
 
-<p align="center">
-  <a href="assets/brand/lingxi-demo.mp4"><img src="assets/brand/lingxi-demo.webp" width="640" alt="Browser-rendered preview: the kitten looks around, reacts to petting, and curls up to sleep." /></a>
-</p>
+A 3D cat for your Mac that keeps you company, reminds you to take breaks and lets you know when an AI task needs you.
 
-[Watch the 11-second demo (MP4)](assets/brand/lingxi-demo.mp4) · *2.0 development preview, recorded from the project’s browser renderer rather than the macOS app.*
+[![Release](https://img.shields.io/github/v/release/dushaobindoudou/lingxi?color=276659)](https://github.com/dushaobindoudou/lingxi/releases/latest)
+[![CI](https://github.com/dushaobindoudou/lingxi/actions/workflows/ci.yml/badge.svg)](https://github.com/dushaobindoudou/lingxi/actions/workflows/ci.yml)
+![macOS](https://img.shields.io/badge/macOS-12%2B-303943)
 
-## Install and meet your cat
+**[Download for Mac](https://github.com/dushaobindoudou/lingxi/releases/latest) · [Website](https://lingxi.vyagent.com/?lang=en) · [Watch the 20s demo](https://lingxi.vyagent.com/?lang=en#film) · [简体中文](README.md)**
 
-1. On [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest), download the latest app release’s `Lingxi-<version>-universal.dmg`. The download and the in-development version on `main` are separate.
-2. Open the DMG, drag Lingxi into Applications, and launch it. The desktop app needs neither Node.js nor Rust.
-3. Click the cat icon in the menu bar and choose **Open Lingxi**. For a quick hello, try the yarn ball under **Play**.
+<img src="apps/site/public/studio/home.png" width="800" alt="Lingxi 2.1 companion view">
+</div>
 
-**First launch:** Check the signing notes on the release page. macOS may block a build that Apple hasn’t notarized. First verify the download came from this repository and compare the output of `shasum -a 256 ~/Downloads/Lingxi-*-universal.dmg` with `SHA256SUMS.txt` from the same release. If you understand the risk and choose to trust the build, [Apple explains how to use Open Anyway](https://support.apple.com/en-us/102445) for this app in **System Settings → Privacy & Security**. Don’t disable system protections or open a file that fails verification.
+> **For the 3D companion**, you need Google Chrome with WebGPU and a compatible model pack you have permission to use. Public downloads exclude external character models and character audio.
 
-## Life on your desktop
+## Make room for breaks
 
-- **Quiet company.** The cat wanders along the edge of your screen, settles down, and naps. Hide it from the menu bar when you need the space.
-- **A little play.** Double-click to say hello, or open **Play** to pet the cat or try the yarn ball and feather wand. Customize its appearance, size, and personality.
-- **Room to type.** Enable optional Accessibility access in Settings to have the cat steer clear of active input fields and the current editor line. It uses their position, not what you type.
-- **Reminders.** Set a nudge to stretch or drink water, with daily repeats if you like. Everyday play works offline.
+Enable the schedule in Health. Lingxi skips reminders more than 30 minutes overdue so they won’t pile up after sleep. Switching the schedule off keeps your personal reminders intact.
 
-## Connect an AI tool (optional)
+| 10:00 | 11:30 | 14:30 | 16:00 | 17:30 |
+| --- | --- | --- | --- | --- |
+| Drink water and relax your shoulders | Rest your eyes | Stretch | Refill your glass | Take a walk |
 
-If you use Claude Code, Codex, or another agent, the cat can show task events with expressions, actions, or speech bubbles. It can get your attention when work finishes, hits an error, or needs input. If you just want a pet, skip setup.
+<img src="apps/site/public/studio/english-health.png" width="720" alt="Health schedule">
 
-| Your tool | Where to start |
-| --- | --- |
-| Claude Code | [Claude Code plugin](integrations/hosts/claude/README.md) |
-| Codex | [Codex plugin](integrations/hosts/codex/README.md) |
-| Cursor, WorkBuddy / CodeBuddy, Doubao, DeepSeek Harness | [Integration guide](integrations/README.md) |
-| Other MCP clients | [Generic setup](integrations/README.md); Node.js 22+ and `npx -y lingxi-mcp` |
+Use the optional [health skill](integrations/skills/lingxi-health/SKILL.md) to design a schedule around your day.
 
-These integrations are distributed through this repository. Official directory review and listing are separate. Set `LINGXI_AUTOINSTALL=0` to turn off automatic installation or `LINGXI_AUTOSTART=0` to turn off automatic startup. You can try manual effects under **Play** before enabling optional automatic effects.
+## Choose a cat and play
 
-## Development preview and privacy
+| ![](apps/site/public/cats/lingxi.webp) | ![](apps/site/public/cats/a.webp) | ![](apps/site/public/cats/b.webp) | ![](apps/site/public/cats/c.webp) |
+|:---:|:---:|:---:|:---:|
+| Lingxi kitten | Lean shorthair | Round shorthair | Balinese |
 
-- **The 2.0 development branch** includes new fluffy looks. The experimental fluffy 3D kitten requires a compatible local model pack and WebGPU-capable Chrome. The third-party model is not bundled in the public installer. If you already have compatible assets, use [`install-kitten-pack.mjs`](scripts/install-kitten-pack.mjs). The preview is not a promise about the current DMG.
-- **Local by default.** Memories, reminders, and settings are stored on your Mac. The optional bridge listens on `127.0.0.1:47811` and requires a local token for writes. If you configure `edge-tts` and enable bubble narration, lines outside the bundled set can be sent to an online voice service. Leave narration off for local sounds only.
-- **Make it yours.** Export the built-in appearance templates, edit the JSON or textures, and reload your custom assets. See the [authoring guide](integrations/skills/lingxi-authoring/SKILL.md).
+Try 38 coats in Looks. Packs with the fifth model also unlock a white tabby. Right-click the cat to bring out a ball of yarn, a feather wand or a laser pointer.
 
-[Known limitations](docs/KNOWN_ISSUES.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Release guide](docs/RELEASING.md) · [Issues](https://github.com/dushaobindoudou/lingxi/issues) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+<img src="apps/site/public/studio/play.png" width="720" alt="Playing with Lingxi">
 
-## License
+_Screenshots and the silent demo show the app UI in a browser with live WebGPU rendering and simulated desktop services._
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use requires separate permission. The additional attribution terms require credit to “灵犀 lingxi” and a link to this repository.
+## Install or upgrade
+
+1. Download the universal DMG for Apple silicon and Intel from [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest). Verify it against `SHA256SUMS.txt` on the same page. Version 2.1.0 is ad hoc signed and has no Apple notarization. macOS may block the first launch.
+2. Quit the old app and drag 灵犀 into Applications, replacing the previous copy. You can keep an existing compatible pack.
+3. To install a pack, get the matching source release. From the repository root, run the command below with Node.js 22+ and your pack directory. Restart Lingxi after verification.
+
+```sh
+node scripts/install-kitten-pack.mjs "/path/to/pack"
+```
+
+Select English under 设置 → 语言 / Language. Some system menus remain in Chinese. User content stays in its original language.
+
+## Connect AI tools
+
+Use bubbles and gestures to signal completion, errors or approval requests. Review permissions and recent calls in Settings.
+
+- [Codex · Claude Code · Cursor · WorkBuddy · Antigravity · DSH · Doubao](integrations/README.md)
+- [MCP · 16 tools](packages/mcp-server/README.md) · Local bridge `127.0.0.1:47811`
+- Optional edge-tts speech sends the text to an online speech service.
+
+## Get involved
+
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/dushaobindoudou/lingxi/discussions) · [Issues](https://github.com/dushaobindoudou/lingxi/issues) · [Security](SECURITY.md)
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md) · [Asset licenses and distribution](ASSETS-LICENSE.md)

@@ -23,6 +23,24 @@
 
 **当前限制：主分支保护未启用。** GitHub 返回 HTTP 403：此账号需升级 Pro 或改为公开仓库才可启用。保持私有，不擅自公开。团队流程要求 PR 与绿色 CI，但目前服务器不能强制执行。升级后可启用 Validate 必须通过、禁止强推/删除与线性历史。
 
+## 本机大资产同步
+
+仓库只跟踪代码与轻量配置。`.gitignore` 排除的五类开发素材——第三方角色模型
+（`apps/lingxi/public/human-models/`）、Silk Studio 导出副本（`apps/silk-studio/public/assets/`）、
+`characters-lab/`、`assets/characters/`、`assets/marketing/`——打包存放在私有仓库
+`mergedao/wujing-assets` 的固定 Release `lingxi-assets-2026-12-30` 上，清单为
+`scripts/local-assets.json`（每个包的 sha256、字节数与文件数）。换机器后执行：
+
+```sh
+gh auth login                                # 需要能读 mergedao/wujing-assets 的账号
+node scripts/sync-local-assets.mjs           # 补齐缺失的包
+node scripts/sync-local-assets.mjs --check   # 只检查，不下载
+```
+
+写实猫运行时资产走公开 Release：`node scripts/prepare-realcat-assets.mjs`；绒毛 3D 奶猫包由
+`node scripts/install-kitten-pack.mjs <pack>` 单独安装。第三方素材不得进入公开产物，边界见
+[ASSETS-LICENSE.md](../ASSETS-LICENSE.md)。
+
 ## 用户目标与证据边界
 
 | 目标 | 产物 | 不应混淆的边界 |

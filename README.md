@@ -1,56 +1,67 @@
-**中文** · [English](README.en.md)
+<div align="center">
+<img src="apps/site/public/icon.png" width="82" alt="Lingxi">
 
-<p align="center">
-  <img src="assets/brand/lingxi-icon-v3.png" width="136" alt="灵犀的品牌形象：露出白爪的灰棕色小猫" />
-</p>
-<h1 align="center">灵犀 Lingxi</h1>
-<p align="center"><strong>你忙你的，我在这里。</strong></p>
-<p align="center">一只住在 Mac 桌面上的小猫。会自己散步、打盹，也会追着你的逗猫棒跑。</p>
-<p align="center"><a href="https://github.com/dushaobindoudou/lingxi/releases/latest"><strong>↓ 下载 macOS 版</strong></a> · <a href="#接入-ai-工具可选">接入 AI 工具</a></p>
-<p align="center">macOS 12 或更新版本 · Apple 芯片与 Intel · 当桌宠用，无需账号或配置 Agent</p>
+# 灵犀 · Lingxi
 
-<p align="center">
-  <a href="assets/brand/lingxi-demo.mp4"><img src="assets/brand/lingxi-demo.webp" width="640" alt="浏览器渲染演示：小猫睁眼张望、被摸时回应，最后蜷起来睡着。" /></a>
-</p>
+一只住在 Mac 桌面上的 3D 小猫。陪你工作，提醒你休息，也帮你留意 AI 任务。
 
-[观看 11 秒完整演示（MP4）](assets/brand/lingxi-demo.mp4) · *2.0 开发预览，由项目的浏览器渲染器录制，非 macOS 安装包实录。*
+[![Release](https://img.shields.io/github/v/release/dushaobindoudou/lingxi?color=276659)](https://github.com/dushaobindoudou/lingxi/releases/latest)
+[![CI](https://github.com/dushaobindoudou/lingxi/actions/workflows/ci.yml/badge.svg)](https://github.com/dushaobindoudou/lingxi/actions/workflows/ci.yml)
+![macOS](https://img.shields.io/badge/macOS-12%2B-303943)
 
-## 安装并第一次见面
+**[下载通用版](https://github.com/dushaobindoudou/lingxi/releases/latest) · [官网](https://lingxi.vyagent.com/?lang=zh) · [看 20 秒演示](https://lingxi.vyagent.com/?lang=zh#film) · [English](README.en.md)**
 
-1. 从 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest) 下载应用版本的 `Lingxi-<版本>-universal.dmg`。已发布安装包和 `main` 上的开发版本是两回事，请以发布页为准。
-2. 打开 DMG，把「灵犀」拖进「应用程序」，再启动。只用桌面应用不需要 Node.js 或 Rust。
-3. 点击菜单栏里的猫咪图标 →「打开灵犀…」，进入小窝。想立刻互动，可以先在「玩法」里试试毛线球。
+<img src="apps/site/public/studio/home.png" width="800" alt="灵犀 2.1 的陪伴界面">
+</div>
 
-**首次打开：**下载前先看发布页的签名说明。未经过 Apple 公证的版本可能被 macOS 拦下。先核对下载来自这个仓库，并把 `shasum -a 256 ~/Downloads/Lingxi-*-universal.dmg` 的结果与同一版本的 `SHA256SUMS.txt` 比对。了解风险并选择信任该版本后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」为这一个应用选择「仍要打开」。无需关闭系统安全保护；校验不符就不要打开。
+> **使用 3D 伙伴前**，请准备支持 WebGPU 的 Google Chrome 和已获授权的匹配模型包。公开下载不含外部角色模型和角色音频。
 
-## 桌面上能做什么
+## 把休息排进工作日
 
-- **一起待一会儿。** 小猫会沿着屏幕边缘走动、休息和睡觉。不想被打扰时，菜单栏可以藏起它。
-- **找它玩。** 双击小猫打招呼，或者在「玩法」里摸摸头、抛毛线球、晃逗猫棒。再给它换个体型、性格或外观。
-- **让它避开正在写字的地方。** 「设置 → 输入时不打扰」可选用辅助功能权限，让猫绕开输入框与编辑器当前行。只检测位置，不读取输入文字。
-- **记得休息。** 可以安排喝水、伸懒腰等提醒，也支持每日重复。日常互动不需要联网。
+在「健康」里一键开启日程。错过超过 30 分钟的提醒会自动跳过，唤醒电脑后不会补发一串消息。关闭这套计划时，自己添加的提醒会保留。
 
-## 接入 AI 工具（可选）
+| 10:00 | 11:30 | 14:30 | 16:00 | 17:30 |
+| --- | --- | --- | --- | --- |
+| 喝水、放松肩膀 | 让眼睛休息 | 伸展身体 | 给杯子续水 | 起身走走 |
 
-用 Claude Code、Codex 或其他 Agent 写代码时，可以让小猫在任务完成、出错或需要你处理时，用动作和气泡给个信号。不接入也不影响桌宠功能。
+<img src="apps/site/public/studio/health.png" width="720" alt="健康计划">
 
-| 你在用 | 从这里开始 |
-| --- | --- |
-| Claude Code | [Claude Code 插件](integrations/hosts/claude/README.md) |
-| Codex | [Codex 插件](integrations/hosts/codex/README.md) |
-| Cursor、WorkBuddy / CodeBuddy、豆包、DeepSeek Harness | [各宿主接入方式](integrations/README.md) |
-| 其他 MCP 客户端 | [通用接入说明](integrations/README.md)，Node.js 22+，入口 `npx -y lingxi-mcp` |
+想按自己的节奏安排休息？可以用可选的 [健康助手](integrations/skills/lingxi-health/SKILL.md) 定制提醒。
 
-这些是本仓库提供的集成，官方目录审核与上架是独立流程。插件的自动下载和启动可分别用 `LINGXI_AUTOINSTALL=0` 和 `LINGXI_AUTOSTART=0` 关闭。启用自动特效前，可以先在「玩法」里用手动点播体验。
+## 选一只猫，陪它玩一会儿
 
-## 开发预览与隐私
+| ![](apps/site/public/cats/lingxi.webp) | ![](apps/site/public/cats/a.webp) | ![](apps/site/public/cats/b.webp) | ![](apps/site/public/cats/c.webp) |
+|:---:|:---:|:---:|:---:|
+| 灵犀奶猫 | 修长短毛猫 | 圆润短毛猫 | 长毛巴厘猫 |
 
-- **2.0 开发分支**包含新的毛绒形态。实验性的绒毛 3D 奶猫另需匹配的本地模型包和支持 WebGPU 的 Chrome；公开安装包不附带该第三方模型。已有匹配资源可用 [`install-kitten-pack.mjs`](scripts/install-kitten-pack.mjs) 安装。预览画面不代表当前 DMG 已提供同样外观。
-- **本地优先。** 设置、记忆和提醒保存在本机，可选桥接服务仅监听 `127.0.0.1:47811`，写入接口需要本机令牌。配置了 `edge-tts` 并启用气泡朗读时，未收录台词可能发送到在线语音服务；若只想使用本地音效，关闭气泡朗读。
-- **自己做一套装扮。** 在「装扮」里导出资源模板，编辑 JSON 或贴图后重新加载。见[自定义规范](integrations/skills/lingxi-authoring/SKILL.md)。
+在「装扮」里试试 38 种毛色。模型包包含第五种体型时，还可以选择狸花加白猫。右键点击小猫，拿出毛线球、逗猫棒或激光笔。
 
-[已知问题](docs/KNOWN_ISSUES.md) · [更新日志](CHANGELOG.md) · [参与开发](CONTRIBUTING.md) · [发布指南](docs/RELEASING.md) · [报告问题](https://github.com/dushaobindoudou/lingxi/issues) · [安全报告](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
+<img src="apps/site/public/studio/play.png" width="720" alt="和小猫互动">
 
-## 许可
+_截图和无声演示来自新版界面的浏览器实录，使用实时 WebGPU 模型，桌面服务由模拟数据提供。_
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md)。非商业使用、修改与分发须遵守许可证；商业使用需另行授权。按许可证附加条款标明来源「灵犀 lingxi」，并附仓库链接。
+## 安装与升级
+
+1. 从 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest) 下载通用 DMG，适用于 Apple 芯片和 Intel Mac。可用同页的 `SHA256SUMS.txt` 核对下载。2.1.0 使用本地临时签名，未经 Apple 公证，macOS 可能阻止首次打开。
+2. 退出旧版，将「灵犀」拖入「应用程序」并替换旧副本。已有匹配模型包可以继续使用。
+3. 首次安装模型包时，下载对应版本的源码，在仓库根目录用 Node.js 22+ 运行下方命令，将路径替换为本地模型包目录。校验通过后重启灵犀。
+
+```sh
+node scripts/install-kitten-pack.mjs "/path/to/pack"
+```
+
+在「设置 → 语言 / Language」中切换中英文。部分系统菜单仍为中文，自定义内容保留原文。
+
+## 连接 AI 工具
+
+任务结束、失败或等待确认时，让灵犀用气泡和动作通知你。在「设置」里查看权限和最近调用。
+
+- [Codex · Claude Code · Cursor · WorkBuddy · Antigravity · DSH · Doubao](integrations/README.md)
+- [MCP · 16 个工具](packages/mcp-server/README.md) · 本地桥接地址 `127.0.0.1:47811`
+- 可选的 edge-tts 语音需要联网，朗读文本会发送给语音服务。
+
+## 参与项目
+
+[更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [Discussions](https://github.com/dushaobindoudou/lingxi/discussions) · [Issues](https://github.com/dushaobindoudou/lingxi/issues) · [安全报告](SECURITY.md)
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md) · [素材授权与分发范围](ASSETS-LICENSE.md)

@@ -403,6 +403,12 @@ function clean(event, provider, identity) {
     out.summary = event.summary.trim().slice(0, 240);
   }
   if (typeof event.taskId === 'string') out.taskId = event.taskId.slice(0, 128);
+  // A highlight may name one clip. Forwarded as-is: the app validates it against the live
+  // library and falls back to the mapped clip when it is not there. Hook arms never set it -
+  // they see lifecycle, not content.
+  if (typeof event.action === 'string' && event.action.trim()) {
+    out.action = event.action.trim().slice(0, 64);
+  }
   if (event.echo === true) out.echo = true;
   // Display only: which session this is, and its name - see TaskEvent::session/label in the app.
   if (typeof event.session === 'string' && event.session) out.session = event.session.slice(0, 128);

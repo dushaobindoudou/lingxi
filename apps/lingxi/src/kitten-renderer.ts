@@ -4,8 +4,8 @@ import type { Renderer } from '../../../packages/desktop-host-contract/index.d.t
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
-import { createThreeRenderer } from './renderer.ts';
-import type { DirectorFrame } from './anim/director.ts';
+import { createKittenDirectorDriver } from './kitten-director.ts';
+import type { DirectorFrame, PetState } from './anim/director.ts';
 import { resolveActionAlias } from './anim/action-aliases.ts';
 import {
   DEFAULT_KITTEN_COAT,
@@ -18,10 +18,20 @@ import {
   type KittenModelId,
 } from './data/kitten-catalogue.ts';
 import {
+  GROUNDED_PIN_ACTIONS,
+  LYING_ACTIONS,
+  actionCameraFraming,
+  bodyYawToHeading,
   computeAlignedStep,
+  computeLocalToyAim,
   evaluateKittenToyContact,
   headingToBodyYaw,
+  kittenCanvasWidthForViewport,
+  projectKittenPoint,
+  projectedFloorAnchorY,
+  resolveTravelHeading,
   shortestTurnDelta,
+  stepCriticallyDamped,
   verticalProjectionScale,
   wrapAngle,
   type KittenToyRequest,
@@ -36,30 +46,80 @@ const smooth01 = (u: number) => {
   return v * v * (3 - 2 * v);
 };
 
-// Canvas CSS width at zoom=1.0 calibrated to kitten-player.js's constant studio camera distance
-// (fixedCamDist = 2.46 * 1.16 for lingxi) so ears, paws, tail tips, and leaps stay crisp and unclipped.
-const BASE_WIDTH = 468;
+// Tight close-range play radius for the global feather wand so the cat walks all the way into paw reach
+// before stopping to crouch, rear up, or leap-catch (zero 130-215px dead zone!).
+const FEATHER_PLAY_ENTER_RATIO = 0.28;
+const FEATHER_PLAY_EXIT_RATIO = 0.38;
 
-// Close-range play radius for the global foxtail wand (stayed in unified desktop view — no jarring back-camera flip).
-const FEATHER_PLAY_ENTER_RATIO = 0.42;
-const FEATHER_PLAY_EXIT_RATIO = 0.56;
+const STRIKE_ACTIONS = new Set(['toy-swat', 'pounce', 'hop-catch', 'paw-reach', 'stalk-crouch']);
+// Must mirror STAND_ACTIONS in kitten-player.js so stance stays 100% synchronized.
+// Note: 'pet-back' is intentionally excluded so stroking a seated cat's back never forces it to stand up!
+const STAND_ACTIONS = new Set([
+  'stand-alert', 'spin', 'stretch-front', 'stretch-back', 'bow', 'play-bow',
+  'stalk-crouch', 'pounce', 'hop-catch', 'toy-swat', 'paw-reach', 'hiss',
+  'startle', 'shake-fur', 'potty-pee', 'potty-poop', 'potty-squat', 'potty-dig', 'sniff-floor',
+  'claw-screen', 'kiss-nuzzle',
+]);
+// Close-up set-piece actions that MUST face squarely toward the viewer (bodyYaw = 0).
+const FRONT_STAGING_ACTIONS = new Set(['claw-screen', 'kiss-nuzzle']);
+// Stage potty performances at a clear 3/4 rear-side profile showing both the cute squat & unobstructed rump/floor FX,
+// then turn around 180 deg during potty-dig so the cat actually faces the poop while raking sand!
+const POTTY_STAGING_YAW: Record<string, number> = {
+  'potty-poop': Math.PI - 0.96,
+  'potty-squat': Math.PI - 0.96,
+  'potty-pee': Math.PI - 0.82,
+  'potty-dig': -0.96,
+};
 
-const STRIKE_ACTIONS = new Set(['toy-swat', 'pounce', 'hop-catch', 'paw-reach']);
+function catHeightRatioOfWidth(model: KittenModelId): number {
+  // Exact visible cat standing height / canvas CSS width for kitten-player.js fixedCamDist (FOV=28deg).
+  if (model === 'a') return 0.500;
+  if (model === 'e') return 0.472;
+  if (model === 'lingxi') return 0.459;
+  return 0.462;
+}
 
-function footAnchorY(model: KittenModelId, _stand: number): number {
-  // With constant studio camera distance in kitten-player.js, the floor plane stays rock-solid
-  // across sitting, rising, walking, and settling — zero vertical hopping!
-  return model === 'lingxi' ? 0.78 : 0.85;
+function baseCamDistForModel(model: KittenModelId): number {
+  if (model === 'lingxi') return 3.00;
+  if (model === 'a') return 2.66;
+  if (model === 'e') return 2.74;
+  return 2.88;
+}
+
+function baseCamPitchForModel(model: KittenModelId): number {
+  return model === 'lingxi' ? 0.14 : 0.12;
+}
+
+function sitTargetYForModel(model: KittenModelId): number {
+  return model === 'lingxi' ? 0.34 : 0.38;
+}
+
+function standTargetYForModel(model: KittenModelId): number {
+  if (model === 'lingxi') return 0.30;
+  if (model === 'a') return 0.36;
+  return 0.32;
+}
+
+function renderDimensionsForWidth(cssWidth: number): { w: number; h: number } {
+  // Proportional 3:2 WebGPU render tiers (~1.4x-1.8x Retina supersampled) so smaller scales
+  // keep GPU hair shading, WebP encode, and IPC fast while large scales stay razor sharp!
+  if (cssWidth <= 200) return { w: 336, h: 224 };
+  if (cssWidth <= 300) return { w: 432, h: 288 };
+  if (cssWidth <= 420) return { w: 504, h: 336 };
+  if (cssWidth <= 560) return { w: 576, h: 384 };
+  return { w: 672, h: 448 };
 }
 
 function strideFractionOfWidth(model: KittenModelId): number {
-  // Exact 1:1 match to kitten-player.js fixedCamDist & baseStride / duty:
-  // - lingxi (size 1.08): (0.42 / 0.66) * (2/3) / (2 * 2.46 * 1.16 * tan(14 deg)) = 0.2981
-  // - adult a (size 1.00): (0.50 / 0.66) * (2/3) / (2 * 2.42 * 1.16 * tan(14 deg)) = 0.3608
-  // - adult b/c (size 1.13): (0.50 / 0.66) * (2/3) / (2 * (2.2*1.13+0.22) * 1.16 * tan(14 deg)) = 0.3226
-  if (model === 'lingxi') return 0.298;
-  if (model === 'a') return 0.361;
-  return 0.323;
+  // Exact 1:1 match to kitten-player.js fixedCamDist + floor paw depth & per-model baseStride / duty (0.66):
+  // - lingxi (stride 0.36, dist 3.00, pawDepth ~3.12): 0.234
+  // - adult a (stride 0.38, dist 2.66, pawDepth ~2.78): 0.277
+  // - adult e (stride 0.35, dist 2.74, pawDepth ~2.86): 0.248
+  // - adult b/c (stride 0.38, dist 2.88, pawDepth ~3.00): 0.256
+  if (model === 'lingxi') return 0.234;
+  if (model === 'a') return 0.277;
+  if (model === 'e') return 0.248;
+  return 0.256;
 }
 
 const LOADER_STYLE_ID = 'lingxi-kitten-loader-style';
@@ -73,8 +133,17 @@ function ensureLoaderStyles() {
       pointer-events: none;
       left: 0;
       top: 0;
+      z-index: 2;
       will-change: transform, filter, opacity;
       transition: opacity 220ms ease, filter 240ms ease;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+      touch-action: none;
+      cursor: grab;
+    }
+    .lx-kitten-canvas.is-orbiting {
+      cursor: grabbing;
     }
     .lx-kitten-canvas.lx-kitten-morphing {
       opacity: 0.62;
@@ -211,20 +280,36 @@ function ensureLoaderStyles() {
   document.head.appendChild(style);
 }
 
+export interface KittenOrbitBridge {
+  readonly isOrbiting: boolean;
+  beginOrbit(): void;
+  updateOrbit(dx: number, dy: number): void;
+  endOrbit(): void;
+  resetOrbit(): void;
+}
+
 export function createKittenRenderer(
   onFailure: (error: unknown) => void,
-  initial?: { model?: string; coat?: string },
-): Renderer & { ready: Promise<void> } {
+  initial?: { model?: string; coat?: string; scale?: number },
+): Renderer & { ready: Promise<void>; kittenOrbit: KittenOrbitBridge } {
   const native = isTauri() && !(import.meta.env.DEV && import.meta.env.VITE_LINGXI_KITTEN === '1');
   let sample: DirectorFrame | undefined;
   let elevation = 0;
-  let zoom = 1;
-  let viewport = 720;
+  let baseElevation = 0;
+  let manualYaw: number | null = null;
+  let orbitDragging = false;
+  let orbitStartYaw = -0.38;
+  let orbitStartElev = 0;
+  let zoom = 0.62 * Math.max(0.10, Number.isFinite(initial?.scale) ? initial!.scale! : 1);
+  let viewportW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
+  let viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
+  let isPettingContact = false;
 
   let visualPos: Point | null = null;
   let displayPos: Point | null = null;
   let targetPos: Point | null = null;
   let lastEnginePos: Point | null = null;
+  let lastKinematicsAt = 0;
   let walkAmount = 0;
   let playerStance = 0;
   let playerStanceVel = 0;
@@ -240,14 +325,23 @@ export function createKittenRenderer(
   let lastStepAlign = 1;
   let lastReverseBlocked = false;
   let lastRunIntent = 0;
+  let estimatedRunBlend = 0;
+  let estimatedLyingBlend = 0;
+  let isSleepingState = false;
   let screenHeading = Math.PI;
-  // Mirrors kitten-player.js's world-space bodyYaw spring (omega = 8.6, max = 6.2 rad/s) & live cam pitch.
+  // Mirrors kitten-player.js's exact world-space bodyYaw spring & live 3D camera projection!
   let estimatedBodyYaw = -0.38;
   let estimatedYawVel = 0;
-  let estimatedCamPitch = 0.14;
+  let estimatedCamPitch = baseCamPitchForModel(normalizeKittenModel(initial?.model ?? DEFAULT_KITTEN_MODEL));
+  let estimatedCamDist = baseCamDistForModel(normalizeKittenModel(initial?.model ?? DEFAULT_KITTEN_MODEL));
+  let estimatedTargetY = sitTargetYForModel(normalizeKittenModel(initial?.model ?? DEFAULT_KITTEN_MODEL));
+  let estimatedTargetZ = -0.02;
+  let renderedAnchorY = projectedFloorAnchorY(estimatedTargetY, estimatedTargetZ, estimatedCamPitch, estimatedCamDist);
   let idleFacingSide: 1 | -1 = -1;
   let headingTurnRate = 0;
   let engineHeading: number | undefined;
+  let engineTurning = 0;
+  let engineTarget: Point | null = null;
   let turnHeading: number | undefined;
   let voiceOpen = 0;
   let isDragged = false;
@@ -260,17 +354,13 @@ export function createKittenRenderer(
   let lastFeatherPlayAt = 0;
   let lastStateName = 'idle';
   let lastDiagLogAt = 0;
+  let lastFrameMs = 0;
 
   // Active action progress tracking so kitten-player.js can animate rich 3D actions cleanly!
   let trackedActionId: string | null = null;
   let trackedActionDurationMs = 1000;
 
-  const driver = createThreeRenderer({
-    fitCanvasToCat: true,
-    driveKitten(frame) {
-      sample = frame;
-    },
-  });
+  const driver = createKittenDirectorDriver();
 
   const canvas = document.createElement('canvas');
   canvas.dataset.renderStyle = 'kitten';
@@ -317,17 +407,20 @@ export function createKittenRenderer(
   const burst = document.createElement('div');
   burst.className = 'lx-kitten-burst';
 
-  let width = BASE_WIDTH;
-  let height = (BASE_WIDTH * 2) / 3;
-  let left = 0;
-  let top = 0;
   let model: KittenModelId = normalizeKittenModel(initial?.model ?? DEFAULT_KITTEN_MODEL);
   let renderedModel: KittenModelId = model;
   let coat = normalizeKittenCoat(initial?.coat ?? DEFAULT_KITTEN_COAT);
+  let width = kittenCanvasWidthForViewport(viewportW, viewportH, zoom, model);
+  let height = (width * 2) / 3;
+  let left = 0;
+  let top = 0;
   let last = 0;
   let activeUntil = 0;
   let pending = false;
-  let failed = false;
+  let consecutiveFailures = 0;
+  let retryAfter = 0;
+  let pivotBlockedSince = 0;
+  let prevDesiredSpeed = 0;
   let frames = 0;
   let contact = '';
   let napUntil = 0;
@@ -368,8 +461,12 @@ export function createKittenRenderer(
     loader.style.transform = `translate(${Math.round(cx)}px,${Math.round(cy)}px) translate(-50%,-50%)`;
   }
 
-  function applyCanvasTransform(pos: Point) {
-    const anchorY = footAnchorY(renderedModel, renderedStand);
+  function currentFootAnchorY(): number {
+    return projectedFloorAnchorY(estimatedTargetY, estimatedTargetZ, estimatedCamPitch, estimatedCamDist);
+  }
+
+  function applyCanvasTransform(pos: Point, anchorY = renderedAnchorY) {
+    renderedAnchorY = anchorY;
     left = pos.x - width * 0.5;
     top = pos.y - height * anchorY;
     canvas.style.transform = `translate3d(${left.toFixed(2)}px,${top.toFixed(2)}px,0)`;
@@ -404,7 +501,7 @@ export function createKittenRenderer(
     const cx = Math.min(HIT_W - 1, Math.max(0, Math.floor(uv.x * HIT_W)));
     const cy = Math.min(HIT_H - 1, Math.max(0, Math.floor(uv.y * HIT_H)));
     if (strict) {
-      return hitAlpha[cy * HIT_W + cx] > 56;
+      return hitAlpha[cy * HIT_W + cx] > 44;
     }
     const x0 = Math.max(0, cx - 1);
     const x1 = Math.min(HIT_W - 1, cx + 1);
@@ -413,7 +510,7 @@ export function createKittenRenderer(
     for (let y = y0; y <= y1; y++) {
       const row = y * HIT_W;
       for (let x = x0; x <= x1; x++) {
-        if (hitAlpha[row + x] > 48) return true;
+        if (hitAlpha[row + x] > 32) return true;
       }
     }
     return false;
@@ -435,27 +532,42 @@ export function createKittenRenderer(
     return { id: playing.id, progress };
   }
 
-  // Runs at full 60/120Hz rAF so screen position glides smoothly with ZERO 25Hz staircase jitter,
-  // while accumulating exact (travelX, travelY) for kitten-player.js's live 3D projection odometer!
+  // Runs in exact lockstep with each WebGPU frame so screen translation, rendered 3D pose,
+  // and camera floor anchor NEVER drift apart (zero skating, zero lying drift, zero jump clip!).
   function stepKinematics(safeDt: number) {
     const requestedModel = model;
     const switchingModel = requestedModel !== renderedModel;
     const action = currentActionChannel();
-    const striking = Boolean(action && STRIKE_ACTIONS.has(action.id) && action.progress < 0.92);
-    const frameWalk = striking ? 0 : walkAmount;
+    const actId = action?.id ?? '';
+    const actU = action?.progress ?? 0;
+    const groundedPin = Boolean(action && GROUNDED_PIN_ACTIONS.has(actId) && actU < (actId === 'toy-swat' ? 0.72 : 0.96));
+    const lyingPin = isSleepingState || Boolean(action && LYING_ACTIONS.has(actId) && actU < 0.96);
+    const targetLying = lyingPin && !isDragged ? 1 : 0;
+    estimatedLyingBlend += (targetLying - estimatedLyingBlend) * (1 - Math.exp(-safeDt * (targetLying > estimatedLyingBlend ? 12 : 7)));
+    if (estimatedLyingBlend < 0.004 && targetLying === 0) estimatedLyingBlend = 0;
+    const stationaryLock = groundedPin || lyingPin || estimatedLyingBlend > 0.04;
+    const frameWalk = stationaryLock ? 0 : walkAmount;
 
     if (switchingModel) {
       playerStance = 0;
       playerStanceVel = 0;
+      estimatedRunBlend = 0;
+      estimatedLyingBlend = 0;
+      estimatedCamPitch = baseCamPitchForModel(requestedModel) + elevation;
+      estimatedCamDist = baseCamDistForModel(requestedModel);
+      estimatedTargetY = sitTargetYForModel(requestedModel);
+      estimatedTargetZ = -0.02;
     } else {
-      const standForAction = Boolean(action && (STRIKE_ACTIONS.has(action.id) || action.id === 'stalk-crouch'));
-      const targetStance = frameWalk > 0.04 || stayStanding || standForAction || isDragged ? 1 : 0;
+      const standForAction = Boolean(action && STAND_ACTIONS.has(actId) && actU < 0.96);
+      const targetStance = lyingPin && !isDragged
+        ? 0
+        : (frameWalk > 0.04 || stayStanding || standForAction || isDragged ? 1 : 0);
       const rising = targetStance > playerStance + 0.01;
       const stOmega = rising ? 6.8 : 3.8;
       const stMax = rising ? 2.4 : 1.15;
-      const stAccel = (targetStance - playerStance) * stOmega * stOmega - 2 * stOmega * playerStanceVel;
-      playerStanceVel = Math.max(-stMax, Math.min(stMax, playerStanceVel + stAccel * safeDt));
-      playerStance = Math.max(0, Math.min(1, playerStance + playerStanceVel * safeDt));
+      const stStep = stepCriticallyDamped(targetStance - playerStance, playerStanceVel, stOmega, safeDt, stMax);
+      playerStanceVel = stStep.vel;
+      playerStance = Math.max(0, Math.min(1, playerStance + stStep.step));
       if (Math.abs(targetStance - playerStance) < 0.002 && Math.abs(playerStanceVel) < 0.015) {
         playerStance = targetStance;
         playerStanceVel = 0;
@@ -463,12 +575,94 @@ export function createKittenRenderer(
     }
     renderedStand = smooth01(playerStance);
 
-    // Mirror kitten-player.js's live 3/4 camera pitch lift (stays locked during mid-walk stayStanding pauses!)
-    const standMix = smooth01((playerStance - 0.42) / 0.36);
-    const pitchMix = Math.max(frameWalk > 0.06 ? standMix * frameWalk : 0, stayStanding ? standMix : 0);
-    const baseCamPitch = requestedModel === 'lingxi' ? 0.14 : 0.12;
-    const targetCamPitch = baseCamPitch + elevation + pitchMix * (0.14 + 0.44 * Math.abs(Math.sin(screenHeading)));
-    estimatedCamPitch += (targetCamPitch - estimatedCamPitch) * (1 - Math.exp(-safeDt * 9.0));
+    // 1. Update desired travel heading first so bodyYaw, camera framing, and step alignment agree 100% on the same frame!
+    let gapDistNow = 0;
+    if (!isDragged && !switchingModel && !stationaryLock && isMoving && visualPos && targetPos) {
+      gapDistNow = Math.hypot(targetPos.x - visualPos.x, targetPos.y - visualPos.y);
+      if (gapDistNow > 0.05) {
+        const prevHeading = screenHeading;
+        const desiredHeading = resolveTravelHeading({
+          visualPos,
+          targetPos,
+          engineTarget,
+          engineHeading,
+          engineTurning,
+          currentHeading: screenHeading,
+          justStartedMoving: false,
+        });
+        const deltaH = wrapAngle(desiredHeading - screenHeading);
+        const headTau = lastReverseBlocked ? 0.05 : 0.11;
+        screenHeading = wrapAngle(screenHeading + deltaH * (1 - Math.exp(-safeDt / headTau)));
+        const rawTurn = wrapAngle(screenHeading - prevHeading) / safeDt;
+        headingTurnRate += (rawTurn - headingTurnRate) * (1 - Math.exp(-safeDt / 0.14));
+      }
+    } else if (!isMoving || stationaryLock) {
+      headingTurnRate *= Math.exp(-safeDt / 0.12);
+    }
+
+    // 2. Advance world-space bodyYaw BEFORE camera & step so screen translation, rendered facing,
+    // and camera framing stay in exact single-frame lockstep (and NEVER spin while lying down or sleeping!).
+    if (switchingModel || isDragged || (frameWalk > 0.04 && !orbitDragging)) {
+      manualYaw = null;
+    }
+    let wantBodyYaw: number;
+    if (orbitDragging && manualYaw !== null) {
+      wantBodyYaw = manualYaw;
+    } else if (lyingPin && !isDragged) {
+      wantBodyYaw = manualYaw !== null ? manualYaw : estimatedBodyYaw;
+    } else if (frameWalk > 0.04 || (stayStanding && manualYaw === null && !Number.isFinite(turnHeading))) {
+      wantBodyYaw = headingToBodyYaw(screenHeading);
+      if (Math.abs(Math.sin(wantBodyYaw)) > 0.16) idleFacingSide = Math.sin(wantBodyYaw) >= 0 ? 1 : -1;
+    } else if (Number.isFinite(turnHeading) && manualYaw === null) {
+      wantBodyYaw = headingToBodyYaw(turnHeading!);
+      if (Math.abs(Math.sin(wantBodyYaw)) > 0.18) idleFacingSide = Math.sin(wantBodyYaw) >= 0 ? 1 : -1;
+    } else if (manualYaw !== null) {
+      wantBodyYaw = manualYaw;
+    } else {
+      const side = Math.abs(estimatedBodyYaw) > 0.08 && Math.abs(estimatedBodyYaw) < Math.PI - 0.08
+        ? (estimatedBodyYaw < 0 ? -1 : 1)
+        : idleFacingSide;
+      wantBodyYaw = side * 0.38;
+    }
+    if (orbitDragging && manualYaw !== null) {
+      estimatedBodyYaw = wrapAngle(manualYaw);
+      estimatedYawVel = 0;
+    } else if (lyingPin && !isDragged) {
+      estimatedYawVel = 0;
+    } else {
+      const dYaw = shortestTurnDelta(estimatedBodyYaw, wantBodyYaw);
+      const stanceYawGate = isDragged ? 1 : smooth01((playerStance - 0.28) / 0.34);
+      const inPlaceTurn = (lastReverseBlocked ? 0 : frameWalk) <= 0.06;
+      const yOmega = inPlaceTurn ? 4.4 : 6.0;
+      const yMax = (inPlaceTurn ? 2.55 : 3.6) * (0.12 + 0.88 * stanceYawGate);
+      const ySpring = stepCriticallyDamped(dYaw, estimatedYawVel, yOmega, safeDt, yMax);
+      estimatedYawVel = ySpring.vel;
+      estimatedBodyYaw = wrapAngle(
+        estimatedBodyYaw + (Math.abs(dYaw) < 0.004 && Math.abs(estimatedYawVel) < 0.02 ? dYaw : ySpring.step),
+      );
+    }
+
+    // 3. Mirror kitten-player.js's exact body-driven camera pitch, jump framing, distance margin, and floor target
+    // so footAnchorY keeps planted paws pixel-locked across sit/stand, vertical walks, AND jumps!
+    const actFrame = actionCameraFraming(actId, actU);
+    const standMix = smooth01((playerStance - 0.55) / 0.30);
+    const walkStandMix = smooth01((playerStance - 0.62) / 0.16);
+    const pitchMix = Math.max(frameWalk > 0.06 ? walkStandMix * frameWalk : 0, stayStanding ? standMix : 0);
+    const vertFacing = Math.abs(Math.cos(estimatedBodyYaw));
+    const baseCamPitch = baseCamPitchForModel(requestedModel);
+    const targetCamPitch = baseCamPitch + elevation + pitchMix * (0.16 + 0.14 * vertFacing);
+    const elevDistMargin = elevation > 0.12 ? 0.10 * Math.max(0, Math.min(1, (elevation - 0.12) / 0.24)) : 0;
+    estimatedRunBlend += (lastRunIntent - estimatedRunBlend) * (1 - Math.exp(-safeDt * 8));
+    const targetCamDist = baseCamDistForModel(requestedModel) * (1 + standMix * (0.10 * vertFacing + 0.06 * estimatedRunBlend) + elevDistMargin + actFrame.distBoost);
+    const wantTargetY = sitTargetYForModel(requestedModel) + (standTargetYForModel(requestedModel) - sitTargetYForModel(requestedModel)) * renderedStand + (isDragged ? 0.03 : 0) + actFrame.panY;
+    const wantTargetZ = -0.02 * (1 - renderedStand);
+    const framingActive = actFrame.panY > 0.01 || actFrame.distBoost > 0.01;
+    const camAlpha = 1 - Math.exp(-safeDt * (framingActive ? 18.0 : 6.5));
+    const camPitchAlpha = 1 - Math.exp(-safeDt * 7.5);
+    estimatedCamPitch += (targetCamPitch - estimatedCamPitch) * camPitchAlpha;
+    estimatedCamDist += (targetCamDist - estimatedCamDist) * camAlpha;
+    estimatedTargetY += (wantTargetY - estimatedTargetY) * camAlpha;
+    estimatedTargetZ += (wantTargetZ - estimatedTargetZ) * camAlpha;
 
     let stepDx = 0;
     let stepDy = 0;
@@ -476,93 +670,97 @@ export function createKittenRenderer(
     let stepAlign = 1;
     let reverseBlocked = false;
 
-    if (!isDragged && !switchingModel && !striking && isMoving && playerStance >= 0.42 && visualPos && targetPos) {
-      const gapX = targetPos.x - visualPos.x;
-      const gapY = targetPos.y - visualPos.y;
-      const gapDist = Math.hypot(gapX, gapY);
-      if (gapDist > 0.05) {
-        const stepRamp = smooth01((playerStance - 0.42) / 0.36);
-        const catchup = gapDist > 16 ? Math.min(1.28, 1 + (gapDist - 16) / 160) : 1;
-        const minScreenSpeed = Math.max(20, width * strideFractionOfWidth(requestedModel) * 0.45);
-        const desiredSpeed = Math.max(smoothSpeed, minScreenSpeed) * catchup * (0.45 + 0.65 * stepRamp);
-        const maxStep = Math.max(0.5, Math.min(48, desiredSpeed * safeDt));
-
-        const aligned = computeAlignedStep({
-          visualPos,
-          targetPos,
-          bodyYaw: estimatedBodyYaw,
-          maxStepPx: maxStep,
-          camPitch: estimatedCamPitch,
-        });
-        stepDx = aligned.stepX;
-        stepDy = aligned.stepY;
-        stepAlign = aligned.alignment;
-        reverseBlocked = aligned.reverseBlocked;
-
-        const prevHeading = screenHeading;
-        // Prefer smooth engineHeading when close so sub-pixel gap noise never jitters heading!
-        const desiredHeading = gapDist > 10
-          ? aligned.desiredHeading
-          : Number.isFinite(engineHeading) ? engineHeading! : aligned.desiredHeading;
-        const deltaH = wrapAngle(desiredHeading - screenHeading);
-        screenHeading = wrapAngle(screenHeading + deltaH * (1 - Math.exp(-safeDt / 0.08)));
-        const rawTurn = wrapAngle(screenHeading - prevHeading) / safeDt;
-        headingTurnRate += (rawTurn - headingTurnRate) * (1 - Math.exp(-safeDt / 0.12));
-
-        if (!reverseBlocked && (Math.abs(stepDx) > 1e-5 || Math.abs(stepDy) > 1e-5)) {
-          visualPos = {
-            x: visualPos.x + stepDx,
-            y: visualPos.y + stepDy,
-          };
-          displayPos = { ...visualPos };
-          const safeW = Math.max(64, width);
-          travelX += stepDx / safeW;
-          travelY += stepDy / safeW;
-          const deltaTravel = aligned.groundStepPx / safeW;
-          travelNorm += deltaTravel;
-          const strideFrac = strideFractionOfWidth(requestedModel);
-          gaitCycles += deltaTravel / strideFrac;
-          stepSpeed = aligned.groundStepPx / safeDt;
-        }
-      }
-    } else if (!isMoving || striking) {
-      headingTurnRate *= Math.exp(-safeDt / 0.12);
-    }
-
-    // Mirror kitten-player.js's exact true 360-degree bodyYaw turning spring (omega = 8.6, max = 6.2).
-    // Keep travel heading locked during brief mid-walk pauses (`stayStanding`) so the cat never twists sideways mid-stroll!
-    let wantBodyYaw: number;
-    if (frameWalk > 0.04 || (stayStanding && !Number.isFinite(turnHeading))) {
-      wantBodyYaw = headingToBodyYaw(screenHeading);
-      if (Math.abs(Math.sin(wantBodyYaw)) > 0.16) idleFacingSide = Math.sin(wantBodyYaw) >= 0 ? 1 : -1;
-    } else if (Number.isFinite(turnHeading)) {
-      wantBodyYaw = headingToBodyYaw(turnHeading!);
-      if (Math.abs(Math.sin(wantBodyYaw)) > 0.18) idleFacingSide = Math.sin(wantBodyYaw) >= 0 ? 1 : -1;
-    } else {
-      const side = Math.abs(estimatedBodyYaw) > 0.08 && Math.abs(estimatedBodyYaw) < Math.PI - 0.08
-        ? (estimatedBodyYaw < 0 ? -1 : 1)
-        : idleFacingSide;
-      wantBodyYaw = side * 0.38;
-    }
-    const dYaw = shortestTurnDelta(estimatedBodyYaw, wantBodyYaw);
-    const yOmega = 8.6;
-    const yAccel = dYaw * yOmega * yOmega - 2 * yOmega * estimatedYawVel;
-    estimatedYawVel = Math.max(-6.2, Math.min(6.2, estimatedYawVel + yAccel * safeDt));
-    const yStep = estimatedYawVel * safeDt;
-    estimatedBodyYaw = wrapAngle(
-      estimatedBodyYaw + (Math.abs(dYaw) < 0.004 && Math.abs(estimatedYawVel) < 0.02 ? dYaw : yStep),
-    );
-
+    // 4. Advance screen translation strictly along `estimatedBodyYaw` ONLY once fully standing (`playerStance >= 0.78`)
+    // and NOT locked in any lying/crouching/potty/strike posture — ZERO start-up skating & ZERO lying drift!
     const stridePxNow = Math.max(24, width * strideFractionOfWidth(requestedModel));
-    const effWalkPace = Math.max(28, Math.min(120, stridePxNow * 0.86));
+    if (!isDragged && !switchingModel && !stationaryLock && isMoving && playerStance >= 0.78 && visualPos && targetPos && gapDistNow > 0.05) {
+      const stepRamp = smooth01((playerStance - 0.78) / 0.14);
+      const catchup = gapDistNow > 16 ? Math.min(1.28, 1 + (gapDistNow - 16) / 120) : 1;
+      const minScreenSpeed = Math.max(22, stridePxNow * 0.48);
+      // Cap screen speed to match the upgraded bounding gallop (~2.1-2.4 full bounds/sec with +34% stride
+      // & 0.42 duty = 2.1x walk distance per cycle), and keep speed brisk across large engine gaps so
+      // sprints/zoomies/charges NEVER bog down into slow-motion creeping after the engine reaches the goal!
+      const maxAgileSpeed = Math.max(210, Math.min(480, stridePxNow * 4.45));
+      const gapDrivenSpeed = gapDistNow > 22
+        ? Math.min(maxAgileSpeed, stridePxNow * 1.25 + gapDistNow * 1.85)
+        : 0;
+      const rawDesiredSpeed = Math.min(maxAgileSpeed, Math.max(smoothSpeed * catchup, gapDrivenSpeed, minScreenSpeed)) * stepRamp;
+      // Smooth acceleration clamp prevents sudden 330px/s burst-and-slam spikes before arrival
+      const maxAccelDelta = 520 * safeDt;
+      const desiredSpeed = prevDesiredSpeed + Math.max(-maxAccelDelta * 1.6, Math.min(maxAccelDelta, rawDesiredSpeed - prevDesiredSpeed));
+      prevDesiredSpeed = desiredSpeed;
+      const maxStep = desiredSpeed > 0.05
+        ? Math.min(stridePxNow * (0.64 + 0.46 * estimatedRunBlend), desiredSpeed * safeDt)
+        : 0;
+
+      const gapHeading = Math.atan2(targetPos.y - visualPos.y, targetPos.x - visualPos.x);
+      const aligned = computeAlignedStep({
+        visualPos,
+        targetPos,
+        bodyYaw: estimatedBodyYaw,
+        maxStepPx: maxStep,
+        camPitch: estimatedCamPitch,
+        camTargetY: estimatedTargetY,
+        camDist: estimatedCamDist,
+        inMotion: frameWalk > 0.35 && playerStance >= 0.82,
+        wasPivotBlocked: lastReverseBlocked,
+        preferredHeading: gapDistNow > 12 || Math.abs(engineTurning) > 0.5 ? screenHeading : gapHeading,
+      });
+      stepDx = aligned.stepX;
+      stepDy = aligned.stepY;
+      stepAlign = aligned.alignment;
+      reverseBlocked = aligned.reverseBlocked;
+
+      // Break arrival pivot deadlocks: if turning in place stays blocked > 0.55s, allow a gentle
+      // 28% creeping turn-step toward the goal instead of freezing motionless for 5 seconds!
+      const nowPivot = performance.now();
+      if (reverseBlocked) {
+        if (pivotBlockedSince === 0) pivotBlockedSince = nowPivot;
+        if (nowPivot - pivotBlockedSince > 550 && maxStep > 0.1) {
+          const creep = Math.min(gapDistNow, maxStep * 0.28);
+          stepDx = Math.cos(gapHeading) * creep;
+          stepDy = Math.sin(gapHeading) * creep;
+          reverseBlocked = false;
+        }
+      } else {
+        pivotBlockedSince = 0;
+      }
+
+      if (!reverseBlocked && (Math.abs(stepDx) > 1e-5 || Math.abs(stepDy) > 1e-5)) {
+        visualPos = {
+          x: visualPos.x + stepDx,
+          y: visualPos.y + stepDy,
+        };
+        displayPos = { ...visualPos };
+        const safeW = Math.max(64, width);
+        travelX += stepDx / safeW;
+        travelY += stepDy / safeW;
+        const deltaTravel = aligned.groundStepPx > 1e-5 ? aligned.groundStepPx / safeW : Math.hypot(stepDx, stepDy) / safeW;
+        travelNorm += deltaTravel;
+        const strideFrac = strideFractionOfWidth(requestedModel);
+        gaitCycles += deltaTravel / strideFrac;
+        stepSpeed = (deltaTravel * safeW) / safeDt;
+      }
+    } else {
+      pivotBlockedSince = 0;
+      prevDesiredSpeed *= Math.exp(-safeDt * 12);
+    }
+
+    const effWalkPace = Math.max(54, Math.min(138, stridePxNow * 1.18));
     lastStepDx = stepDx;
     lastStepDy = stepDy;
     lastStepSpeed = stepSpeed;
     lastStepAlign = stepAlign;
     lastReverseBlocked = reverseBlocked;
-    lastRunIntent = frameWalk > 0.1 && !reverseBlocked
-      ? (lastStateName === 'play_toy' ? 1 : Math.max(0, Math.min(1, ((stepSpeed || smoothSpeed) / effWalkPace - 1.38) / 0.85)))
+    // Drive gallop blend purely from real ground speed (with clean ramp above 1.24x walk pace so
+    // brisk chases & zoomies visibly transition into athletic gallop!).
+    const actualSpeed = stepSpeed > 1 ? stepSpeed : (stationaryLock ? 0 : smoothSpeed);
+    const speedRatio = actualSpeed / effWalkPace;
+    const rawRun = frameWalk > 0.12 && !reverseBlocked && !stationaryLock && gapDistNow > 14
+      ? Math.max(0, Math.min(1, (speedRatio - 1.24) / 0.80))
       : 0;
+    lastRunIntent += (rawRun - lastRunIntent) * (1 - Math.exp(-safeDt * (rawRun > lastRunIntent ? 10 : 7)));
+    if (lastRunIntent < 0.01 && rawRun === 0) lastRunIntent = 0;
   }
 
   async function draw(p: Point, dt: number, nap = false) {
@@ -570,16 +768,38 @@ export function createKittenRenderer(
     const requestedCoat = coat;
     const switchingModel = requestedModel !== renderedModel;
     const action = currentActionChannel();
-    const striking = Boolean(action && STRIKE_ACTIONS.has(action.id) && action.progress < 0.92);
-    const frameWalk = striking ? 0 : walkAmount;
-    const safeDt = Math.max(0.014, Math.min(0.12, dt));
+    const groundedPin = Boolean(action && GROUNDED_PIN_ACTIONS.has(action.id) && action.progress < (action.id === 'toy-swat' ? 0.72 : 0.96));
+    const lyingPin = isSleepingState || Boolean(action && LYING_ACTIONS.has(action.id) && action.progress < 0.96);
+    const stationaryLock = groundedPin || lyingPin || estimatedLyingBlend > 0.04;
+    const frameWalk = stationaryLock ? 0 : walkAmount;
+    const sendWalk = lastReverseBlocked ? Math.min(frameWalk, 0.22) : frameWalk;
+    const sendStand = !lyingPin && (stayStanding || lastReverseBlocked);
+    const safeDt = Math.max(0.006, Math.min(0.18, dt));
+    const renderDim = renderDimensionsForWidth(width);
+    const toyAim = activeToySnapshot && activeToySnapshot.kind !== 'pet' && visualPos
+      ? computeLocalToyAim(
+          visualPos,
+          activeToySnapshot.position,
+          width,
+          estimatedBodyYaw,
+          estimatedCamPitch,
+          estimatedCamDist,
+          estimatedTargetY,
+        )
+      : undefined;
+    // Snapshot the exact visualPos AND projected floor anchor whose travelX/travelY/gait/bodyYaw
+    // we are sending to Chrome, and commit applyCanvasTransform(framePos, frameAnchorY) on the exact
+    // same paint as g.drawImage(image) so planted paws NEVER slide or drift vertically!
+    const framePos = visualPos ? { x: visualPos.x, y: visualPos.y } : null;
+    const frameAnchorY = currentFootAnchorY();
 
     if (switchingModel) setLoadingVisual(true, requestedModel);
 
-    // Lightweight throttled motion diagnostic telemetry (~5Hz while active) for offline gait/turn audits.
+    // Lightweight throttled motion diagnostic telemetry (DEV-only so production never writes 5Hz disk logs)
     const nowDiag = performance.now();
     if (
-      native
+      import.meta.env.DEV
+      && native
       && nowDiag - lastDiagLogAt >= 200
       && (isMoving || Math.abs(estimatedYawVel) > 0.12 || (playerStance > 0.02 && playerStance < 0.98) || Boolean(action) || Boolean(activeToySnapshot))
     ) {
@@ -599,10 +819,11 @@ export function createKittenRenderer(
         align: Number(lastStepAlign.toFixed(2)),
         revBlk: lastReverseBlocked,
         stance: Number(playerStance.toFixed(2)),
-        walk: Number(frameWalk.toFixed(2)),
+        walk: Number(sendWalk.toFixed(2)),
         run: Number(lastRunIntent.toFixed(2)),
         gait: Number(gaitCycles.toFixed(2)),
         act: action?.id ?? null,
+        ms: Math.round(lastFrameMs),
       });
       void invoke('log_motion_diag', { line }).catch(() => {});
     }
@@ -616,8 +837,13 @@ export function createKittenRenderer(
       nap: nap ? '1' : '0',
     });
     const cold = !frames || switchingModel || performance.now() - receivedAt >= 110000;
-    const timeout = setTimeout(() => abort.abort(), cold ? 100000 : 12000);
+    const frameTimeoutMs = cold ? 95000 : 12000;
+    const frameAbort = new AbortController();
+    const onGlobalAbort = () => frameAbort.abort();
+    abort.signal.addEventListener('abort', onGlobalAbort, { once: true });
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     pending = true;
+    const frameStart = performance.now();
     try {
       const stridePx = Math.max(28, width * strideFractionOfWidth(requestedModel));
       const payload = {
@@ -626,8 +852,8 @@ export function createKittenRenderer(
         blink: sample?.blink,
         voiceOpen,
         action,
-        walk: frameWalk,
-        stand: stayStanding,
+        walk: sendWalk,
+        stand: sendStand,
         run: lastRunIntent,
         travel: travelNorm,
         travelX,
@@ -636,10 +862,16 @@ export function createKittenRenderer(
         speed: (lastStepSpeed || smoothSpeed) / stridePx,
         turn: -headingTurnRate,
         heading: screenHeading,
-        turnHeading: !isMoving && Number.isFinite(turnHeading) ? turnHeading : undefined,
+        turnHeading: !isMoving && manualYaw === null && Number.isFinite(turnHeading) ? turnHeading : undefined,
+        syncBodyYaw: estimatedBodyYaw,
+        syncYawVel: estimatedYawVel,
+        toyAim,
         dragged: isDragged,
+        petting: isPettingContact,
         elevation,
         // Keep unified desktop view for all toys (never snap to back-view CatToyGame camera).
+        renderW: renderDim.w,
+        renderH: renderDim.h,
         toyMode: false,
         toyDrawLocal: false,
         toyActive: false,
@@ -647,17 +879,28 @@ export function createKittenRenderer(
       };
       let blob: Blob;
       if (native) {
-        const bytes = await invoke<ArrayBuffer>('kitten_frame', {
-          input: { ...payload, x: p.x, y: p.y, dt: safeDt, model: requestedModel, coat: requestedCoat, nap },
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            frameAbort.abort();
+            void invoke('stop_kitten').catch(() => {});
+            reject(new Error(`Kitten frame timed out after ${frameTimeoutMs}ms`));
+          }, frameTimeoutMs);
         });
+        const bytes = await Promise.race([
+          invoke<ArrayBuffer>('kitten_frame', {
+            input: { ...payload, x: p.x, y: p.y, dt: safeDt, model: requestedModel, coat: requestedCoat, nap },
+          }),
+          timeoutPromise,
+        ]);
         const head = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength));
         const isWebp = head.length >= 12 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46;
         blob = new Blob([bytes], { type: isWebp ? 'image/webp' : 'image/png' });
       } else {
+        timeoutHandle = setTimeout(() => frameAbort.abort(), frameTimeoutMs);
         const response = await fetch('/__kitten/frame?' + args, {
           method: 'POST',
           headers: { 'X-Lingxi-Preview': '1' },
-          signal: abort.signal,
+          signal: frameAbort.signal,
           body: JSON.stringify(payload),
         });
         if (!response.ok) throw Error('Kitten WebGPU bridge HTTP ' + response.status);
@@ -670,15 +913,22 @@ export function createKittenRenderer(
         const image = new Image();
         image.src = url;
         await image.decode();
-        if (abort.signal.aborted) throw Error('Kitten frame cancelled');
+        if (abort.signal.aborted || frameAbort.signal.aborted) throw Error('Kitten frame cancelled');
         if (canvas.width !== image.width || canvas.height !== image.height) {
           canvas.width = image.width;
           canvas.height = image.height;
         }
         g.globalCompositeOperation = 'copy';
         g.drawImage(image, 0, 0);
+        if (framePos && !isDragged) {
+          displayPos = framePos;
+          applyCanvasTransform(framePos, frameAnchorY);
+        }
         const maskNow = performance.now();
-        if (!hitAlpha || switchingModel || lastCursorInsideCanvas || maskNow - lastHitMaskAt >= 120) {
+        // Skip synchronous CPU getImageData readback during active walking unless cursor is over
+        // the canvas (eliminates WKWebView hit-mask stalls while keeping hover/click crisp).
+        const maskInterval = isMoving && !lastCursorInsideCanvas ? 450 : 140;
+        if (!hitAlpha || switchingModel || lastCursorInsideCanvas || maskNow - lastHitMaskAt >= maskInterval) {
           refreshHitMask(image);
           lastHitMaskAt = maskNow;
         }
@@ -693,9 +943,13 @@ export function createKittenRenderer(
       if (modelChanged && visualPos) applyCanvasTransform(visualPos);
       if (renderedModel === model) setLoadingVisual(false, renderedModel);
       receivedAt = performance.now();
+      lastFrameMs = receivedAt - frameStart;
+      consecutiveFailures = 0;
+      retryAfter = 0;
       frames++;
     } finally {
-      clearTimeout(timeout);
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      abort.signal.removeEventListener('abort', onGlobalAbort);
       pending = false;
     }
   }
@@ -703,24 +957,76 @@ export function createKittenRenderer(
   const away = { x: -1, y: -1 };
   const ready = draw(away, 1 / 60);
   let disposed = false;
-  let performanceWidth = 0;
+  // Smooth dolly-in / dolly-out performance zoom (angry-claw, kiss-rush, potty set-pieces).
+  let performanceWidth: number | null = null;
+  let performanceTargetWidth: number | null = null;
+  let performanceRelease = false;
+  let performanceTau = 0.35;
+
+  const currentLiveWidth = () =>
+    performanceWidth ?? kittenCanvasWidthForViewport(viewportW, viewportH, zoom, renderedModel);
+
+  const kittenOrbit: KittenOrbitBridge = {
+    get isOrbiting() {
+      return orbitDragging;
+    },
+    beginOrbit() {
+      orbitDragging = true;
+      orbitStartYaw = estimatedBodyYaw;
+      orbitStartElev = elevation;
+      manualYaw = estimatedBodyYaw;
+      canvas.classList.add('is-orbiting');
+      activeUntil = performance.now() + 1200;
+    },
+    updateOrbit(dx, dy) {
+      if (!orbitDragging) return;
+      manualYaw = wrapAngle(orbitStartYaw + dx * 0.012);
+      elevation = Math.max(-0.10, Math.min(0.42, orbitStartElev + dy * 0.0022));
+      estimatedBodyYaw = manualYaw;
+      estimatedYawVel = 0;
+      if (Math.abs(Math.sin(manualYaw)) > 0.16) {
+        idleFacingSide = Math.sin(manualYaw) >= 0 ? 1 : -1;
+      }
+      activeUntil = performance.now() + 1200;
+    },
+    endOrbit() {
+      orbitDragging = false;
+      canvas.classList.remove('is-orbiting');
+      if (manualYaw !== null) {
+        estimatedBodyYaw = manualYaw;
+        estimatedYawVel = 0;
+      }
+      activeUntil = performance.now() + 900;
+    },
+    resetOrbit() {
+      orbitDragging = false;
+      manualYaw = null;
+      elevation = baseElevation;
+      canvas.classList.remove('is-orbiting');
+      activeUntil = performance.now() + 1200;
+    },
+  };
 
   return {
     ready,
-    capabilities: driver.capabilities,
+    kittenOrbit,
+    capabilities: {
+      locomotion: true,
+      facing: true,
+      idleAnimation: true,
+      preciseHitTest: true,
+    },
     mount(target) {
       target.prepend(canvas);
       target.append(burst);
       target.append(loader);
-      driver.mount(target);
     },
     resize(w, h) {
-      viewport = h;
-      driver.resize(w, h);
+      viewportW = Math.max(1, w);
+      viewportH = Math.max(1, h);
     },
     setScale(scale) {
-      zoom = Math.max(0.15, scale);
-      driver.setScale(scale);
+      zoom = 0.62 * Math.max(0.10, scale);
     },
     setSkin(id) {
       if (isValidKittenCoat(id)) {
@@ -742,45 +1048,86 @@ export function createKittenRenderer(
       activeUntil = performance.now() + 1200;
     },
     setCameraPreset(id) {
-      elevation = id === 'overhead' ? 0.36 : id === 'look-up' ? -0.08 : id === 'eye-level' ? -0.04 : 0;
-      driver.setCameraPreset?.(id);
+      baseElevation = id === 'overhead'
+        ? 0.36
+        : id === 'shoulder'
+          ? 0.22
+          : id === 'game'
+            ? 0.06
+            : id === 'look-up'
+              ? -0.09
+              : id === 'eye-level'
+                ? -0.04
+                : 0;
+      if (!orbitDragging && manualYaw === null) elevation = baseElevation;
     },
-    setPerformanceScale(fraction, seconds) {
-      performanceWidth = fraction ? fraction * viewport * 2.55 : 0;
-      driver.setPerformanceScale?.(fraction, seconds);
+    setBehaviorProfile(profile) {
+      driver.setBehaviorProfile(profile);
+    },
+    setPerformanceScale(fraction, seconds = 0.5) {
+      performanceTau = Math.max(0.06, seconds * 0.42);
+      if (fraction == null) {
+        if (performanceWidth != null) {
+          performanceRelease = true;
+          performanceTargetWidth = kittenCanvasWidthForViewport(viewportW, viewportH, zoom, renderedModel);
+        }
+      } else {
+        const clamped = Math.max(0.08, Math.min(0.88, fraction));
+        const targetH = clamped * viewportH;
+        const targetW = targetH / catHeightRatioOfWidth(renderedModel);
+        if (performanceWidth == null) {
+          performanceWidth = kittenCanvasWidthForViewport(viewportW, viewportH, zoom, renderedModel);
+        }
+        performanceRelease = false;
+        performanceTargetWidth = Math.max(110, Math.min(viewportW * 1.15, targetW));
+      }
+      activeUntil = performance.now() + Math.max(1200, seconds * 1200);
     },
     locomotionPace() {
-      const w = performanceWidth || BASE_WIDTH * zoom;
+      const w = currentLiveWidth();
       const stridePx = w * strideFractionOfWidth(model);
-      // Calm, natural feline walk rhythm (~0.86 cycles/sec) across all scales,
-      // foreshortened on screen Y by live sin(camPitch) so vertical & horizontal legs step at identical cadence!
-      const baseWorldSpeed = Math.max(28, Math.min(120, stridePx * 0.86));
+      // Natural brisk feline stroll (~1.18 cycles/sec) across all scales,
+      // foreshortened on screen Y by exact 3D perspective floor projection so vertical & horizontal legs match 1:1!
+      const baseWorldSpeed = Math.max(54, Math.min(138, stridePx * 1.18));
       if (!isMoving) return baseWorldSpeed;
-      const baseCamPitch = model === 'lingxi' ? 0.14 : 0.12;
-      const steadyPitch = baseCamPitch + elevation + 0.14 + 0.44 * Math.abs(Math.sin(screenHeading));
-      const projY = verticalProjectionScale(Math.max(estimatedCamPitch, steadyPitch));
+      const vertFacing = Math.abs(Math.cos(estimatedBodyYaw));
+      const steadyPitch = baseCamPitchForModel(model) + elevation + 0.16 + 0.14 * vertFacing;
+      const projY = verticalProjectionScale(Math.max(estimatedCamPitch, steadyPitch), estimatedTargetY, estimatedCamDist);
       return baseWorldSpeed * Math.hypot(Math.cos(screenHeading), Math.sin(screenHeading) * projY);
     },
     sprintPace() {
-      const w = performanceWidth || BASE_WIDTH * zoom;
+      const w = currentLiveWidth();
       const stridePx = w * strideFractionOfWidth(model);
-      // Energetic feline bounding gallop (~2.45 cycles/sec) scaled with cat size & 3D perspective projection.
-      const baseSprint = Math.max(135, Math.min(340, stridePx * 2.45));
+      // Energetic feline bounding gallop (~2.0-2.35 full bounds/sec with +34% stride & 0.42 duty):
+      // genuinely brisk & athletic yet strictly proportional to cat size so every paw plants with ZERO slip!
+      const baseSprint = Math.max(210, Math.min(480, stridePx * 4.35));
       if (!isMoving) return baseSprint;
-      const baseCamPitch = model === 'lingxi' ? 0.14 : 0.12;
-      const steadyPitch = baseCamPitch + elevation + 0.14 + 0.44 * Math.abs(Math.sin(screenHeading));
-      const projY = verticalProjectionScale(Math.max(estimatedCamPitch, steadyPitch));
+      const vertFacing = Math.abs(Math.cos(estimatedBodyYaw));
+      const steadyPitch = baseCamPitchForModel(model) + elevation + 0.16 + 0.14 * vertFacing;
+      const projY = verticalProjectionScale(Math.max(estimatedCamPitch, steadyPitch), estimatedTargetY, estimatedCamDist);
       return baseSprint * Math.hypot(Math.cos(screenHeading), Math.sin(screenHeading) * projY);
     },
     playAction(id) {
       const resolved = resolveActionAlias(id);
-      if (STRIKE_ACTIONS.has(resolved)) {
-        // Plant feet immediately when swatting/pouncing a toy so the 3D strike plays crisply!
+      if (STRIKE_ACTIONS.has(resolved) || GROUNDED_PIN_ACTIONS.has(resolved)) {
+        // Plant feet IMMEDIATELY when lying down, crouching, squatting, or striking so the cat NEVER slides!
         movingLatchUntil = 0;
         isMoving = false;
+        walkAmount = 0;
+        smoothSpeed = 0;
+        if (LYING_ACTIONS.has(resolved)) {
+          stayStanding = false;
+          sitGraceUntil = 0;
+          estimatedYawVel = 0;
+        }
       }
       activeUntil = performance.now() + 2600;
-      return driver.playAction?.(resolved) ?? false;
+      return driver.playAction(resolved);
+    },
+    cancelAction() {
+      driver.cancelAction();
+      trackedActionId = null;
+      activeUntil = performance.now() + 900;
     },
     get playingAction() {
       return driver.playingAction;
@@ -788,15 +1135,15 @@ export function createKittenRenderer(
     playExpression(name, holdMs = 5000) {
       if (name === '闭眼休息') napUntil = performance.now() + holdMs;
       activeUntil = performance.now() + 1400;
-      return driver.playExpression?.(name, holdMs) ?? false;
+      return driver.playExpression(name, holdMs);
     },
     get currentExpression() {
       return driver.currentExpression;
     },
     get needsRebuild() {
-      return driver.needsRebuild;
+      return false;
     },
-    applyCustomAssets: (payload) => driver.applyCustomAssets?.(payload) ?? [],
+    applyCustomAssets: (payload) => driver.applyCustomAssets(payload),
     get customBubbleStyle() {
       return driver.customBubbleStyle;
     },
@@ -810,7 +1157,7 @@ export function createKittenRenderer(
         stance: playerStance,
       });
     },
-    takeLunge: () => driver.takeLunge?.() ?? null,
+    takeLunge: () => null,
     // Region-aware tap/boop for crisp single-click interactions & global wand flicks!
     boopAt(point) {
       if (activeToySnapshot?.kind === 'feather') {
@@ -826,24 +1173,45 @@ export function createKittenRenderer(
       }
       if (!hit(point)) return null;
       const uv = local(point);
-      // bodyYaw > 0 faces screen right (+X), so head is on the right when sin(bodyYaw) > 0.15!
-      const headOnRight = Math.sin(estimatedBodyYaw) > 0.15;
-      const onHead = headOnRight ? uv.x > 0.50 && uv.y < 0.62 : uv.x < 0.50 && uv.y < 0.62;
-      const onRump = headOnRight ? uv.x < 0.36 : uv.x > 0.64;
+      const sinYaw = Math.sin(estimatedBodyYaw);
+      const onHead = Math.abs(sinYaw) <= 0.18
+        ? uv.y < 0.54 && uv.x > 0.24 && uv.x < 0.76
+        : sinYaw > 0.18
+          ? uv.x > 0.48 && uv.y < 0.62
+          : uv.x < 0.52 && uv.y < 0.62;
+      const onRump = Math.abs(sinYaw) <= 0.18
+        ? uv.y > 0.64 && (uv.x < 0.36 || uv.x > 0.64)
+        : sinYaw > 0.18
+          ? uv.x < 0.36
+          : uv.x > 0.64;
       activeUntil = performance.now() + 1800;
       if (onHead) return 'nose';
       if (onRump) return 'paw';
       return 'body' as 'nose';
     },
     render(state, dt, cursor) {
-      driver.render(state, dt, cursor);
+      // Pure headless director update (ZERO WebGL overhead!). Keep the director synchronized
+      // with the visible 3D cat so seated idle clips never start while visualPos is still catching up!
+      const effectiveState: PetState = (isMoving && state.state === 'idle' ? 'wander' : state.state) as PetState;
       const now = performance.now();
       const safeDt = dt > 1e-4 ? Math.min(0.12, dt) : 1 / 60;
+      sample = driver.update(safeDt, effectiveState, isMoving);
       lastStateName = state.state;
       targetPos = { x: state.position.x, y: state.position.y };
-      const extraState = state as { heading?: number; turning?: number; voiceOpen?: number };
+      const extraState = state as {
+        heading?: number;
+        turning?: number;
+        voiceOpen?: number;
+        target?: Point | null;
+        pettingContact?: boolean;
+      };
       engineHeading = extraState.heading;
+      engineTurning = Number.isFinite(extraState.turning) ? extraState.turning! : 0;
+      engineTarget = extraState.target && Number.isFinite(extraState.target.x) && Number.isFinite(extraState.target.y)
+        ? { x: extraState.target.x, y: extraState.target.y }
+        : null;
       voiceOpen = Number.isFinite(extraState.voiceOpen) ? extraState.voiceOpen! : 0;
+      isPettingContact = Boolean(extraState.pettingContact);
       activeToySnapshot = state.toy ? { kind: state.toy.kind, position: state.toy.position, held: (state.toy as { held?: boolean }).held } : null;
 
       if (!visualPos) {
@@ -853,7 +1221,19 @@ export function createKittenRenderer(
         applyCanvasTransform(displayPos);
       }
 
-      const baseW = performanceWidth || BASE_WIDTH * zoom;
+      // Smooth dolly-in / dolly-out easing for set-piece performances (angry-claw, kiss-rush, potty).
+      const normalW = kittenCanvasWidthForViewport(viewportW, viewportH, zoom, renderedModel);
+      if (performanceWidth != null) {
+        if (performanceRelease) performanceTargetWidth = normalW;
+        const targetW = performanceTargetWidth ?? normalW;
+        performanceWidth += (targetW - performanceWidth) * (1 - Math.exp(-safeDt / performanceTau));
+        if (performanceRelease && Math.abs(performanceWidth - normalW) < 1.2) {
+          performanceWidth = null;
+          performanceTargetWidth = null;
+          performanceRelease = false;
+        }
+      }
+      const baseW = performanceWidth ?? normalW;
       const sizeChanged = Math.abs(baseW - width) > 0.5;
       width = baseW;
       height = (width * 2) / 3;
@@ -866,23 +1246,31 @@ export function createKittenRenderer(
       const exitR = width * FEATHER_PLAY_EXIT_RATIO;
       featherCloseMode = isFeather && (featherCloseMode ? wandDist <= exitR : wandDist <= enterR);
 
-      // Smoothly orient cat toward active toy when standing still / watching held yarn ball / close to wand.
+      // Smoothly orient cat toward active toy when standing still / watching held yarn ball / laser anywhere / close to wand.
       const toyWatchPt = state.toy && state.toy.kind !== 'pet' ? state.toy.position : null;
       const toyWatchDist = toyWatchPt ? Math.hypot(toyWatchPt.x - visualPos.x, toyWatchPt.y - visualPos.y) : Infinity;
       const watchingToy = Boolean(
         toyWatchPt
         && (
           featherCloseMode
-          || (state.toy?.kind === 'yarn' && ((state.toy as { held?: boolean }).held || toyWatchDist < width * 0.9))
-          || (state.toy?.kind === 'laser' && toyWatchDist < width * 0.85)
+          || state.toy?.kind === 'laser'
+          || (state.toy?.kind === 'yarn' && ((state.toy as { held?: boolean }).held || toyWatchDist < width * 1.35))
         ),
       );
 
-      if (watchingToy && toyWatchPt && toyWatchDist > 8) {
+      const activePlayActionId = driver.playingAction?.id ?? '';
+      const activePottyYaw = activePlayActionId ? POTTY_STAGING_YAW[activePlayActionId] : undefined;
+      if (activePlayActionId && FRONT_STAGING_ACTIONS.has(activePlayActionId) && !isDragged) {
+        // Face squarely toward the viewer during close-up claw-screen / kiss-nuzzle performances!
+        turnHeading = bodyYawToHeading(0);
+      } else if (activePottyYaw !== undefined && !isDragged) {
+        // Turn rump toward viewer during potty-poop / potty-pee, and turn AROUND to face the poop during potty-dig!
+        turnHeading = bodyYawToHeading(activePottyYaw);
+      } else if (watchingToy && toyWatchPt && toyWatchDist > 8) {
         turnHeading = Math.atan2(toyWatchPt.y - visualPos.y, toyWatchPt.x - visualPos.x);
         if (featherCloseMode && !driver.playingAction && now - lastFeatherPlayAt > 2400) {
           lastFeatherPlayAt = now;
-          driver.playAction?.(wandDist < width * 0.28 ? 'hop-catch' : 'stalk-crouch');
+          driver.playAction(wandDist < width * 0.28 ? 'hop-catch' : 'stalk-crouch');
         }
       } else if (state.state === 'idle' && Number.isFinite(extraState.turning) && Math.abs(extraState.turning!) > 0.05 && Number.isFinite(engineHeading)) {
         turnHeading = engineHeading;
@@ -896,21 +1284,44 @@ export function createKittenRenderer(
       lastEnginePos = { ...targetPos };
 
       isDragged = state.state === 'dragged';
-      const activeStrike = Boolean(driver.playingAction && STRIKE_ACTIONS.has(driver.playingAction.id));
-      const inTravelState = state.state === 'wander' || state.state === 'ai_directed' || state.state === 'play_toy';
+      isSleepingState = state.state === 'sleep';
+      const activePlayId = driver.playingAction?.id ?? '';
+      const activePinned = Boolean(activePlayId && GROUNDED_PIN_ACTIONS.has(activePlayId));
+      const activeLying = isSleepingState || Boolean(activePlayId && LYING_ACTIONS.has(activePlayId)) || estimatedLyingBlend > 0.04;
+      const inTravelState = !activePinned && !activeLying && (state.state === 'wander' || state.state === 'ai_directed' || state.state === 'play_toy');
       const movingState =
-        !activeStrike
+        !activePinned
+        && !activeLying
         && !featherCloseMode
         && inTravelState;
 
-      // Stay standing calmly on all four paws during mid-walk observation pauses (naturalWander)
-      // and for a calm 650ms settle beat after arriving, so the cat NEVER sits down only to pop right back up!
+      // Stay standing calmly on all four paws during mid-walk observation pauses,
+      // and when arriving at idle, turn smoothly toward the front 3/4 view WHILE still standing
+      // BEFORE lowering into a sit — eliminating mid-sit twisting and wobbling!
       if (inTravelState && !featherCloseMode) {
-        sitGraceUntil = now + 650;
-      } else if (state.state === 'sleep' || state.state === 'dragged') {
+        sitGraceUntil = now + 520;
+      } else if (activeLying || isDragged) {
         sitGraceUntil = 0;
       }
-      stayStanding = !isDragged && !featherCloseMode && (inTravelState || now < sitGraceUntil);
+      const idleSettleSide = Math.abs(estimatedBodyYaw) > 0.08 && Math.abs(estimatedBodyYaw) < Math.PI - 0.08
+        ? (estimatedBodyYaw < 0 ? -1 : 1)
+        : idleFacingSide;
+      const idleFrontYaw = idleSettleSide * 0.38;
+      const needsPreSitTurn = !isDragged
+        && manualYaw === null
+        && !activePinned
+        && !activeLying
+        && !featherCloseMode
+        && !inTravelState
+        && !isMoving
+        && !watchingToy
+        && playerStance > 0.55
+        && walkAmount <= 0.04
+        && Math.abs(shortestTurnDelta(estimatedBodyYaw, idleFrontYaw)) > 0.26;
+      if (needsPreSitTurn && !Number.isFinite(turnHeading)) {
+        turnHeading = bodyYawToHeading(idleFrontYaw);
+      }
+      stayStanding = !isDragged && !activeLying && !featherCloseMode && (inTravelState || now < sitGraceUntil || needsPreSitTurn);
 
       const switchingNow = model !== renderedModel || loadingShown;
       if (isDragged) {
@@ -920,13 +1331,14 @@ export function createKittenRenderer(
         movingLatchUntil = 0;
         smoothSpeed = 0;
         isMoving = false;
-      } else if (switchingNow) {
-        // Freeze the cat completely in place while switching 3D models so it never drifts under the morph loader!
+      } else if (switchingNow || activePinned || activeLying) {
+        // Hard-lock cat completely in place while switching 3D models OR lying/crouching/sleeping/squatting!
+        // Never allow residual gapDist (`finishingWalk`) to drag a lying or crouched cat across the desktop!
         movingLatchUntil = 0;
         smoothSpeed = 0;
         isMoving = false;
-        stayStanding = false;
         walkAmount = 0;
+        if (switchingNow || activeLying) stayStanding = false;
       } else {
         const gapDist = Math.hypot(targetPos.x - visualPos.x, targetPos.y - visualPos.y);
         if (gapDist > 420 && !movingState) {
@@ -939,83 +1351,140 @@ export function createKittenRenderer(
         const instSpeed = engineMoved < 240 ? engineMoved / safeDt : 0;
         smoothSpeed += (instSpeed - smoothSpeed) * (1 - Math.exp(-safeDt / 0.09));
 
-        if (movingState && (engineMoved > 0.02 || gapDist > 2.0)) {
+        const goalDist = engineTarget ? Math.hypot(engineTarget.x - visualPos.x, engineTarget.y - visualPos.y) : 0;
+        if (movingState && (engineMoved > 0.02 || gapDist > 2.0 || goalDist > 8)) {
           movingLatchUntil = now + 180;
         }
         // Finish any walk gap cleanly without abandoning mid-stand!
-        const finishingWalk = !activeStrike && !featherCloseMode && gapDist > 2.2;
-        isMoving = !activeStrike && (now < movingLatchUntil || finishingWalk);
+        const wasMoving = isMoving;
+        const finishingWalk = !activePinned && !activeLying && !featherCloseMode && gapDist > 2.2;
+        isMoving = !activePinned && !activeLying && (now < movingLatchUntil || finishingWalk);
 
-        if (isMoving && playerStance < 0.45 && gapDist > 4) {
-          const desired = Math.atan2(targetPos.y - visualPos.y, targetPos.x - visualPos.x);
+        // On a fresh walk start after idle/sleep, immediately align screenHeading to the true
+        // destination (`engineTarget`) instead of dragging a stale pre-idle heading (prevents
+        // spinning 180 deg backward and whipping back!).
+        if (!wasMoving && isMoving) {
+          manualYaw = null;
+          elevation = baseElevation;
+          screenHeading = resolveTravelHeading({
+            visualPos,
+            targetPos,
+            engineTarget,
+            engineHeading,
+            engineTurning,
+            currentHeading: screenHeading,
+            justStartedMoving: true,
+          });
+          headingTurnRate = 0;
+        } else if (isMoving && playerStance < 0.45) {
+          const desired = resolveTravelHeading({
+            visualPos,
+            targetPos,
+            engineTarget,
+            engineHeading,
+            engineTurning,
+            currentHeading: screenHeading,
+            justStartedMoving: false,
+          });
           screenHeading = wrapAngle(screenHeading + wrapAngle(desired - screenHeading) * (1 - Math.exp(-safeDt / 0.12)));
         }
       }
 
-      // Smooth walk intent gate (zero delay when a strike action fires!).
+      // Smooth walk intent gate (instant zero when pinned/lying/striking!).
       const targetWalk = isMoving ? 1 : 0;
-      const walkTau = activeStrike ? 0.04 : (targetWalk > walkAmount ? 0.09 : 0.14);
+      const walkTau = (activePinned || activeLying) ? 0.02 : (targetWalk > walkAmount ? 0.07 : 0.12);
       walkAmount += (targetWalk - walkAmount) * (1 - Math.exp(-safeDt / walkTau));
       if (walkAmount < 0.005 && targetWalk === 0) walkAmount = 0;
 
-      // Advance locomotion, stance, heading & odometer at full 60/120Hz rAF for butter-smooth glide!
-      stepKinematics(safeDt);
-      if (visualPos && (isMoving || sizeChanged || Math.abs(lastStepDx) > 1e-5 || Math.abs(lastStepDy) > 1e-5)) {
-        applyCanvasTransform(visualPos);
+      if (sizeChanged && (displayPos ?? visualPos)) {
+        applyCanvasTransform((displayPos ?? visualPos)!);
       }
 
-      if (disposed || pending || failed || document.hidden) return;
+      if (disposed || pending || document.hidden) return;
+      if (retryAfter > 0 && now < retryAfter) return;
 
-      // Gaze target: track active toy smoothly even when outside the cat's canvas, or track cursor when nearby!
+      // Gaze & petting target: track active toy smoothly, or track cursor when seated OR standing/strolling nearby.
       let p = away;
       lastCursorInsideCanvas = Boolean(cursor && inside(local(cursor)));
+      const cursorOnCat = Boolean(cursor && lastCursorInsideCanvas && hit(cursor));
       if (toyWatchPt && !isDragged && !isMoving) {
         const uv = local(toyWatchPt);
-        // Clamp to edges so pet.js turns head/eyes smoothly toward the toy without false skin-petting contact.
         p = {
           x: Math.max(0.05, Math.min(0.95, uv.x)),
           y: Math.max(0.14, Math.min(0.86, uv.y)),
         };
-      } else if (cursor && !isDragged && lastCursorInsideCanvas) {
+      } else if (cursor && !isDragged && !isMoving && playerStance < 0.25 && lastCursorInsideCanvas) {
         p = local(cursor);
+      } else if (cursor && !isDragged && lastRunIntent < 0.25) {
+        // Gentle edge-clamped look-at while standing or strolling slowly so the cat notices you!
+        const uv = local(cursor);
+        if (uv.x > -0.8 && uv.x < 1.8 && uv.y > -0.6 && uv.y < 1.6) {
+          p = {
+            x: Math.max(0.04, Math.min(0.96, uv.x)),
+            y: Math.max(0.12, Math.min(0.84, uv.y)),
+          };
+        }
       }
 
+      const actNow = driver.playingAction?.id ?? null;
+      const calmRestAct = actNow === 'loaf' || actNow === 'curled-sleep' || actNow === 'side-nap' || actNow === 'purr-settle' || actNow === 'slow-blink';
+      const activePlayClip = Boolean(actNow) && !calmRestAct;
       const fastMotion =
         walkAmount > 0.02
+        || orbitDragging
         || Math.abs(estimatedYawVel) > 0.08
         || (playerStance > 0.008 && playerStance < 0.992)
         || Math.abs(playerStanceVel) > 0.015
         || isDragged
-        || switchingNow;
-      const actNow = driver.playingAction?.id ?? null;
-      const calmRestAct = actNow === 'loaf' || actNow === 'curled-sleep' || actNow === 'side-nap' || actNow === 'purr-settle' || actNow === 'slow-blink';
+        || isPettingContact
+        || cursorOnCat
+        || switchingNow
+        || activePlayClip;
       const mediumMotion =
         watchingToy
         || voiceOpen > 0.01
-        || lastCursorInsideCanvas
-        || (Boolean(actNow) && !calmRestAct);
+        || lastCursorInsideCanvas;
 
       if (fastMotion) activeUntil = now + 900;
 
-      // Smart adaptive WebGPU frame interval (screen translation still glides at native 120Hz CSS rAF!):
-      //   - fast motion / walk / turn / transition: ~35 FPS (28ms)
-      //   - cursor hover / toy watch / active clip: ~22 FPS (46ms)
-      //   - calm sitting / loaf / sleep / idle:     ~9 FPS  (112ms) -> cuts idle Chrome GPU/CPU drastically!
+      // Smart adaptive WebGPU frame interval locked 1:1 with visualPos kinematics:
+      //   - fast motion / walk / turn / active petting: ~35-40 FPS cap (22ms) -> avoids skipping vblanks on 28ms frames!
+      //   - cursor nearby / toy watch / active clip:    ~20 FPS (50ms)
+      //   - calm sitting / loaf / sleep / idle:         ~8 FPS  (120ms)
       const minFrameMs = fastMotion || now < activeUntil
-        ? 28
+        ? 22
         : mediumMotion
-          ? 46
-          : 112;
+          ? 50
+          : 120;
       const elapsed = now - last;
       if (elapsed < minFrameMs) return;
       last = now;
+
+      // Advance kinematics in exact lockstep with the frame we are about to render & paint!
+      // Eliminates CSS-ahead-of-bitmap skating completely at every framerate, while allowing up
+      // to 0.18s per step so a brief system busy spell never leaves visualPos trailing far behind.
+      const kinDt = lastKinematicsAt > 0
+        ? Math.max(0.006, Math.min(0.18, (now - lastKinematicsAt) / 1000))
+        : safeDt;
+      lastKinematicsAt = now;
+      stepKinematics(kinDt);
+
       if (inside(p)) napUntil = 0;
       const nap = !watchingToy && (now < napUntil || (state.state === 'sleep' && !inside(p)));
-      void draw(inside(p) ? p : away, Math.min(0.12, elapsed / 1000), nap).catch((error) => {
+      void draw(inside(p) ? p : away, kinDt, nap).catch((error) => {
         if (!disposed) {
-          failed = true;
+          consecutiveFailures += 1;
+          const backoffMs = Math.min(30000, 2500 * Math.pow(2, Math.min(4, consecutiveFailures - 1)));
+          retryAfter = performance.now() + backoffMs;
           setLoadingVisual(false, model);
-          onFailure(error);
+          if (native) {
+            void invoke('debug_log', {
+              message: `[kitten] frame error #${consecutiveFailures} (retry in ${Math.round(backoffMs / 1000)}s): ${error instanceof Error ? error.message : String(error)}`,
+            }).catch(() => {});
+          }
+          if (consecutiveFailures === 1 || consecutiveFailures === 3) {
+            onFailure(error);
+          }
         }
       });
     },
@@ -1024,21 +1493,45 @@ export function createKittenRenderer(
       if (!hit(p)) return null;
       const uv = local(p);
       const headOnRight = Math.sin(estimatedBodyYaw) > 0.15;
-      const headSide = headOnRight ? uv.x > 0.42 : uv.x < 0.58;
-      if (exposed && !headSide) return 'belly';
-      return headSide ? 'head' : 'body';
+      const headHoriz = headOnRight ? uv.x > 0.44 : uv.x < 0.56;
+      const onHead = headHoriz && uv.y < 0.58;
+      if (exposed && !onHead) return 'belly';
+      return onHead ? 'head' : 'body';
     },
+    visualPosition: () => (displayPos ? { ...displayPos } : visualPos ? { ...visualPos } : null),
     headScreenPoint: () => {
       const dirX = Math.sin(estimatedBodyYaw) * 0.14;
-      return { x: left + width * (0.5 + dirX), y: top + height * 0.34 };
+      const headY = Math.max(0.14, renderedAnchorY - (playerStance > 0.5 ? 0.50 : 0.52));
+      return { x: left + width * (0.5 + dirX), y: top + height * headY };
     },
-    rumpScreenPoint: () => {
-      const dirX = -Math.sin(estimatedBodyYaw) * 0.16;
-      return { x: left + width * (0.5 + dirX), y: top + height * 0.62 };
+    rumpScreenPoint: (onGround = false) => {
+      // Exact 3D perspective projection of the cat's actual rump under the tail root (or the floor directly beneath it)
+      // at the live world-space `estimatedBodyYaw`, squat height, and studio camera!
+      // Note: lingxi's lumbar shortening in play.js pulls its rump slightly closer to rotPivot (-0.21 vs -0.34).
+      const actId = driver.playingAction?.id ?? '';
+      const rumpZ = renderedModel === 'lingxi' ? -0.22 : -0.34;
+      const rumpY = onGround
+        ? 0.01
+        : (actId === 'potty-poop' || actId === 'potty-squat')
+          ? 0.14
+          : actId === 'potty-pee'
+            ? 0.18
+            : 0.36;
+      const wx = Math.sin(estimatedBodyYaw) * rumpZ;
+      const wz = Math.cos(estimatedBodyYaw) * rumpZ;
+      const proj = projectKittenPoint(wx, rumpY, wz, estimatedTargetY, estimatedTargetZ, estimatedCamPitch, estimatedCamDist);
+      return {
+        x: left + width * Math.max(0.08, Math.min(0.92, proj.canvasX)),
+        y: top + height * Math.max(0.18, Math.min(0.96, proj.canvasY)),
+      };
     },
-    screenExtent: () => ({ above: height * 0.68, below: height * 0.10, halfWidth: width * 0.36 }),
+    screenExtent: () => ({
+      above: height * Math.max(0.58, renderedAnchorY - 0.08),
+      below: height * Math.max(0.24, 1 - renderedAnchorY + 0.02),
+      halfWidth: width * 0.36,
+    }),
     describeCapabilities: () => ({
-      ...(driver.describeCapabilities?.() as object),
+      ...driver.describeCapabilities(),
       frames,
       contact,
       model,

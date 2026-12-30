@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>human capture</title>
+<style>html,body{margin:0;background:#5f37a0;overflow:hidden}#stage{width:1180px;height:706px;position:relative}</style>
+</head><body>
+<div id="stage"></div>
+<script type="module">
+import { HumanPreview } from '/src/human-preview.ts';
+import { HUMAN_MODELS } from '/src/data/human-catalogue.ts';
+import { HOSIERY_PATTERN_NAMES, HOSIERY_DESIGN_NAMES, denierForDensity, glossPctForGloss, presetForModel } from '/src/data/hosiery-presets.ts';
+const mood = new URLSearchParams(location.search).get('mood') || 'daylight';
+const human = HUMAN_MODELS.find((h) => h.id === 'keqing');
+const preset = presetForModel('keqing');
+const derived = {
+  knitPattern: HOSIERY_PATTERN_NAMES[preset.pattern],
+  cuffDesign: HOSIERY_DESIGN_NAMES[preset.design],
+  hosieryDenier: String(denierForDensity(preset.density)),
+  hosieryGloss: String(glossPctForGloss(preset.gloss)),
+  hosieryPreset: preset.id,
+};
+const looks = { tears: '[]', cuffHeights: '' };
+for (const group of human.looks) {
+  looks[group.id] = group.category === 'hosiery' && derived[group.id] != null ? derived[group.id] : group.defaultOption;
+}
+looks.lighting = mood;
+looks.raindrops = 'off';
+const stage = document.getElementById('stage');
+const preview = new HumanPreview(stage, {
+  interactive: false,
+  sway: false,
+  gaze: false,
+  initialFocus: 'full',
+  onStatus(status) { stage.dataset.previewStatus = status; },
+});
+window.__preview = preview;
+window.__looks = looks;
+const yawParam = Number(new URLSearchParams(location.search).get('yaw') || '0');
+window.__applyYaw = () => { preview.yaw = yawParam; preview.targetYaw = yawParam; };
+preview.show('keqing', looks);
+</script>
+</body></html>

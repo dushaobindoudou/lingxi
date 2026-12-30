@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "lingxi": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "lingxi-mcp@1.2.2"],
+      "runtime": {
+        "type": "node",
+        "version": "22"
+      },
+      "npmRegistries": ["https://registry.npmmirror.com", "https://registry.npmjs.org"],
+      "timeout": 30000,
+      "staticEnv": {
+        "LINGXI_AUTOINSTALL": "0",
+        "LINGXI_MCP_LOG": "0",
+        "LINGXI_AGENT": "workbuddy",
+        "LINGXI_AGENT_NAME": "WorkBuddy",
+        "LINGXI_AGENT_BADGE": "🐧",
+        "LINGXI_AGENT_COLOR": "#0AC89F"
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PACK: &str = "kitten-v2";
 const INDEX: &str = include_str!("kitten-pack.json");
+const INDEX_LEGACY: &str = include_str!("kitten-pack-legacy.json");
 const PLAYER: &str = include_str!("kitten-player.js");
 
 // In-memory cache of SHA-256 verified pack files so switching models never
@@ -28,6 +29,7 @@ fn normalize_model(raw: Option<&str>) -> &'static str {
         Some("a") => "a",
         Some("b") => "b",
         Some("c") => "c",
+        Some("e") => "e",
         _ => "lingxi",
     }
 }
@@ -36,9 +38,11 @@ fn needed_for_model(name: &str, model: &str) -> bool {
     if name.starts_with("assets/") {
         model == "a"
     } else if name.starts_with("catb/assets/") {
-        model != "a"
+        model == "b" || model == "c" || model == "lingxi"
     } else if name.starts_with("catc/assets/") {
         model == "c"
+    } else if name.starts_with("cate/assets/") {
+        model == "e"
     } else {
         true
     }
@@ -58,6 +62,11 @@ fn root(app: &tauri::AppHandle) -> Option<PathBuf> {
     bundled.join("index.html").is_file().then_some(bundled)
 }
 
+pub fn has_model_e(app: &tauri::AppHandle) -> bool {
+    root(app).is_some_and(|dir| dir.join("cate/assets/cat.bin").is_file()
+        && matches!(pick_manifest(&dir, "e"), Ok(("v2", _))))
+}
+
 pub fn availability(app: &tauri::AppHandle) -> &'static str {
     let Some(dir) = root(app) else {
         return "missing-pack";
@@ -71,8 +80,30 @@ pub fn availability(app: &tauri::AppHandle) -> &'static str {
     }
 }
 
-fn load_verified_file(dir: &Path, name: &str, hash: &str) -> Result<Vec<u8>, String> {
-    let cache_key = format!("{}::{name}", dir.display());
+fn pick_manifest(dir: &Path, model: &str) -> Result<(&'static str, BTreeMap<String, String>), String> {
+    let current: BTreeMap<String, String> =
+        serde_json::from_str(INDEX).map_err(|e| e.to_string())?;
+    let probe = "catb/assets/cat.json";
+    if let (Some(expected), Ok(bytes)) = (current.get(probe), fs::read(dir.join(probe))) {
+        if format!("{:x}", Sha256::digest(&bytes)) == *expected {
+            return Ok(("v2", current));
+        }
+    }
+    if model == "e" {
+        return Err("模型 E 需要升级后的奶猫资源包".into());
+    }
+    let legacy: BTreeMap<String, String> =
+        serde_json::from_str(INDEX_LEGACY).map_err(|e| e.to_string())?;
+    if let (Some(expected), Ok(bytes)) = (legacy.get(probe), fs::read(dir.join(probe))) {
+        if format!("{:x}", Sha256::digest(&bytes)) == *expected {
+            return Ok(("legacy", legacy));
+        }
+    }
+    Ok(("v2", current))
+}
+
+fn load_verified_file(dir: &Path, tag: &str, name: &str, hash: &str) -> Result<Vec<u8>, String> {
+    let cache_key = format!("{}::{tag}::{name}", dir.display());
     let cache = VERIFIED_PACK_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(guard) = cache.lock() {
         if let Some(bytes) = guard.get(&cache_key) {
@@ -94,8 +125,7 @@ fn load_model_files(
     model: &str,
     shared: &Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
 ) -> Result<(), String> {
-    let manifest: BTreeMap<String, String> =
-        serde_json::from_str(INDEX).map_err(|e| e.to_string())?;
+    let (tag, manifest) = pick_manifest(dir, model)?;
     let mut additions = BTreeMap::new();
     let existing_keys: Vec<String> = shared
         .lock()
@@ -110,11 +140,9 @@ fn load_model_files(
         if existing_keys.iter().any(|k| k == &name) {
             continue;
         }
-        let mut data = load_verified_file(dir, &name, &hash)?;
+        let mut data = load_verified_file(dir, tag, &name, &hash)?;
         if name == "index.html" {
-            data.extend_from_slice(
-                br#"<script type="module" src="./lingxi-player.js"></script>"#,
-            );
+            data.extend_from_slice(br#"<script type="module" src="./lingxi-player.js"></script>"#);
         }
         additions.insert(name, data);
     }
@@ -144,7 +172,9 @@ struct Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.server.unblock();
+        for _ in 0..4 {
+            self.server.unblock();
+        }
         if let Some(r) = self.pending.take() {
             let _ = r.respond(Response::empty(410));
         }
@@ -155,6 +185,10 @@ impl Drop for Session {
 }
 impl Session {
     fn start(dir: PathBuf, model: &str) -> Result<Self, String> {
+        // Cold shader compilation for two cats at once can stall WebGPU.
+        // Serialize only startup. Each window then owns an independent frame queue.
+        static COLD_START: Mutex<()> = Mutex::new(());
+        let _boot = COLD_START.lock().map_err(|_| "奶猫启动失败".to_string())?;
         let model = normalize_model(Some(model));
         let files = Arc::new(Mutex::new(BTreeMap::new()));
         load_model_files(&dir, model, &files)?;
@@ -259,7 +293,7 @@ impl Session {
                 }
             });
         }
-        Ok(Self {
+        let mut session = Self {
             model: model.to_string(),
             dir,
             files,
@@ -269,7 +303,13 @@ impl Session {
             requests,
             pending: None,
             last: Instant::now(),
-        })
+        };
+        let handshake = session.next(90)?;
+        if handshake.body_length().unwrap_or(0) > 0 {
+            return Err("Chrome 无法初始化 WebGPU 奶猫".into());
+        }
+        session.pending = Some(handshake);
+        Ok(session)
     }
     fn switch_model(&mut self, next_model: &str) -> Result<(), String> {
         let next_model = normalize_model(Some(next_model));
@@ -313,17 +353,10 @@ impl Session {
         }
     }
     fn frame(&mut self, input: String) -> Result<Vec<u8>, String> {
-        let first = self.pending.is_none();
-        let req = match self.pending.take() {
-            Some(req) => req,
-            None => self.next(90)?,
-        };
-        if first && req.body_length().unwrap_or(0) > 0 {
-            return Err("Chrome 无法初始化 WebGPU 奶猫".into());
-        }
+        let req = self.pending.take().ok_or("奶猫渲染队列已关闭")?;
         req.respond(Response::from_string(input))
             .map_err(|e| e.to_string())?;
-        let mut response = self.next(if first { 30 } else { 10 })?;
+        let mut response = self.next(30)?;
         let mut data = Vec::new();
         response
             .as_reader()
@@ -343,18 +376,32 @@ impl Session {
         Ok(data)
     }
 }
+type Slot = Arc<Mutex<Option<Session>>>;
 #[derive(Default)]
-pub struct Runtime(Arc<Mutex<Option<Session>>>);
+pub struct Runtime {
+    desktop: Slot,
+    preview: Slot,
+}
 impl Runtime {
     pub fn close(&self) {
-        if let Ok(mut state) = self.0.lock() {
-            state.take();
+        for slot in [&self.desktop, &self.preview] {
+            if let Ok(mut state) = slot.lock() {
+                state.take();
+            }
         }
     }
 }
 #[tauri::command]
-pub async fn stop_kitten(state: tauri::State<'_, Runtime>) -> Result<(), String> {
-    let session = state.0.clone();
+pub async fn stop_kitten(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Runtime>,
+) -> Result<(), String> {
+    let session = if window.label() == "management" {
+        &state.preview
+    } else {
+        &state.desktop
+    }
+    .clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Ok(mut slot) = session.lock() {
             slot.take();
@@ -365,13 +412,20 @@ pub async fn stop_kitten(state: tauri::State<'_, Runtime>) -> Result<(), String>
 }
 #[tauri::command]
 pub async fn kitten_frame(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, Runtime>,
     input: serde_json::Value,
 ) -> Result<tauri::ipc::Response, String> {
     let dir = root(&app).ok_or("未安装奶猫模型包")?;
     let wanted_model = normalize_model(input.get("model").and_then(|v| v.as_str()));
-    let current = state.0.clone();
+    let preview = window.label() == "management";
+    let current = if preview {
+        &state.preview
+    } else {
+        &state.desktop
+    }
+    .clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = current.lock().map_err(|_| "渲染服务不可用".to_string())?;
         let mut need_start = slot.is_none();
@@ -403,7 +457,7 @@ pub async fn kitten_frame(
                 if s.child.id() != pid {
                     break;
                 }
-                if s.last.elapsed() > Duration::from_secs(120) {
+                if s.last.elapsed() > Duration::from_secs(if preview { 15 } else { 120 }) {
                     guard.take();
                     break;
                 }
@@ -428,37 +482,59 @@ mod tests {
         assert_eq!(normalize_model(Some("a")), "a");
         assert_eq!(normalize_model(Some("b")), "b");
         assert_eq!(normalize_model(Some("c")), "c");
+        assert_eq!(normalize_model(Some("e")), "e");
         assert_eq!(normalize_model(Some("unknown")), "lingxi");
         assert!(needed_for_model("assets/cat.bin", "a"));
         assert!(!needed_for_model("assets/cat.bin", "lingxi"));
+        assert!(!needed_for_model("assets/cat.bin", "e"));
         assert!(needed_for_model("catb/assets/cat.bin", "lingxi"));
         assert!(needed_for_model("catb/assets/cat.bin", "b"));
         assert!(needed_for_model("catb/assets/cat.bin", "c"));
         assert!(!needed_for_model("catb/assets/cat.bin", "a"));
+        assert!(!needed_for_model("catb/assets/cat.bin", "e"));
         assert!(needed_for_model("catc/assets/color.avif", "c"));
         assert!(!needed_for_model("catc/assets/color.avif", "b"));
+        assert!(needed_for_model("cate/assets/cat.bin", "e"));
+        assert!(!needed_for_model("cate/assets/cat.bin", "c"));
         assert!(needed_for_model("breeds.json", "a"));
+    }
+    #[test]
+    fn legacy_manifest_parses_and_blocks_model_e() {
+        let legacy: BTreeMap<String, String> =
+            serde_json::from_str(INDEX_LEGACY).expect("legacy manifest parses");
+        assert!(legacy.contains_key("catb/assets/cat.json"));
+        assert!(!legacy.contains_key("cate/assets/cat.json"));
+        let err = pick_manifest(Path::new("/nonexistent-kitten-pack"), "e").unwrap_err();
+        assert!(err.contains("模型 E"));
     }
     #[test]
     #[ignore = "requires local pack and Chrome with WebGPU"]
     fn render_local_kitten() {
         let path = std::env::var("LINGXI_WARDROBE").unwrap();
-        let mut session = Session::start(path.into(), "lingxi").unwrap();
+        let mut desktop = Session::start(path.clone().into(), "lingxi").unwrap();
+        let mut preview = Session::start(path.into(), "lingxi").unwrap();
         for i in 0..3 {
-            let frame = session
-                .frame(
-                    serde_json::json!({
-                        "x": -1,
-                        "y": -1,
-                        "dt": 0.08,
-                        "model": "lingxi",
-                        "coat": "lingxi",
-                        "offsets": {"pose.sit": i as f32 * 0.5}
-                    })
-                    .to_string(),
-                )
-                .unwrap();
-            assert!(frame.starts_with(b"\x89PNG\r\n\x1a\n"));
+            for (session, is_preview, width) in
+                [(&mut desktop, false, 576), (&mut preview, true, 1296)]
+            {
+                let frame = session
+                    .frame(
+                        serde_json::json!({
+                            "x": 0.5, "y": 0.44, "dt": 0.08, "model": "lingxi", "coat": "lingxi",
+                            "preview": is_preview, "renderW": width, "renderH": width * 2 / 3,
+                            "walk": if is_preview { 0 } else { i }
+                        })
+                        .to_string(),
+                    )
+                    .unwrap();
+                let actual_width = if frame.starts_with(b"RIFF") {
+                    assert_eq!(&frame[12..16], b"VP8X");
+                    u32::from_le_bytes([frame[24], frame[25], frame[26], 0]) + 1
+                } else {
+                    u32::from_be_bytes(frame[16..20].try_into().unwrap())
+                };
+                assert_eq!(actual_width, width);
+            }
         }
     }
 }

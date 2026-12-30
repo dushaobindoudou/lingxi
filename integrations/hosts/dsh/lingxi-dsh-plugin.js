@@ -491,6 +491,29 @@ function buildTools(ctx) {
       },
     }),
     tool({
+      name: 'lingxi_reminders',
+      description: '列出当前全部待触发提醒与健康计划项（含 id、时间、内容、重复周期和来源）。规划或调整健康提醒前先调用，避免重复。',
+      parameters: { type: 'object', properties: {}, additionalProperties: true },
+      execute: async function () {
+        return callBridge(ctx, 'GET', '/reminders');
+      },
+    }),
+    tool({
+      name: 'lingxi_cancel_reminder',
+      description: '按 id 取消并移除一条提醒，用于调整个性化健康计划或删除重复提醒。',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string', description: 'lingxi_reminders 返回的 id' } },
+        required: ['id'],
+        additionalProperties: true,
+      },
+      execute: async function (args) {
+        return withIdentity(ctx, function () {
+          return callBridge(ctx, 'DELETE', '/reminders/' + encodeURIComponent(String(args.id || '')));
+        });
+      },
+    }),
+    tool({
       name: 'lingxi_look',
       description:
         '改视角或主题。这是用户的偏好，只有用户明确要求时才调。不要用它给自己做标记；身份用 lingxi_register 的徽标。',

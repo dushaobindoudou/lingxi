@@ -20,6 +20,9 @@ LINGXI_AGENT=cursor LINGXI_TASK_ID=fix-login lingxi task running test focused "�
 LINGXI_AGENT=cursor LINGXI_TASK_ID=fix-login lingxi task completed test proud "登录测试已修复；18 项用例通过，可以继续发布"
 ```
 
+重点时刻可以带一个动作：CLI 在命令末尾加 `--action <动作 id>`，MCP 用 `lingxi_task` 的 `action`
+（都先查 `lingxi caps` / `lingxi_capabilities`）；一次任务最多一次。
+
 ## 二、hooks 已经自动报了什么
 
 用户级 hooks（`~/.cursor/hooks.json`）自动报告以下事件，不经过你：

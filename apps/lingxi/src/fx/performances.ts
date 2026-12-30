@@ -39,6 +39,8 @@ export interface PerformanceContext {
   dub?: { say(text: string): void; sound(name: SoundName, durationMs?: number): void };
   /** The camera preset to go back to when the performance ends. */
   restoreCamera(): void;
+  /** Optional structured telemetry logger (writes performance beat & anchor diagnostics to motion-diag.jsonl). */
+  log?(entry: Record<string, unknown>): void;
   now(): number;
 }
 
@@ -89,12 +91,14 @@ export interface PerformanceDef {
  * steering and spine flex now make worth watching.
  */
 let approachFromLeft = Math.random() < 0.5;
+let lastPoopGround: { x: number; y: number } | null = null;
 function approachMark(context: PerformanceContext) {
   approachFromLeft = !approachFromLeft;
   const { width, height } = context.viewport();
+  // Close enough for a crisp 1.4-1.6s real 3D sprint into stageMark while still delivering strong diagonal parallax.
   return {
-    x: approachFromLeft ? width * 0.2 : width * 0.8,
-    y: height * 0.13,
+    x: approachFromLeft ? width * 0.24 : width * 0.76,
+    y: height * 0.20,
   };
 }
 
@@ -154,7 +158,34 @@ function pottySize(context: PerformanceContext) {
 
 function stageMark(context: PerformanceContext) {
   const { width, height } = context.viewport();
-  return { x: width * 0.5, y: height * 0.9 };
+  return { x: width * 0.5, y: height * 0.86 };
+}
+
+/** Dynamic head/chest anchor for close-up overlay FX (claw slashes, kiss hearts) matching 3D kitten scale. */
+function closeUpFaceAnchor(context: PerformanceContext) {
+  const head = context.renderer.headScreenPoint?.();
+  if (head && Number.isFinite(head.x) && Number.isFinite(head.y)) return head;
+  const at = context.petPosition();
+  const ext = context.renderer.screenExtent?.();
+  return { x: at.x, y: at.y - (ext ? ext.above * 0.72 : 150) };
+}
+
+function logPerfBeat(context: PerformanceContext, id: string, beatMs: number, extra: Record<string, unknown> = {}) {
+  const vis = context.petPosition();
+  const eng = context.engine.position;
+  const head = context.renderer.headScreenPoint?.();
+  context.log?.({
+    kind: 'perf',
+    ts: Math.round(Date.now()),
+    id,
+    beatMs,
+    engPos: [Math.round(eng.x), Math.round(eng.y)],
+    visPos: [Math.round(vis.x), Math.round(vis.y)],
+    gap: Number(Math.hypot(eng.x - vis.x, eng.y - vis.y).toFixed(1)),
+    head: head ? [Math.round(head.x), Math.round(head.y)] : null,
+    act: context.renderer.playingAction?.id ?? null,
+    ...extra,
+  });
 }
 
 export const PERFORMANCES: PerformanceDef[] = [
@@ -226,10 +257,13 @@ export const PERFORMANCES: PerformanceDef[] = [
         atMs: 5300,
         run(context) {
           const at = context.petPosition();
+          const face = closeUpFaceAnchor(context);
+          const span = Math.max(48, Math.min(110, (context.renderer.screenExtent?.().halfWidth ?? 80) * 0.52));
           context.fx.impactFrame({ durationMs: 80 });
-          context.fx.clawSlash(at.x - 60, at.y - 170, { scale: 1.35, rotation: -0.24 });
-          context.fx.speedLines(at.x, at.y, { durationMs: 420, intensity: 0.5, track: true });
+          context.fx.clawSlash(face.x - span, face.y + 18, { scale: 1.28, rotation: -0.24 });
+          context.fx.speedLines(face.x, face.y, { durationMs: 420, intensity: 0.5, track: true });
           context.fx.shake(18, 340);
+          logPerfBeat(context, 'angry-claw', 5300, { impact: 1, slashAt: [Math.round(face.x - span), Math.round(face.y + 18)], feet: [Math.round(at.x), Math.round(at.y)] });
         },
       },
       {
@@ -237,12 +271,14 @@ export const PERFORMANCES: PerformanceDef[] = [
         // softer than the first reads as the scene losing energy.
         atMs: 6600,
         run(context) {
-          const at = context.petPosition();
+          const face = closeUpFaceAnchor(context);
+          const span = Math.max(54, Math.min(120, (context.renderer.screenExtent?.().halfWidth ?? 80) * 0.58));
           context.fx.impactFrame({ durationMs: 110, color: '#fff2f5' });
-          context.fx.clawSlash(at.x + 70, at.y - 140, { scale: 1.5, rotation: 0.28 });
-          context.fx.speedLines(at.x, at.y, { durationMs: 520, intensity: 0.8, track: true });
+          context.fx.clawSlash(face.x + span, face.y + 34, { scale: 1.44, rotation: 0.28 });
+          context.fx.speedLines(face.x, face.y, { durationMs: 520, intensity: 0.8, track: true });
           context.fx.shake(26, 440);
           context.fx.tilt(-3, 500);
+          logPerfBeat(context, 'angry-claw', 6600, { impact: 2, slashAt: [Math.round(face.x + span), Math.round(face.y + 34)] });
         },
       },
       {
@@ -331,18 +367,20 @@ export const PERFORMANCES: PerformanceDef[] = [
         // THE KISS - 1.7s into kiss-nuzzle, exactly where the clip shuts its eyes.
         atMs: 5750,
         run(context) {
-          const at = context.petPosition();
+          const face = closeUpFaceAnchor(context);
           context.fx.impactFrame({ durationMs: 150, color: '#ffe3ee' });
-          context.fx.hearts(at.x, at.y - 150, 14);
+          context.fx.hearts(face.x, face.y - 14, 15);
           context.fx.shake(7, 260); // a bump, not a blow
+          logPerfBeat(context, 'kiss-rush', 5750, { kissAt: [Math.round(face.x), Math.round(face.y - 14)] });
         },
       },
       {
         atMs: 6550,
         run(context) {
-          const { width, height } = context.viewport();
-          context.fx.hearts(width * 0.28, height * 0.5, 7);
-          context.fx.hearts(width * 0.72, height * 0.46, 7);
+          const face = closeUpFaceAnchor(context);
+          const span = Math.max(90, Math.min(220, (context.renderer.screenExtent?.().halfWidth ?? 110) * 1.15));
+          context.fx.hearts(face.x - span, face.y + 10, 7);
+          context.fx.hearts(face.x + span, face.y - 10, 7);
           context.renderer.playExpression?.('满足', 2400);
         },
       },
@@ -433,7 +471,7 @@ export const PERFORMANCES: PerformanceDef[] = [
   {
     id: 'pee-at-you',
     name: '对着你尿尿',
-    description: '走到你面前，转身把屁股对着你、抬起一条后腿，一道尿朝屏幕射过来，溅在玻璃上往下流；抖抖毛，得意地走开',
+    description: '走到你面前，乖乖转身低臀深蹲微翘尾，一道细水流落在屁股下方聚成小水洼；尿完停一拍抖抖毛，得意地走开',
     durationMs: 11000,
     beats: [
       {
@@ -448,7 +486,7 @@ export const PERFORMANCES: PerformanceDef[] = [
       },
       {
         // planted and kept there (left to itself it wanders off, and walking cancels the clip); the action turns the
-        // cat's rump to the viewer itself before it lifts the leg (the realistic renderer's staging)
+        // cat's rump toward the viewer before lowering into the low pee squat
         atMs: 1500,
         run(context) {
           context.engine.clearIntent();
@@ -458,19 +496,23 @@ export const PERFORMANCES: PerformanceDef[] = [
         },
       },
       {
-        // the leg is up (~1.2 s to turn round, a beat to lift it): out of its rump at the viewer, splashing on the glass
-        // below it and running down like rain
+        // settled into the low squat (~1.7 s to turn & squat): gentle stream straight from under the tail onto the floor directly beneath the rump
         atMs: 3200,
         run(context) {
           const rump = () => rumpOf(context), start = rump();
           const cat = POTTY_HEIGHT * context.viewport().height;
-          // onto the floor just out from under the rump, toward the viewer
-          const ground = context.renderer.rumpScreenPoint?.(true) ?? { x: start.x, y: start.y + 0.35 * cat };
-          context.fx.peeStream(rump, { x: ground.x + 0.06 * cat * Math.sign(ground.x - context.petPosition().x || 1), y: ground.y + 0.04 * cat }, 3500, pottySize(context));
+          const ground = context.renderer.rumpScreenPoint?.(true) ?? { x: start.x, y: start.y + 0.24 * cat };
+          const dirSign = Math.sign(ground.x - context.petPosition().x) || -1;
+          context.fx.peeStream(
+            rump,
+            { x: ground.x + 0.022 * cat * dirSign, y: ground.y + 0.018 * cat },
+            3500,
+            pottySize(context),
+          );
         },
       },
       {
-        // Let the stream end at 6700 and leave time for the last drops before lowering the leg.
+        // Let the stream end at 6700 and leave time for the last drops before standing & shaking fur.
         atMs: 7500,
         run(context) {
           context.renderer.playExpression?.('得意', 1600);
@@ -498,7 +540,7 @@ export const PERFORMANCES: PerformanceDef[] = [
   {
     id: 'poop-at-you',
     name: '对着你拉屎',
-    description: '走到你面前，转身把屁股对着你蹲下，回过头来盯着你；噗地放个屁，一坨便便像冰淇淋一样一圈圈落在地上；起来刨沙埋好，得意地走开',
+    description: '走到你面前，转身弓背深蹲、尾巴高高翘起，回头认真带点害羞地看着你；噗地放个屁，一坨便便一圈圈落在屁股下方地面；起来前爪刨沙埋好，得意地走开',
     durationMs: 10800,
     beats: [
       {
@@ -511,7 +553,7 @@ export const PERFORMANCES: PerformanceDef[] = [
         },
       },
       {
-        // round with its rump to the viewer, down into the squat, and a look back over its shoulder at them
+        // round with its rump to the viewer, down into the arched deep squat, and a shy focused look back
         atMs: 1500,
         run(context) {
           context.engine.clearIntent();
@@ -525,36 +567,54 @@ export const PERFORMANCES: PerformanceDef[] = [
         atMs: 3900,
         run(context) {
           const from = rumpOf(context), size = pottySize(context);
-          context.fx.fart?.(from, size, { x: from.x < context.viewport().width / 2 ? -0.6 : 0.6, y: -0.8 });
-          context.renderer.playExpression?.('惊吓', 600);
+          const dirX = from.x < context.petPosition().x ? -0.65 : 0.65;
+          context.fx.fart?.(from, size, { x: dirX, y: -0.75 });
+          context.renderer.playExpression?.('害羞', 700);
         },
       },
       {
-        // and down it comes onto the floor under the rump, round and round like soft serve; buried when the cat digs
+        // and down it comes onto the floor directly under the rump, dropping in 3 natural segments; buried when the cat turns to rake sand
         atMs: 4700,
         run(context) {
           const size = pottySize(context);
           const ground = context.renderer.rumpScreenPoint?.(true) ?? context.petPosition();
-          context.fx.softServe?.(() => rumpOf(context), ground, size, 1500, 8100 - 4700, 10600 - 4700);
+          const rump = rumpOf(context);
+          lastPoopGround = { x: ground.x, y: ground.y };
+          context.fx.softServe?.(() => rumpOf(context), ground, size, 1500, 8150 - 4700, 10650 - 4700);
           context.renderer.playExpression?.('认真', 1800);
+          logPerfBeat(context, 'poop-at-you', 4700, {
+            rump: [Math.round(rump.x), Math.round(rump.y)],
+            ground: [Math.round(ground.x), Math.round(ground.y)],
+            size: Number(size.toFixed(2)),
+          });
         },
       },
       {
         atMs: 6400,
         run(context) {
           context.renderer.playExpression?.('满足', 1500);
-          const at = context.petPosition(), size = pottySize(context);
-          context.fx.pottyAccent('scent', at.x - 60 * size, at.y - 20 * size);
+          const ground = lastPoopGround ?? context.renderer.rumpScreenPoint?.(true) ?? context.petPosition();
+          const size = pottySize(context);
+          context.fx.pottyAccent('scent', ground.x, ground.y - 18 * size);
         },
       },
       {
-        // up from the squat (~7.8 s), and covering it up where it stands
+        // up from the squat (~7.8 s), turn around to FACE the poop, and rake granular sand right onto the saved spot!
         atMs: 7900,
         run(context) {
           context.renderer.playAction?.('potty-dig');
-          const at = context.petPosition();
-          context.fx.pottyAccent('sand', at.x - 20, at.y + 10);
-          context.fx.pottyAccent('sand', at.x + 20, at.y + 10);
+          const ground = lastPoopGround ?? context.renderer.rumpScreenPoint?.(true) ?? context.petPosition();
+          context.fx.pottyAccent('sand', ground.x, ground.y);
+          logPerfBeat(context, 'poop-at-you', 7900, {
+            digAt: [Math.round(ground.x), Math.round(ground.y)],
+          });
+        },
+      },
+      {
+        atMs: 8550,
+        run(context) {
+          const ground = lastPoopGround ?? context.renderer.rumpScreenPoint?.(true) ?? context.petPosition();
+          context.fx.pottyAccent('sand', ground.x, ground.y - 2);
         },
       },
       {
@@ -653,8 +713,13 @@ export function createPerformanceRunner(context: PerformanceContext): Performanc
       // fight each other and leave whichever finished last holding a borrowed camera.
       this.stop();
       active = performance.id;
+      lastPoopGround = null;
+      logPerfBeat(context, performance.id, 0, { event: 'start', durationMs: performance.durationMs });
       for (const beat of performance.beats) {
-        timers.push(setTimeout(() => beat.run(context), beat.atMs));
+        timers.push(setTimeout(() => {
+          beat.run(context);
+          logPerfBeat(context, performance.id, beat.atMs, { event: 'beat' });
+        }, beat.atMs));
       }
       for (const cue of PERFORMANCE_DUBBING[performance.id] ?? []) {
         timers.push(setTimeout(() => {
@@ -664,6 +729,7 @@ export function createPerformanceRunner(context: PerformanceContext): Performanc
       }
       timers.push(
         setTimeout(() => {
+          logPerfBeat(context, performance.id, performance.durationMs, { event: 'end' });
           active = null;
           timers = [];
         }, performance.durationMs + 50),

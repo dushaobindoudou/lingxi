@@ -17,11 +17,19 @@ export interface ToySnapshot {
   charge?: number;
 }
 
+export type ToySoundEvent =
+  | { kind: 'yarn_throw' }
+  | { kind: 'yarn_bounce'; strength: number }
+  | { kind: 'bell'; strength: number }
+  | { kind: 'feather' };
+
 export interface DesktopToyRenderOptions {
   /** Current rendered canvas width of the 3D cat (CSS px) so toys scale proportionally with cat size. */
   catWidthPx?: number;
   /** Current pointer flick/aim vector while winding up a yarn throw. */
   aim?: { x: number; y: number } | null;
+  /** Optional audio callback for tactile yarn bounce/throw and wand bell/feather sounds. */
+  onToySound?: (event: ToySoundEvent) => void;
 }
 
 export interface DesktopToys {
@@ -36,8 +44,8 @@ export interface DesktopToys {
     enabled: boolean,
     options?: DesktopToyRenderOptions,
   ): void;
-  /** Trigger radial hit sparks + 3D vertical bounce/spin / wand recoil when the cat swats or pins the toy! */
-  onCatBat(x: number, y: number, dirX?: number, dirY?: number): void;
+  /** Trigger radial hit sparks + 3D vertical bounce/spin / wand recoil when the cat kicks, stomps, or swats the toy! */
+  onCatBat(x: number, y: number, dirX?: number, dirY?: number, style?: 'kick' | 'stomp' | 'tap'): void;
   /** Trigger a crisp flick/swipe impulse on the global wand when clicked. */
   onWandFlick(x: number, y: number): void;
   dispose(): void;
@@ -53,6 +61,9 @@ interface Spark {
   life: number;
   color: string;
   size: number;
+  kind?: 'dot' | 'feather' | 'ring';
+  rot?: number;
+  vrot?: number;
 }
 
 interface TrailPt {
@@ -84,7 +95,11 @@ export function createDesktopToys(): DesktopToys {
   // --- Shared particle bursts (swat sparks, wall puffs) ---
   let sparks: Spark[] = [];
 
-  // --- Global foxtail wand physics ---
+  // --- Boutique Pastel Cat-Teaser Wand (Verlet elastic cord + golden jingle bell + cloud pom + layered pastel feathers + ribbons) ---
+  const CORD_NODES = 7;
+  const wandCord: { x: number; y: number; px: number; py: number }[] = [];
+  const ribbonA: { x: number; y: number; px: number; py: number }[] = [];
+  const ribbonB: { x: number; y: number; px: number; py: number }[] = [];
   const wandTip = { x: width * 0.5, y: height * 0.5, vx: 0, vy: 0 };
   const wandHandle = { x: width * 0.5, y: height * 0.5 };
   let wandBend = 0;
@@ -92,6 +107,48 @@ export function createDesktopToys(): DesktopToys {
   let wandTrail: TrailPt[] = [];
   let wandFlickTimer = 0;
   let wandFlickDir = 1;
+  let bellGlow = 0;
+  let lastBellAt = -Infinity;
+  let lastBounceAt = -Infinity;
+  let activeSoundCb: ((event: ToySoundEvent) => void) | null = null;
+
+  function resetWandPhysics(x: number, y: number) {
+    wandCord.length = 0;
+    for (let i = 0; i < CORD_NODES; i++) {
+      wandCord.push({ x: x + i * 8, y: y + i * 11, px: x + i * 8, py: y + i * 11 });
+    }
+    ribbonA.length = 0;
+    ribbonB.length = 0;
+    const tip = wandCord[CORD_NODES - 1];
+    for (let i = 0; i < 6; i++) {
+      ribbonA.push({ x: tip.x - i * 5, y: tip.y + i * 6, px: tip.x - i * 5, py: tip.y + i * 6 });
+      ribbonB.push({ x: tip.x + i * 4, y: tip.y + i * 6.5, px: tip.x + i * 4, py: tip.y + i * 6.5 });
+    }
+    wandTip.x = tip.x;
+    wandTip.y = tip.y;
+    wandTip.vx = 0;
+    wandTip.vy = 0;
+  }
+
+  function spawnFeatherWisps(x: number, y: number, count = 4) {
+    const colors = ['#FFF7EC', '#F9C4AE', '#CBECE5', '#FDE2D6'];
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * 85;
+      sparks.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 45,
+        life: 1,
+        color: colors[i % colors.length],
+        size: 5 + Math.random() * 3.5,
+        kind: 'feather',
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 6,
+      });
+    }
+  }
 
   // --- True 3D yarn ball physics + Three.js WebGL wound-wool renderer + 2D fallback tail ---
   const yarnPhysics = createYarnPhysics3D();
@@ -152,52 +209,143 @@ export function createDesktopToys(): DesktopToys {
     petPos: { x: number; y: number },
   ) {
     const hand = cursor ?? toy.hand ?? toy.position;
+    const prevHandX = wandHandle.x;
     wandHandle.x = hand.x;
     wandHandle.y = hand.y;
+    const handVx = (hand.x - prevHandX) / Math.max(0.008, dt);
 
-    // Aim plume gently toward the cat while hanging slightly down with flexible spring physics.
+    // Direction from user's hand gently angled toward the cat
     const dx = petPos.x - hand.x;
     const dy = petPos.y - hand.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const reach = 74;
-    let goalX = hand.x + (dx / dist) * reach;
-    let goalY = hand.y + (dy / dist) * reach + 18;
+    const dirX = dx / dist;
+    const dirY = dy / dist;
+
+    // Wand shaft: grip behind hand, slender birch-cream rod extending 66px forward to the gold eyelet
+    let flickWave = 0;
     if (wandFlickTimer > 0) {
       wandFlickTimer = Math.max(0, wandFlickTimer - dt);
       const p = 1 - wandFlickTimer / 0.42;
-      goalX += Math.sin(p * Math.PI * 3) * (1 - p * 0.5) * 44 * wandFlickDir;
-      goalY -= Math.sin(p * Math.PI) * 26;
+      flickWave = Math.sin(p * Math.PI * 3) * (1 - p * 0.45) * 34 * wandFlickDir;
     }
-
-    // Spring-damper for the plush foxtail tip
-    const k = 185;
-    const damp = 15.5;
-    wandTip.vx += ((goalX - wandTip.x) * k - wandTip.vx * damp) * dt;
-    wandTip.vy += ((goalY - wandTip.y) * k - wandTip.vy * damp) * dt;
-    wandTip.x += wandTip.vx * dt;
-    wandTip.y += wandTip.vy * dt;
-
-    const tipSpeed = Math.hypot(wandTip.vx, wandTip.vy);
-    const targetBend = clamp((wandTip.vx * 0.00055), -0.45, 0.45);
-    wandBendV += ((targetBend - wandBend) * 140 - wandBendV * 12) * dt;
+    const targetBend = clamp(handVx * 0.00045 + flickWave * 0.012, -0.55, 0.55);
+    wandBendV += ((targetBend - wandBend) * 165 - wandBendV * 13.5) * dt;
     wandBend += wandBendV * dt;
 
-    if (tipSpeed > 90) {
+    const perpX = -dirY;
+    const perpY = dirX;
+    const gripX = hand.x - dirX * 52;
+    const gripY = hand.y - dirY * 52 + 12;
+    const rodTipX = hand.x + dirX * 56 + perpX * (wandBend * 26 + flickWave * 0.35);
+    const rodTipY = hand.y + dirY * 56 + perpY * (wandBend * 26) - 10;
+    const rodMidX = (gripX + rodTipX) * 0.5 + perpX * (wandBend * 14);
+    const rodMidY = (gripY + rodTipY) * 0.5 + perpY * (wandBend * 14) - 4;
+
+    if (wandCord.length === 0) resetWandPhysics(rodTipX, rodTipY);
+
+    // Verlet elastic silk cord (7 nodes) hanging naturally with gravity + air flutter
+    wandCord[0].x = rodTipX;
+    wandCord[0].y = rodTipY;
+    const segLen = 9.2;
+    for (let i = 1; i < CORD_NODES; i++) {
+      const n = wandCord[i];
+      const vx = (n.x - n.px) * 0.91;
+      const vy = (n.y - n.py) * 0.91;
+      n.px = n.x;
+      n.py = n.y;
+      const breeze = Math.sin(time * 5.2 + i * 0.9) * 14 * dt * dt;
+      n.x += vx + breeze;
+      n.y += vy + 980 * dt * dt;
+    }
+    // Gentle pull toward the cat on the end plume so it dances enticingly within paw reach
+    const lastNode = wandCord[CORD_NODES - 1];
+    lastNode.x += (dirX * 18) * dt;
+    for (let iter = 0; iter < 6; iter++) {
+      wandCord[0].x = rodTipX;
+      wandCord[0].y = rodTipY;
+      for (let i = 1; i < CORD_NODES; i++) {
+        const a = wandCord[i - 1];
+        const b = wandCord[i];
+        const sx = b.x - a.x;
+        const sy = b.y - a.y;
+        const d = Math.hypot(sx, sy) || 1;
+        const diff = (d - segLen) / d;
+        if (i === 1) {
+          b.x -= sx * diff;
+          b.y -= sy * diff;
+        } else {
+          a.x += sx * diff * 0.45;
+          a.y += sy * diff * 0.45;
+          b.x -= sx * diff * 0.55;
+          b.y -= sy * diff * 0.55;
+        }
+      }
+    }
+
+    const prevTipX = wandTip.x;
+    const prevTipY = wandTip.y;
+    wandTip.x = lastNode.x;
+    wandTip.y = lastNode.y;
+    wandTip.vx = (wandTip.x - prevTipX) / Math.max(0.008, dt);
+    wandTip.vy = (wandTip.y - prevTipY) / Math.max(0.008, dt);
+    const tipSpeed = Math.hypot(wandTip.vx, wandTip.vy);
+
+    // Subtle bell shimmer & audio when waving briskly
+    bellGlow = Math.max(0, bellGlow - dt * 2.6);
+    if (tipSpeed > 440 && time - lastBellAt > 0.56) {
+      lastBellAt = time;
+      bellGlow = 0.85;
+      activeSoundCb?.({ kind: 'bell', strength: clamp(tipSpeed / 950, 0.35, 0.85) });
+    }
+
+    // Update two trailing satin ribbons attached to the bell base
+    const stepRibbon = (pts: { x: number; y: number; px: number; py: number }[], phaseOff: number, rSeg: number) => {
+      pts[0].x = wandTip.x;
+      pts[0].y = wandTip.y;
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i];
+        const vx = (p.x - p.px) * 0.86;
+        const vy = (p.y - p.py) * 0.86;
+        p.px = p.x;
+        p.py = p.y;
+        const wave = Math.sin(time * 9.5 + i * 1.1 + phaseOff) * 42 * dt * dt;
+        p.x += vx + wave;
+        p.y += vy + 320 * dt * dt;
+      }
+      for (let it = 0; it < 4; it++) {
+        pts[0].x = wandTip.x;
+        pts[0].y = wandTip.y;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          const sx = b.x - a.x;
+          const sy = b.y - a.y;
+          const d = Math.hypot(sx, sy) || 1;
+          const diff = (d - rSeg) / d;
+          b.x -= sx * diff;
+          b.y -= sy * diff;
+        }
+      }
+    };
+    stepRibbon(ribbonA, 0, 7.2);
+    stepRibbon(ribbonB, 2.1, 6.4);
+
+    if (tipSpeed > 130) {
       wandTrail.push({ x: wandTip.x, y: wandTip.y, life: 1 });
       if (wandTrail.length > 14) wandTrail.shift();
     }
-    for (const pt of wandTrail) pt.life -= dt * 4.5;
+    for (const pt of wandTrail) pt.life -= dt * 4.8;
     wandTrail = wandTrail.filter((pt) => pt.life > 0);
 
-    // 1) Silky air trail behind fast flicks
+    // 1) Soft pastel silk air trail behind fast swings
     if (wandTrail.length >= 2) {
       ctx.save();
       ctx.lineCap = 'round';
       for (let i = 1; i < wandTrail.length; i++) {
         const a = wandTrail[i - 1];
         const b = wandTrail[i];
-        ctx.strokeStyle = `rgba(255, 226, 186, ${b.life * 0.42})`;
-        ctx.lineWidth = 4 + b.life * 8;
+        ctx.strokeStyle = `rgba(255, 224, 204, ${b.life * 0.45})`;
+        ctx.lineWidth = 3 + b.life * 7;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -206,98 +354,159 @@ export function createDesktopToys(): DesktopToys {
       ctx.restore();
     }
 
-    // 2) Flexible bamboo rod + curved nylon string
-    const rodDirX = wandTip.x - hand.x;
-    const rodDirY = wandTip.y - hand.y;
-    const rodLen = Math.hypot(rodDirX, rodDirY) || 1;
-    const ux = rodDirX / rodLen;
-    const uy = rodDirY / rodLen;
-    const perpX = -uy;
-    const perpY = ux;
-    // Rod extends back behind the pointer (user's grip) and curves smoothly toward the plume
-    const gripX = hand.x - ux * 68;
-    const gripY = hand.y - uy * 68 + 18;
-    const midX = (gripX + wandTip.x) * 0.5 + perpX * (wandBend * 48 + Math.sin(time * 4) * 3);
-    const midY = (gripY + wandTip.y) * 0.5 + perpY * (wandBend * 48) - 8;
-
+    // 2) Boutique birch-cream wand shaft + blush silicone grip + gold ferrule
     ctx.save();
     ctx.lineCap = 'round';
-    // Subtle drop shadow
-    ctx.strokeStyle = 'rgba(42, 26, 14, 0.16)';
+    // Soft ambient shadow
+    ctx.strokeStyle = 'rgba(54, 34, 24, 0.14)';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(gripX + 2, gripY + 4);
-    ctx.quadraticCurveTo(midX + 2, midY + 4, wandTip.x + 2, wandTip.y + 4);
+    ctx.quadraticCurveTo(rodMidX + 2, rodMidY + 4, rodTipX + 2, rodTipY + 4);
     ctx.stroke();
 
-    // Warm bamboo rod gradient
-    const rodGrad = ctx.createLinearGradient(gripX, gripY, wandTip.x, wandTip.y);
-    rodGrad.addColorStop(0, '#9E744B');
-    rodGrad.addColorStop(0.55, '#CFA87A');
-    rodGrad.addColorStop(1, '#E6CAA2');
+    // Warm cream birch tapered rod
+    const rodGrad = ctx.createLinearGradient(gripX, gripY, rodTipX, rodTipY);
+    rodGrad.addColorStop(0, '#E8C3A4');
+    rodGrad.addColorStop(0.5, '#F5DEC8');
+    rodGrad.addColorStop(1, '#FFF3E4');
     ctx.strokeStyle = rodGrad;
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.moveTo(gripX, gripY);
-    ctx.quadraticCurveTo(midX, midY, wandTip.x, wandTip.y);
+    ctx.quadraticCurveTo(rodMidX, rodMidY, rodTipX, rodTipY);
     ctx.stroke();
 
-    // Cute cork handle grip near cursor
-    ctx.strokeStyle = '#7D5434';
-    ctx.lineWidth = 7.5;
+    // Blush-peach ergonomic silicone handle
+    const handleEndX = gripX + dirX * 26;
+    const handleEndY = gripY + dirY * 26 - 5;
+    ctx.strokeStyle = '#F2A999';
+    ctx.lineWidth = 7.4;
     ctx.beginPath();
     ctx.moveTo(gripX, gripY);
-    ctx.lineTo(gripX + ux * 22, gripY + uy * 22 - 4);
+    ctx.lineTo(handleEndX, handleEndY);
     ctx.stroke();
-
-    // 3) Fluffy foxtail feather plume (matching megyo-wardrobe's warm cream & peach foxtail)
-    const angle = Math.atan2(wandTip.y - midY, wandTip.x - midX);
-    ctx.translate(wandTip.x, wandTip.y);
-    ctx.rotate(angle);
-
-    // Soft feather wisps
-    const plumeGrad = ctx.createRadialGradient(14, 0, 2, 16, 0, 24);
-    plumeGrad.addColorStop(0, '#FFF8EE');
-    plumeGrad.addColorStop(0.55, '#F5D6B3');
-    plumeGrad.addColorStop(1, '#E59B6B');
-    ctx.fillStyle = plumeGrad;
+    // Highlight sheen on handle
+    ctx.strokeStyle = 'rgba(255, 248, 242, 0.55)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.moveTo(-2, 0);
-    ctx.bezierCurveTo(6, -15, 24, -14, 34, -2);
-    ctx.bezierCurveTo(38, 0, 38, 2, 34, 4);
-    ctx.bezierCurveTo(24, 14, 6, 15, -2, 0);
-    ctx.closePath();
+    ctx.moveTo(gripX + 1, gripY - 1.5);
+    ctx.lineTo(handleEndX, handleEndY - 1.5);
+    ctx.stroke();
+    // Tiny gold collar ring at top of grip & gold eyelet at rod tip
+    ctx.fillStyle = '#F2C15A';
+    ctx.beginPath();
+    ctx.arc(handleEndX, handleEndY, 4.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(rodTipX, rodTipY, 2.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Layered foxtail stripes
-    ctx.strokeStyle = 'rgba(255, 250, 242, 0.85)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
-      const x0 = 6 + i * 6;
-      const h = 9 - i * 1.4;
+    // 3) Flexible elastic cream-gold silk cord (smooth curve through Verlet nodes)
+    ctx.strokeStyle = 'rgba(246, 224, 198, 0.92)';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(wandCord[0].x, wandCord[0].y);
+    for (let i = 1; i < CORD_NODES - 1; i++) {
+      const xc = (wandCord[i].x + wandCord[i + 1].x) * 0.5;
+      const yc = (wandCord[i].y + wandCord[i + 1].y) * 0.5;
+      ctx.quadraticCurveTo(wandCord[i].x, wandCord[i].y, xc, yc);
+    }
+    ctx.lineTo(lastNode.x, lastNode.y);
+    ctx.stroke();
+
+    // 4) Two fluttering pastel satin ribbons trailing from the bell
+    const drawRibbon = (pts: { x: number; y: number }[], color: string, w: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
       ctx.beginPath();
-      ctx.moveTo(x0, -h * 0.7);
-      ctx.quadraticCurveTo(x0 + 4, 0, x0, h * 0.7);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) * 0.5, (pts[i].y + pts[i + 1].y) * 0.5);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+      ctx.stroke();
+    };
+    drawRibbon(ribbonA, 'rgba(255, 184, 198, 0.85)', 2.4);
+    drawRibbon(ribbonB, 'rgba(184, 232, 224, 0.82)', 2.0);
+
+    // 5) Layered fanning pastel feathers + fluffy cream cloud pom-pom + golden jingle bell!
+    const prevNode = wandCord[CORD_NODES - 2];
+    const hangAngle = Math.atan2(lastNode.y - prevNode.y, lastNode.x - prevNode.x);
+    const fanSpread = clamp(tipSpeed * 0.00055, 0, 0.28);
+
+    ctx.translate(wandTip.x, wandTip.y);
+    ctx.rotate(hangAngle);
+
+    // Helper for a delicate realistic feather with rachis & soft sheen
+    const drawFeather = (rot: number, len: number, wid: number, c0: string, c1: string) => {
+      ctx.save();
+      ctx.rotate(rot);
+      const grad = ctx.createLinearGradient(0, 0, len, 0);
+      grad.addColorStop(0, c0);
+      grad.addColorStop(1, c1);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(2, 0);
+      ctx.bezierCurveTo(len * 0.28, -wid, len * 0.78, -wid * 0.82, len, 0);
+      ctx.bezierCurveTo(len * 0.78, wid * 0.82, len * 0.28, wid, 2, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Delicate central feather quill + fine barb shimmer
+      ctx.strokeStyle = 'rgba(255, 252, 248, 0.75)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(3, 0);
+      ctx.lineTo(len * 0.86, 0);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Three layered pastel feathers fanning playfully in the breeze
+    drawFeather(-0.42 - fanSpread, 29, 6.2, '#D7F2EB', '#9CD9CD'); // soft mint feather
+    drawFeather(0.40 + fanSpread, 30, 6.5, '#FFE0D4', '#F59B82');  // coral peach feather
+    drawFeather(0.02 + Math.sin(time * 7) * 0.05, 34, 7.6, '#FFFBF5', '#F7CFA8'); // hero cream-apricot plume
+
+    // Fluffy cream cloud pom-pom collar (5 overlapping plush puffs)
+    const puffOffsets = [[-2, -4, 5.2], [3, -5, 4.8], [5, 0, 5.4], [2, 5, 4.9], [-2, 4, 5.1], [1, 0, 5.8]];
+    ctx.fillStyle = '#FFF9F0';
+    for (const [px, py, pr] of puffOffsets) {
+      ctx.beginPath();
+      ctx.arc(px + 2, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(232, 198, 170, 0.55)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(3, 0, 7.6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Shiny golden miniature jingle bell at the knot
+    if (bellGlow > 0.05) {
+      ctx.strokeStyle = `rgba(255, 224, 128, ${bellGlow * 0.75})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(-2, 0, 8 + (1 - bellGlow) * 10, 0, Math.PI * 2);
       ctx.stroke();
     }
-
-    // Tiny coral accent feather + golden jingle bell at the base
-    ctx.fillStyle = '#E87B5A';
+    const bellGrad = ctx.createRadialGradient(-3.8, -1.8, 0.8, -2, 0, 5.5);
+    bellGrad.addColorStop(0, '#FFF8D4');
+    bellGrad.addColorStop(0.45, '#F5C451');
+    bellGrad.addColorStop(1, '#C48A22');
+    ctx.fillStyle = bellGrad;
+    ctx.strokeStyle = '#A6721A';
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.ellipse(24, -6, 9, 3.2, -0.35, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#F2C14E';
-    ctx.strokeStyle = '#B88322';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.6, 0, Math.PI * 2);
+    ctx.arc(-2, 0, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#FFF7D6';
+    // Iconic jingle-bell slit
+    ctx.strokeStyle = '#7A4F0F';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(-1.4, -1.4, 1.4, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(0.8, -1.8);
+    ctx.lineTo(0.8, 1.8);
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -339,13 +548,22 @@ export function createDesktopToys(): DesktopToys {
       charge: toy.charge ?? 0,
     });
 
-    // Subtle physical impact puffs on throw launch, wall ricochet, and energetic floor bounces!
+    // Subtle physical impact puffs + real yarn audio cues on launch, wall ricochet, and floor bounces!
     if (phys.impact === 'launch') {
       spawnSparks(x, y, 6, '#F4A27E', 140);
+      activeSoundCb?.({ kind: 'yarn_throw' });
     } else if (phys.impact === 'wall') {
       spawnSparks(x, y, 5, '#FAD2B8', 125);
-    } else if (phys.impact === 'floor' && phys.impactStrength > 0.42) {
+      if (time - lastBounceAt > 0.11) {
+        lastBounceAt = time;
+        activeSoundCb?.({ kind: 'yarn_bounce', strength: clamp(phys.impactStrength, 0.3, 1) });
+      }
+    } else if (phys.impact === 'floor' && phys.impactStrength > 0.32) {
       spawnSparks(x, y + radius * 0.3, 4, '#F6DEC8', 95 * phys.impactStrength);
+      if (time - lastBounceAt > 0.11) {
+        lastBounceAt = time;
+        activeSoundCb?.({ kind: 'yarn_bounce', strength: clamp(phys.impactStrength * 0.85, 0.25, 0.95) });
+      }
     }
 
     // Render true 3D Three.js wound-wool sphere + 3D Verlet tail + 3D ground contact shadow!
@@ -523,6 +741,37 @@ export function createDesktopToys(): DesktopToys {
     if (!sparks.length) return;
     ctx.save();
     for (const s of sparks) {
+      if (s.kind === 'ring') {
+        s.size += dt * 115;
+        s.life -= dt * 3.4;
+        if (s.life <= 0) continue;
+        ctx.globalAlpha = clamp(s.life * 0.72, 0, 1);
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 2.2 * s.life;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.stroke();
+        continue;
+      }
+      if (s.kind === 'feather') {
+        s.x += (s.vx + Math.sin(time * 6 + (s.rot ?? 0)) * 28) * dt;
+        s.y += s.vy * dt;
+        s.vx *= Math.exp(-dt * 2.5);
+        s.vy += 95 * dt;
+        s.rot = (s.rot ?? 0) + (s.vrot ?? 0) * dt;
+        s.life -= dt * 1.35;
+        if (s.life <= 0) continue;
+        ctx.save();
+        ctx.globalAlpha = clamp(s.life, 0, 1);
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.rot);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s.size, s.size * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.vy += 420 * dt;
@@ -550,25 +799,52 @@ export function createDesktopToys(): DesktopToys {
       syncCanvasSize();
       yarn3D.resize(width, height);
     },
-    onCatBat(x, y, dirX = 1, dirY = 0) {
+    onCatBat(x, y, dirX = 1, dirY = 0, style: 'kick' | 'stomp' | 'tap' = 'tap') {
       if (activeKind === 'yarn') {
-        yarnPhysics.onCatBat(dirX, dirY, lastYarnRadius);
-        spawnSparks(x, y, 9, '#FFB899', 260);
+        const scalePower = style === 'kick' ? 1.45 : style === 'stomp' ? 0.55 : 1.0;
+        yarnPhysics.onCatBat(dirX * scalePower, dirY * scalePower, lastYarnRadius);
+        if (style === 'kick') {
+          spawnSparks(x, y, 15, '#FFAC7A', 330);
+          sparks.push({ x, y, vx: 0, vy: 0, life: 1, color: '#FFD4A8', size: Math.max(12, lastYarnRadius * 0.95), kind: 'ring' });
+        } else if (style === 'stomp') {
+          spawnSparks(x, y, 8, '#FFE2B8', 170);
+          sparks.push({ x, y, vx: 0, vy: 0, life: 1, color: '#FFF0D6', size: Math.max(11, lastYarnRadius * 0.85), kind: 'ring' });
+        } else {
+          spawnSparks(x, y, 10, '#FFB899', 250);
+          sparks.push({ x, y, vx: 0, vy: 0, life: 1, color: '#FFD2B5', size: Math.max(8, lastYarnRadius * 0.7), kind: 'ring' });
+        }
       } else if (activeKind === 'feather') {
-        wandTip.vx += (dirX || 1) * 460;
-        wandTip.vy -= 220;
-        wandBendV += (dirX || 1) * 6.5;
-        spawnSparks(x, y, 8, '#FFE3B0', 240);
+        const mag = Math.hypot(dirX, dirY) || 1;
+        const ux = dirX / mag;
+        const uy = dirY / mag;
+        if (wandCord.length >= CORD_NODES) {
+          for (let i = 2; i < CORD_NODES; i++) {
+            const k = i / (CORD_NODES - 1);
+            wandCord[i].px -= ux * 16 * k;
+            wandCord[i].py -= (uy * 10 - 11) * k;
+          }
+        }
+        wandBendV += (ux || 1) * 7.5;
+        bellGlow = 1;
+        spawnSparks(wandTip.x, wandTip.y, 7, '#FFE4A8', 210);
+        spawnFeatherWisps(wandTip.x, wandTip.y, 5);
       } else if (activeKind === 'laser') {
-        spawnSparks(x, y, 6, '#FF6878', 180);
+        spawnSparks(x, y, 8, '#FF6B7C', 210);
+        sparks.push({ x, y, vx: 0, vy: 0, life: 1, color: '#FF4A5E', size: 6, kind: 'ring' });
       }
     },
-    onWandFlick(x, y) {
+    onWandFlick(_x, _y) {
       wandFlickDir = -wandFlickDir;
       wandFlickTimer = 0.42;
-      wandTip.vx += wandFlickDir * 240;
-      wandTip.vy -= 120;
-      spawnSparks(x, y, 5, '#FFE8BD', 150);
+      bellGlow = 1;
+      if (wandCord.length >= CORD_NODES) {
+        wandCord[CORD_NODES - 1].px -= wandFlickDir * 14;
+        wandCord[CORD_NODES - 1].py += 8;
+      }
+      spawnSparks(wandTip.x, wandTip.y, 5, '#FFE8BD', 155);
+      spawnFeatherWisps(wandTip.x, wandTip.y, 3);
+      activeSoundCb?.({ kind: 'bell', strength: 0.9 });
+      activeSoundCb?.({ kind: 'feather' });
     },
     render(dt, toy, cursor, petPos, enabled, options) {
       const safeDt = Math.max(0.004, Math.min(0.06, dt || 1 / 60));
@@ -590,18 +866,17 @@ export function createDesktopToys(): DesktopToys {
         return;
       }
 
+      activeSoundCb = options?.onToySound ?? null;
       if (toy && toy.kind !== activeKind) {
         activeKind = toy.kind;
         wandTrail = [];
         laserTrail = [];
         lastYarnPos = null;
         yarnTail.length = 0;
+        wandCord.length = 0;
         if (toy.kind === 'feather') {
           const p = cursor ?? toy.position;
-          wandTip.x = p.x;
-          wandTip.y = p.y;
-          wandTip.vx = 0;
-          wandTip.vy = 0;
+          resetWandPhysics(p.x, p.y);
         }
       }
 

@@ -3,3 +3,9 @@ contact_links:
   - name: 安全漏洞
     url: https://github.com/dushaobindoudou/lingxi/security/advisories/new
     about: 凭据、token 或私人会话不要发公开 issue。请走私下报告。
+  - name: 使用交流 · Discussions
+    url: https://github.com/dushaobindoudou/lingxi/discussions
+    about: 分享桌面搭配、接入经验或使用问题。Share setups and ask questions.
+  - name: 安装指南 · Setup
+    url: https://lingxi.vyagent.com/#setup
+    about: 查看 3D 模型包与运行环境要求。Check the model pack and system requirements.

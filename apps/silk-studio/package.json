@@ -1,0 +1,25 @@
+{
+  "name": "silk-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Silk & Shade 100% Pure Native WebGL2 + Rust/WASM Migration & Universal Dance Engine",
+  "scripts": {
+    "dev": "vite --port 5190",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 5191",
+    "build:wasm": "cd wasm-physics && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/silk_physics_wasm.wasm ../public/assets/silk_physics_wasm.wasm",
+    "export:assets": "../../characters-lab/_ref/.venv/bin/python scripts/export_assets_v3.py",
+    "test:unit": "node --experimental-strip-types --test test/*.test.mjs",
+    "test:e2e": "node test/e2e-verify.mjs"
+  },
+  "dependencies": {
+    "three": "^0.186.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "playwright-core": "1.62.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16"
+  }
+}

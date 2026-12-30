@@ -4,15 +4,69 @@ import process from "node:process";
 // @ts-expect-error type error without @types/node package
 import { fileURLToPath, URL } from "node:url";
 // @ts-expect-error build-time Node module, kept outside the browser sources
-import { copyRealcatAssets } from "../../scripts/prepare-realcat-assets.mjs";
-// @ts-expect-error build-time Node module, kept outside the browser sources
 import { copyVoicePack } from "../../scripts/copy-voice-pack.mjs";
 const host = process.env.TAURI_DEV_HOST;
 const resolve = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
+// public/ is dev-only (publicDir: false on build), so the human companion GLBs need their
+// own explicit copy step - same idea as the realistic cat assets and voice pack below.
+//
+// The human models are third-party character data (see ASSETS-LICENSE.md): they never ship in a
+// normal/release build. Local private builds that need them opt in explicitly:
+//   LINGXI_INCLUDE_THIRD_PARTY=1 npm run build
+const includeThirdParty = process.env.LINGXI_INCLUDE_THIRD_PARTY === "1";
+
+async function copyHumanModels(dist: string): Promise<void> {
+  if (!includeThirdParty) {
+    console.log("[human-models] skipped: third-party models are local-only (set LINGXI_INCLUDE_THIRD_PARTY=1 to bundle them)");
+    return;
+  }
+  const fs = await import("node:fs");
+  const source = resolve("public/human-models");
+  if (!fs.existsSync(source)) {
+    console.warn("[human-models] LINGXI_INCLUDE_THIRD_PARTY=1 but public/human-models is missing; skipped");
+    return;
+  }
+  const destination = resolve("dist/human-models");
+  fs.mkdirSync(destination, { recursive: true });
+  fs.copyFileSync(resolve("src/silk/LICENSE.txt"), destination + "/SilkAndShade-LICENSE.txt");
+  for (const name of fs.readdirSync(source)) {
+    if (name.endsWith(".glb") || name.endsWith(".png") || name.endsWith(".webp")) {
+      fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
+    }
+  }
+  for (const sub of ["avatars", "hosiery", "sfx"]) {
+    const subSrc = `${source}/${sub}`;
+    const subDst = `${destination}/${sub}`;
+    if (fs.existsSync(subSrc)) {
+      fs.mkdirSync(subDst, { recursive: true });
+      for (const name of fs.readdirSync(subSrc)) {
+        if (name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".wav") || name.endsWith(".ogg") || name.endsWith(".mp3")) {
+          fs.copyFileSync(`${subSrc}/${name}`, `${subDst}/${name}`);
+        }
+      }
+    }
+  }
+}
+
+async function copyKittenCoats(dist: string): Promise<void> {
+  if (!includeThirdParty) return;
+  const fs = await import("node:fs");
+  const source = resolve("public/kitten-coats");
+  if (!fs.existsSync(source)) return;
+  const destination = resolve("dist/kitten-coats");
+  fs.mkdirSync(destination, { recursive: true });
+  for (const name of fs.readdirSync(source)) {
+    if (name.endsWith(".webp") || name.endsWith(".png")) {
+      fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
+    }
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(async ({ command }) => ({
   // Local look-dev files in public/ must never enter a release bundle.
+  define: { 'import.meta.env.LINGXI_PRIVATE_MODELS': JSON.stringify(command === 'serve' || includeThirdParty) },
   publicDir: command === "build" ? false : "public",
   plugins: [
     // @ts-expect-error local Node-only preview plugin
@@ -20,7 +74,12 @@ export default defineConfig(async ({ command }) => ({
     {
     name: "production-cat-assets",
     apply: "build",
-    closeBundle() { copyRealcatAssets(resolve("dist")); copyVoicePack(resolve("dist")); },
+    async closeBundle() {
+      const dist = resolve("dist");
+      copyVoicePack(dist);
+      await copyHumanModels(dist);
+      await copyKittenCoats(dist);
+    },
   }],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

@@ -3,11 +3,11 @@
 // without hunting for the menu bar icon.
 import { type AccessoryId } from '../rig/stylized-accessories.ts';
 import { uiIcon, type IconName } from './icons.ts';
+import { currentScene } from './studio-scene.ts';
 
 export type QuickAction =
   | 'kitten-coat'
   | 'kitten-model'
-  | 'kitten-exit'
   | 'feed'
   | 'pet'
   | 'yarn'
@@ -18,6 +18,23 @@ export type QuickAction =
   | 'pose-belly'
   | 'pose-sleep'
   | 'pose-groom'
+  | 'human-greet'
+  | 'human-wave'
+  | 'human-cheer'
+  | 'human-bow'
+  | 'human-think'
+  | 'human-spin'
+  | 'human-dance'
+  | 'human-ultimate'
+  | 'human-entrance'
+  | 'human-prop-butterfly'
+  | 'human-prop-touch'
+  | 'human-prop-breeze'
+  | 'human-prop-rain'
+  | 'human-prop-clear'
+  | 'human-cycle-hosiery'
+  | 'human-next-character'
+  | 'switch-to-cat'
   | 'toggle-sfx'
   | 'cute'
   | 'open-home';
@@ -25,8 +42,10 @@ export type QuickAction =
 export interface QuickMenuState {
   petting: boolean;
   activeToy: string | null;
+  humanProp?: string | null;
   accessory: AccessoryId;
   catName: string;
+  form?: 'cat' | 'human';
   renderStyle?: string;
   sfxEnabled?: boolean;
 }
@@ -52,19 +71,35 @@ function ensureStyles() {
       z-index: 9999;
       width: 224px;
       padding: 10px;
-      border-radius: 18px;
-      background: rgba(255, 251, 245, 0.94);
-      border: 1px solid rgba(176, 134, 102, 0.24);
-      box-shadow: 0 14px 36px rgba(72, 46, 30, 0.2), 0 2px 8px rgba(72, 46, 30, 0.08);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      color: #463226;
+      border-radius: 20px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.90), rgba(247, 250, 255, 0.80) 62%, rgba(255, 255, 255, 0.86));
+      border: 1px solid rgba(255, 255, 255, 0.58);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.42),
+        0 0 0 0.5px rgba(23, 29, 42, 0.14),
+        0 12px 32px rgba(22, 26, 41, 0.16),
+        0 2px 6px rgba(22, 26, 41, 0.08);
+      backdrop-filter: saturate(135%) blur(18px);
+      -webkit-backdrop-filter: saturate(135%) blur(18px);
+      color: #141a24;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
       pointer-events: auto;
       user-select: none;
       opacity: 0;
       transform: scale(0.94) translateY(4px);
       transition: opacity 140ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .lx-qm[data-appearance="dark"] {
+      background: linear-gradient(155deg, rgba(16, 24, 42, 0.90), rgba(12, 18, 34, 0.82) 62%, rgba(18, 28, 48, 0.88));
+      border-color: rgba(255, 255, 255, 0.22);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.32),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+        0 0 0 0.5px rgba(5, 9, 27, 0.40),
+        0 14px 36px rgba(4, 8, 24, 0.42),
+        0 2px 8px rgba(4, 8, 24, 0.24);
+      color: rgba(244, 248, 255, 0.96);
     }
     .lx-qm.open {
       opacity: 1;
@@ -78,7 +113,10 @@ function ensureStyles() {
       padding: 2px 6px 8px;
       font-size: 12px;
       font-weight: 600;
-      color: #8A6B56;
+      color: rgba(20, 26, 36, 0.62);
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-head {
+      color: rgba(214, 226, 244, 0.72);
     }
     .lx-qm-grid {
       display: grid;
@@ -90,35 +128,57 @@ function ensureStyles() {
       align-items: center;
       gap: 6px;
       padding: 8px 9px;
-      border: 1px solid rgba(176, 134, 102, 0.16);
+      border: 0.75px solid rgba(255, 255, 255, 0.46);
       border-radius: 12px;
-      background: rgba(255, 255, 255, 0.78);
-      color: #463226;
+      background: rgba(255, 255, 255, 0.54);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 2px rgba(22, 26, 41, 0.06);
+      color: #141a24;
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
       transition: background 120ms ease, transform 100ms ease, border-color 120ms ease;
       text-align: left;
     }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn {
+      border-color: rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      color: rgba(244, 248, 255, 0.94);
+    }
     .lx-qm-btn:hover {
-      background: #FFF3E4;
-      border-color: rgba(216, 132, 74, 0.45);
+      background: rgba(255, 255, 255, 0.80);
+      border-color: rgba(255, 255, 255, 0.72);
       transform: translateY(-1px);
     }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn:hover {
+      background: rgba(255, 255, 255, 0.17);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
     .lx-qm-btn.active {
-      background: #FDE7D2;
-      border-color: #D8844A;
-      color: #7D3F18;
+      background: rgba(255, 255, 255, 0.88);
+      border-color: rgba(20, 26, 36, 0.16);
+      color: #141a24;
       font-weight: 600;
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn.active {
+      background: rgba(255, 255, 255, 0.22);
+      border-color: rgba(255, 255, 255, 0.36);
+      color: #ffffff;
     }
     .lx-qm-btn.wide {
       grid-column: span 2;
       justify-content: center;
       margin-top: 2px;
-      background: rgba(244, 232, 218, 0.72);
+      background: rgba(235, 240, 248, 0.56);
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn.wide {
+      background: rgba(255, 255, 255, 0.12);
     }
     .lx-qm-btn.wide:hover {
-      background: #F7DEC4;
+      background: rgba(255, 255, 255, 0.84);
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn.wide:hover {
+      background: rgba(255, 255, 255, 0.20);
     }
     .lx-qm-head-title {
       display: inline-flex;
@@ -132,14 +192,20 @@ function ensureStyles() {
       width: 15px;
       height: 15px;
       flex-shrink: 0;
-      color: #8A6B56;
+      color: rgba(20, 26, 36, 0.62);
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-ico {
+      color: rgba(214, 226, 244, 0.78);
     }
     .lx-qm-ico svg {
       width: 15px;
       height: 15px;
     }
     .lx-qm-btn.active .lx-qm-ico {
-      color: #9C4E1D;
+      color: #141a24;
+    }
+    .lx-qm[data-appearance="dark"] .lx-qm-btn.active .lx-qm-ico {
+      color: #ffffff;
     }
   `;
   document.head.appendChild(style);
@@ -175,21 +241,65 @@ export function createDesktopQuickMenu(
 
   function open(at: { x: number; y: number }, state: QuickMenuState) {
     root.replaceChildren();
+    root.dataset.appearance = currentScene() === 'night' ? 'dark' : 'light';
 
+    const isHuman = state.form === 'human' || state.renderStyle === 'human';
     const head = document.createElement('div');
     head.className = 'lx-qm-head';
-    head.innerHTML = `<span class="lx-qm-head-title"><span class="lx-qm-ico">${uiIcon('paw-print')}</span><span>${escapeHtml(state.catName)}</span></span><span>随手互动</span>`;
+    head.innerHTML = `<span class="lx-qm-head-title"><span class="lx-qm-ico">${uiIcon(isHuman ? 'sparkles' : 'paw-print')}</span><span>${escapeHtml(state.catName)}</span></span><span>随手互动</span>`;
     root.append(head);
 
     const grid = document.createElement('div');
     grid.className = 'lx-qm-grid';
 
-    const items: { action: QuickAction; icon: IconName; label: string; active?: boolean; wide?: boolean }[] = state.renderStyle === 'kitten'
+    const items: { action: QuickAction; icon: IconName; label: string; active?: boolean; wide?: boolean }[] = isHuman
       ? [
+          {
+            action: state.humanProp === 'butterfly' ? 'human-prop-clear' : 'human-prop-butterfly',
+            icon: 'sparkles',
+            label: state.humanProp === 'butterfly' ? '收起光蝶' : '光蝶引路',
+            active: state.humanProp === 'butterfly',
+          },
+          {
+            action: state.humanProp === 'touch' ? 'human-prop-clear' : 'human-prop-touch',
+            icon: 'hand',
+            label: state.humanProp === 'touch' ? '结束轻抚' : '轻抚与织物',
+            active: state.humanProp === 'touch',
+          },
+          {
+            action: state.humanProp === 'breeze' ? 'human-prop-clear' : 'human-prop-breeze',
+            icon: 'feather',
+            label: state.humanProp === 'breeze' ? '停下微风' : '清风拂发',
+            active: state.humanProp === 'breeze',
+          },
+          {
+            action: state.humanProp === 'rain' ? 'human-prop-clear' : 'human-prop-rain',
+            icon: 'target',
+            label: state.humanProp === 'rain' ? '雨停放晴' : '星光雨幕',
+            active: state.humanProp === 'rain',
+          },
+          { action: 'human-greet', icon: 'heart', label: '打个招呼' },
+          { action: 'human-dance', icon: 'sparkles', label: '流行热舞' },
+          { action: 'human-ultimate', icon: 'wand', label: '大招特效' },
+          { action: 'human-entrance', icon: 'sparkles', label: '再次登场' },
+          { action: 'human-spin', icon: 'sparkles', label: '优雅转身' },
+          { action: 'human-cycle-hosiery', icon: 'palette', label: '切换丝袜' },
+          { action: 'human-next-character', icon: 'palette', label: '切换伙伴' },
+          { action: 'switch-to-cat', icon: 'cat', label: '换回灵犀猫', wide: true },
+          {
+            action: 'toggle-sfx',
+            icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
+            label: state.sfxEnabled ? '互动音效：已开启' : '开启互动音效',
+            active: state.sfxEnabled === true,
+            wide: true,
+          },
+          { action: 'open-home', icon: 'house', label: '打开灵犀主界面', wide: true },
+        ]
+      : [
           { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: state.activeToy === 'feather' ? '收起逗猫棒' : '全局逗猫棒', active: state.activeToy === 'feather' },
           { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: state.activeToy === 'yarn' ? '收起毛线球' : '物理毛线球', active: state.activeToy === 'yarn' },
           { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: state.activeToy === 'laser' ? '收起激光笔' : '激光笔', active: state.activeToy === 'laser' },
-          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
+          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束抚摸' : '摸摸头', active: state.petting },
           { action: 'pose-belly', icon: 'heart', label: '翻肚皮' },
           { action: 'feed', icon: 'fish', label: '喂小鱼干' },
           { action: 'kitten-model', icon: 'cat', label: '换个体型' },
@@ -197,27 +307,11 @@ export function createDesktopQuickMenu(
           {
             action: 'toggle-sfx',
             icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
-            label: state.sfxEnabled ? '呼噜与喵声：已开启' : '开启呼噜与喵声',
+            label: state.sfxEnabled ? '互动音效：已开启' : '开启互动音效',
             active: state.sfxEnabled === true,
             wide: true,
           },
-          { action: 'open-home', icon: 'house', label: '打开猫咪小窝', wide: true },
-        ]
-      : [
-          { action: 'feed', icon: 'fish', label: '喂小鱼干' },
-          { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束撸猫' : '摸摸头', active: state.petting },
-          { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: '毛线球', active: state.activeToy === 'yarn' },
-          { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: '逗猫棒', active: state.activeToy === 'feather' },
-          { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: '激光笔', active: state.activeToy === 'laser' },
-          { action: 'cute', icon: 'sparkles', label: '卖个萌' },
-          {
-            action: 'toggle-sfx',
-            icon: state.sfxEnabled ? 'volume-2' : 'volume-x',
-            label: state.sfxEnabled ? '呼噜与喵声：已开启' : '开启呼噜与喵声',
-            active: state.sfxEnabled === true,
-            wide: true,
-          },
-          { action: 'open-home', icon: 'house', label: '打开猫咪小窝', wide: true },
+          { action: 'open-home', icon: 'house', label: '打开灵犀主界面', wide: true },
         ];
 
     for (const item of items) {

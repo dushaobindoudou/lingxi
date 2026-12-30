@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { speakableText, SPEAK_MAX, DEFAULT_VOICE_SETTINGS, VOICE_DELIVERY } from '../src/voice.ts';
+import {
+  speakableText,
+  SPEAK_MAX,
+  DEFAULT_VOICE_SETTINGS,
+  VOICE_DELIVERY,
+  MEOW_STYLES,
+  REAL_CAT_CLIPS,
+  REAL_MEOW_MAP,
+  CAT_MODEL_PITCH,
+} from '../src/voice.ts';
 
 test('emoji, kaomoji, links, code and markdown are not read out', () => {
   assert.equal(speakableText('喵～ 🎉 搞定啦！✨'), '喵～ 搞定啦！');
@@ -29,7 +38,7 @@ test('sound is off until asked for, and every offered voice has a delivery', () 
   assert.ok(VOICE_DELIVERY[DEFAULT_VOICE_SETTINGS.voice]);
 });
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { FIXED_LINES } from '../src/data/voice-lines.ts';
 import { PERFORMANCE_DUBBING } from '../src/fx/performance-dubbing.ts';
 import { PERFORMANCES } from '../src/fx/performances.ts';
@@ -67,4 +76,38 @@ test('every set piece is dubbed, on its own beats, inside its running time', () 
     }
   }
   for (const id of Object.keys(PERFORMANCE_DUBBING)) assert.ok(PERFORMANCES.some((p) => p.id === id), `dubbing for unknown ${id}`);
+});
+
+test('running patter uses damped soft paw-pad synthesis with natural feline cadence (no harsh sine blips)', () => {
+  const voiceSrc = readFileSync(new URL('../src/voice.ts', import.meta.url), 'utf8');
+  assert.match(voiceSrc, /function pawPadTap\(/);
+  assert.doesNotMatch(voiceSrc, /patter:\s*\(ms\)\s*=>\s*\{[^}]*blip\('sine',\s*230/);
+  // Click-free smooth attack ramp in blip()
+  assert.match(voiceSrc, /linearRampToValueAtTime\(peak,\s*t \+ attack\)/);
+});
+
+test('creepy pitched-up systemSpeak fallback is removed (pure edge-tts + packed audio)', () => {
+  const voiceSrc = readFileSync(new URL('../src/voice.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(voiceSrc, /function systemSpeak\(/);
+  assert.doesNotMatch(voiceSrc, /utterance\.pitch\s*=\s*1\.6/);
+});
+
+test('real cat MP3 recordings ship in public/sfx/cat and cover every meow style + purr loop', () => {
+  for (const clip of REAL_CAT_CLIPS) {
+    const file = new URL(`../public/sfx/cat/${clip}.mp3`, import.meta.url);
+    assert.ok(existsSync(file) && statSync(file).size > 4000, `real cat clip ${clip}.mp3 missing or too small`);
+  }
+  for (const style of MEOW_STYLES) {
+    const pool = REAL_MEOW_MAP[style];
+    assert.ok(Array.isArray(pool) && pool.length > 0, `missing real cat clip pool for ${style}`);
+    for (const id of pool) {
+      assert.ok(REAL_CAT_CLIPS.includes(id), `unknown real cat clip ${id} in ${style}`);
+    }
+  }
+  for (const model of ['lingxi', 'a', 'b', 'c', 'e']) {
+    const rate = CAT_MODEL_PITCH[model];
+    assert.ok(rate >= 0.90 && rate <= 1.12, `unexpected pitch tint ${rate} for ${model}`);
+  }
+  const copyScript = readFileSync(new URL('../../../scripts/copy-voice-pack.mjs', import.meta.url), 'utf8');
+  assert.match(copyScript, /public\/sfx\/cat/);
 });

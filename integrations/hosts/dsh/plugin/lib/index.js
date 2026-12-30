@@ -210,6 +210,12 @@ export function buildTools() {
           kind: { type: 'string', enum: KINDS, description: '任务种类，默认 other' },
           mood: { type: 'string', enum: MOODS, description: '这件事的心情——最有价值的字段' },
           progress: { type: 'number', description: '0..1，长任务的进度' },
+          action: {
+            type: 'string',
+            description:
+              '可选，只在重点时刻给一个动作 id（先查 lingxi_capabilities）：重要交付、里程碑、风险解除。' +
+              '只覆盖这一条事件的动作，一次任务最多一次；不认识的 id 会被忽略并回退到默认动作。',
+          },
         },
         required: ['state', 'taskId', 'summary'],
       },

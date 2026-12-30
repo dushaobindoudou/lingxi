@@ -36,11 +36,11 @@ export interface Reaction {
 /** Within this many pixels the cat is close enough to strike at the toy. */
 const STRIKE_RANGE = 90;
 /** Beyond this it is still closing the distance and should just run. */
-const STALK_RANGE = 300;
+const STALK_RANGE = 290;
 /** Above this the toy is moving too fast to set up for; the cat just chases. */
-const FAST_TOY = 220;
+const FAST_TOY = 240;
 /** A ball or a dot slower than this has come to rest, and closer than this it is just batted. */
-const RESTING_TOY = 25;
+const RESTING_TOY = 30;
 const GROUND_STALK_MIN = 120;
 
 /**
@@ -54,38 +54,28 @@ export function pickToyReaction(situation: ToySituation, random = Math.random): 
   // A contact swat must not starve the wand jump on every approach.
   if (playingClip && !(kind === 'feather' && playingClip === 'toy-swat')) return null;
 
-  // A wand held still just out of reach is the classic set-up: the cat drops, waits, and
-  // springs. This is the single most recognisable thing a cat does at a toy.
-  // Only for the wand: a ball or a laser dot on the floor is run down and batted where it lies. Crouched or
-  // pouncing halfway, the cat stopped short of it for seconds ("他应该跑到玩具然后去玩，而不应该中途停下来").
-  if (kind === 'feather' && distance > STRIKE_RANGE && distance < STALK_RANGE && toySpeed < 60) {
-    return random() < 0.55 ? { clip: 'stalk-crouch', cooldownMs: 3200 } : { clip: 'pounce', cooldownMs: 2600 };
+  // Feather wand teasing at mid-range: classic feline butt-wiggle crouch or explosive spring!
+  if (kind === 'feather' && distance > STRIKE_RANGE && distance < STALK_RANGE && toySpeed < 95) {
+    return random() < 0.56 ? { clip: 'stalk-crouch', cooldownMs: 2600 } : { clip: 'pounce', cooldownMs: 2400 };
   }
 
-  // A ball or a dot that has come to rest a little way off: now and then the cat drops and wiggles at it, or pounces
-  // onto it (as 0.4.0 did for every toy). Only once it has stopped, and not every time - the rest it is run down and
-  // batted, so the chase never keeps stalling halfway (79db00d). The roll is held by its cooldown, so asking every
-  // frame is still one decision per stop.
+  // A laser dot or stopped ball resting at mid-range: cute butt-wiggle stalk or pounce!
   if (kind !== 'feather' && !held && distance > GROUND_STALK_MIN && distance < STALK_RANGE && toySpeed < RESTING_TOY) {
     const roll = random();
-    if (roll < 0.2) return { clip: 'stalk-crouch', cooldownMs: 3200 };
-    if (roll < 0.45) return { clip: 'pounce', cooldownMs: 4000 };
-    return { clip: null, cooldownMs: 2500 };
+    if (roll < 0.25) return { clip: 'stalk-crouch', cooldownMs: 2600 };
+    if (roll < 0.55) return { clip: 'pounce', cooldownMs: 3000 };
+    return { clip: null, cooldownMs: 2200 };
   }
 
-  // In range and the toy is dangling or being twitched about: rear up for it or jump at it.
-  // The wand hangs from above, so reaching upward is the honest response; the laser is on the
-  // floor, so the cat swats rather than rears.
+  // Close strike range: jump or rear up for the dangling feather wand, or stretch up for a held yarn ball!
   if (distance <= STRIKE_RANGE && toySpeed < FAST_TOY) {
     if (kind === 'feather') {
-      // half the time it jumps for it, half it rears up and bats at it with both paws (0.4.0's mix)
-      return random() < 0.5 ? { clip: 'hop-catch', cooldownMs: 2800 } : { clip: 'rear-up', cooldownMs: 3000 };
+      return random() < 0.52 ? { clip: 'hop-catch', cooldownMs: 2200 } : { clip: 'rear-up', cooldownMs: 2400 };
     }
     if (kind === 'yarn' && held) {
-      // Held out of reach on the pointer - it stretches up for it rather than batting your hand.
-      return { clip: 'rear-up', cooldownMs: 2800 };
+      return { clip: 'rear-up', cooldownMs: 2400 };
     }
-    if (random() < 0.35) return { clip: 'play-bow', cooldownMs: 3000 };
+    if (random() < 0.30) return { clip: 'play-bow', cooldownMs: 2800 };
   }
 
   return null;

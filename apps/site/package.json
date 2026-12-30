@@ -1,0 +1,16 @@
+{
+  "name": "lingxi-site",
+  "private": true,
+  "version": "2.1.0",
+  "type": "module",
+  "description": "Lingxi for macOS · bilingual website and product demo",
+  "scripts": {
+    "dev": "vite --port 1466 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --port 1467",
+    "deploy": "vite build && npx -y wrangler@4 deploy"
+  },
+  "devDependencies": {
+    "vite": "^8.0.16"
+  }
+}

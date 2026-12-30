@@ -45,6 +45,15 @@ export const BUILT_IN_EXPRESSIONS: Record<string, FaceState> = {
   '左眼眨': {eye:'wink-left',brow:'raise',mouth:'cat',ear:'neutral',symbol:'none'},
   '右眼眨': {eye:'wink-right',brow:'raise',mouth:'cat',ear:'neutral',symbol:'none'},
   '闪亮': {eye:'sparkle',brow:'none',mouth:'cat',ear:'forward',symbol:'heart'},
+  // Unified 16-emotion parity with humanoid companions
+  '调皮': {eye:'wink-right',brow:'raise',mouth:'tongue',ear:'forward',symbol:'none'},
+  '惊讶': {eye:'wide',brow:'raise',mouth:'open',ear:'forward',symbol:'exclaim'},
+  '专注': {eye:'slit',brow:'flat',mouth:'flat',ear:'forward',symbol:'none'},
+  '困倦': {eye:'half',brow:'sad',mouth:'flat',ear:'neutral',symbol:'sleep'},
+  '难过': {eye:'tearful',brow:'sad',mouth:'frown',ear:'back',symbol:'sweat'},
+  '傲娇': {eye:'side',brow:'furrow',mouth:'cat',ear:'airplane',symbol:'heart'},
+  '无语': {eye:'half',brow:'flat',mouth:'flat',ear:'airplane',symbol:'sweat'},
+  '心动': {eye:'heart',brow:'raise',mouth:'cat',ear:'forward',symbol:'heart'},
 };
 
 export let expressions: Record<string, FaceState> = { ...BUILT_IN_EXPRESSIONS };

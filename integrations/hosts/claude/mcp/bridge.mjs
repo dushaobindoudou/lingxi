@@ -400,4 +400,11 @@ export const bridge = {
       body: JSON.stringify(stamp({ text, ...when })),
     });
   },
+
+  cancelReminder: async (id) => {
+    await ensureRegistered();
+    return call(`/reminders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
 };

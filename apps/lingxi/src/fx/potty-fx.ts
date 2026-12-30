@@ -1,26 +1,24 @@
-// What the cat leaves on the floor, and the air round it. A poop comes down onto the floor under its rump the way soft
-// serve does - a soft coil laid round and round from the bottom up, narrowing to a curled tip - and is later covered
-// over with sand. (Flung at the glass, the first version read as two potatoes stuck to the screen; a cat does its
-// business on the ground.) A fart is a few soft puffs of air from under the tail, swelling and drifting off.
-//
-// Both are drawn on their own 2D canvas / elements over the cat: the cat does this with its rump to the viewer, so what
-// lands on the floor under the rump lies in front of the cat (on the floor layer, under the cat, it was hidden behind
-// its haunches the whole time it came down).
+// What the cat leaves on the floor, and the air round it.
+// Realistic-proportioned feline potty visuals tailored to the 3D kitten renderer:
+//   - Poop drops naturally in 3 small organic rounded segments from under the squatting tail onto the floor
+//     (matching the 3 plop audio cues, with grounded contact shadow & natural squash-bounce — no giant
+//     cartoon soft-serve tower or stiff mid-air brown line!). When the cat turns to rake sand, granular
+//     litter mounds naturally over the spot and settles away.
+//   - Pee arcs softly into a reflective warm floor puddle beneath the paws and dries naturally.
+//   - Fart emits airy, soft pale-sage puffs drifting gently off from under the tail.
 
-// sizes in CSS px for a cat ~250 px tall (the effect's `scale`): the coil's base `width` and `height`, how many `turns`
-// it makes, its rope's `thickness` at the bottom (thinning toward the top by `thinning`), and how far the strand it
-// comes down on reaches up toward the rump
-const SOFT_SERVE = { width: 46, height: 40, turns: 3.1, thickness: 9, thinning: 0.5, steps: 150 };
+// Realistic cat-proportioned poop cluster (CSS px for a cat ~250 px tall): compact, grounded, never obscuring legs
+const POOP_CLUSTER = { width: 28, height: 19 };
 // pee: the puddle's size when the stream is done (CSS px for a cat ~250 px tall), how long it takes to dry after, and
 // the stream's thickness where it leaves the cat and where it lands
-const PUDDLE = { width: 100, height: 28, drySeconds: 4, streamFrom: 1.6, streamTo: 3.4 };
+const PUDDLE = { width: 88, height: 24, drySeconds: 4, streamFrom: 1.5, streamTo: 3.0 };
 // the puffs: how many, how big (CSS px for a cat ~250 px tall), how long, how far they drift
-const PUFF = { count: 5, size: 54, seconds: 1.7, drift: 75 };
+const PUFF = { count: 5, size: 46, seconds: 1.6, drift: 68 };
 
 export interface PottyFx {
   /**
-   * A soft-serve poop under the rump: comes down over `buildMs` from `from` (the rump) onto the floor at `at`, sits,
-   * and from `coverAtMs` is buried under sand, gone by `goneAtMs`.
+   * Realistic 3-segment feline poop dropping from `from` (the rump) onto the floor at `at` over `buildMs`,
+   * sitting with subtle steam, then buried under granular litter from `coverAtMs` and gone by `goneAtMs`.
    */
   softServe(from: () => { x: number; y: number }, at: { x: number; y: number }, scale: number, buildMs: number, coverAtMs: number, goneAtMs: number): void;
   /**
@@ -33,52 +31,121 @@ export interface PottyFx {
   clear(): void;
 }
 
+interface PoopSegment {
+  /** Start time fraction within buildMs (synced to the 3 plop beats). */
+  t0: number;
+  /** Drop travel duration (ms). */
+  fallMs: number;
+  /** Final resting offset relative to floor point `at` (unscaled px). */
+  ox: number;
+  oy: number;
+  /** Capsule length & radius (unscaled px) and resting tilt (rad). */
+  len: number;
+  rad: number;
+  angle: number;
+}
+
+const POOP_SEGMENTS: readonly PoopSegment[] = [
+  { t0: 0.00, fallMs: 220, ox: -5.5, oy: 1.5,  len: 13.5, rad: 4.6, angle: 0.22 },
+  { t0: 0.36, fallMs: 220, ox: 4.5,  oy: -0.5, len: 12.5, rad: 4.3, angle: -0.28 },
+  { t0: 0.72, fallMs: 210, ox: -0.8, oy: -4.2, len: 10.5, rad: 3.8, angle: 0.14 },
+];
+
 export function createPottyFx(floor: () => HTMLElement | null, top: () => HTMLElement | null): PottyFx {
   const live = new Set<{ stop(): void }>();
   return {
     softServe(from, at, scale, buildMs, coverAtMs, goneAtMs) {
+      // Draw on top layer so it remains clearly visible in front of the 3/4 rear-facing cat's haunches,
+      // while staying compact and firmly grounded at `at` so it never looks pasted across the legs.
       const host = top() ?? floor();
       if (!host) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = SOFT_SERVE.width * scale * 2.2, h = SOFT_SERVE.height * scale * 1.9;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-      canvas.style.cssText = `position:absolute;left:${at.x - w / 2}px;top:${at.y - h + SOFT_SERVE.height * scale * 0.3}px;width:${w}px;height:${h}px;pointer-events:none`;
-      host.append(canvas);
-      // the strand coming down from the rump
-      const strand = document.createElement('canvas');
-      strand.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
       const rect = host.getBoundingClientRect();
-      strand.width = Math.round(rect.width * dpr); strand.height = Math.round(rect.height * dpr);
-      host.append(strand);
-      const g = canvas.getContext('2d')!, sg = strand.getContext('2d')!;
-      const sand = Array.from({ length: 70 }, () => ({ a: Math.random() * Math.PI * 2, r: Math.sqrt(Math.random()), s: 0.6 + Math.random() * 1.4, t: Math.random() }));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+      host.append(canvas);
+      const g = canvas.getContext('2d')!;
+      const sand = Array.from({ length: 84 }, () => ({
+        a: Math.random() * Math.PI * 2,
+        r: Math.sqrt(Math.random()),
+        s: 0.7 + Math.random() * 1.45,
+        t: Math.random(),
+        shade: Math.random(),
+      }));
       const start = performance.now();
       let frame = 0;
-      const stop = () => { cancelAnimationFrame(frame); canvas.remove(); strand.remove(); live.delete(handle); };
+      const stop = () => { cancelAnimationFrame(frame); canvas.remove(); live.delete(handle); };
       const handle = { stop };
       live.add(handle);
+
       const tick = (now: number) => {
         const ms = now - start;
         if (ms >= goneAtMs) { stop(); return; }
-        const built = Math.min(1, ms / buildMs);
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        g.clearRect(0, 0, w, h);
-        const base = { x: w / 2, y: h - SOFT_SERVE.height * scale * 0.3 };
-        drawSoftServe(g, base, scale, easeOut(built));
-        // buried: sand heaped over it, then the heap settles away
-        const cover = clamp01((ms - coverAtMs) / 900);
-        if (cover > 0) drawSand(g, base, scale, cover, sand);
-        const fade = clamp01((goneAtMs - ms) / 500);
-        canvas.style.opacity = String(fade);
-        // the strand from the rump while it is still coming
-        sg.setTransform(dpr, 0, 0, dpr, 0, 0);
-        sg.clearRect(0, 0, rect.width, rect.height);
-        if (built < 1) {
-          const top = from(), tipY = at.y - SOFT_SERVE.height * scale * easeOut(built) * 0.95;
-          sg.strokeStyle = '#6f4527'; sg.lineCap = 'round'; sg.lineWidth = SOFT_SERVE.thickness * scale * 0.7;
-          sg.beginPath(); sg.moveTo(top.x - rect.left, top.y - rect.top); sg.lineTo(at.x - rect.left, tipY - rect.top); sg.stroke();
+        g.clearRect(0, 0, rect.width, rect.height);
+
+        const fade = clamp01((goneAtMs - ms) / 550);
+        g.globalAlpha = fade;
+
+        const baseX = at.x - rect.left;
+        const baseY = at.y - rect.top;
+        const rump = from();
+        const rumpX = rump.x - rect.left;
+        const rumpY = rump.y - rect.top;
+
+        // Soft ambient floor shadow growing as each segment lands
+        let landedCount = 0;
+        for (const seg of POOP_SEGMENTS) {
+          const segStart = seg.t0 * buildMs;
+          const elapsed = ms - segStart;
+          if (elapsed >= seg.fallMs) landedCount++;
         }
+        const cover = clamp01((ms - coverAtMs) / 950);
+        if (landedCount > 0 || cover > 0) {
+          const shGrow = Math.max(landedCount / POOP_SEGMENTS.length, cover);
+          g.fillStyle = `rgba(38, 24, 14, ${0.22 * shGrow})`;
+          g.beginPath();
+          g.ellipse(
+            baseX,
+            baseY + 2.5 * scale,
+            (POOP_CLUSTER.width * 0.56 + cover * 11) * scale,
+            (POOP_CLUSTER.width * 0.19 + cover * 4) * scale,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          g.fill();
+        }
+
+        // Draw each organic poop segment: gravity drop from rump -> gentle squash bounce -> settle on floor
+        for (const seg of POOP_SEGMENTS) {
+          const segStart = seg.t0 * buildMs;
+          const elapsed = ms - segStart;
+          if (elapsed < 0) continue;
+          const fallU = clamp01(elapsed / seg.fallMs);
+          const fallEase = fallU * fallU; // gravity acceleration
+          const landMs = elapsed - seg.fallMs;
+          const bounce = landMs > 0 && landMs < 200
+            ? Math.sin((landMs / 200) * Math.PI) * 0.18
+            : 0;
+          const targetX = baseX + seg.ox * scale;
+          const targetY = baseY + seg.oy * scale;
+          const sx = rumpX + (targetX - rumpX) * fallEase;
+          const sy = rumpY + (targetY - rumpY) * fallEase;
+          const squashX = 1 + bounce;
+          const squashY = 1 - bounce * 0.85;
+          const tilt = fallU < 1 ? (Math.PI * 0.42 * (1 - fallEase) + seg.angle * fallEase) : seg.angle;
+          drawPoopCapsule(g, sx, sy, seg.len * scale * squashX, seg.rad * scale * squashY, tilt);
+        }
+
+        // Granular cat-litter mound gradually raked over the spot when the cat digs
+        if (cover > 0) {
+          drawSandMound(g, { x: baseX, y: baseY }, scale, cover, sand);
+        }
+
+        g.globalAlpha = 1;
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
@@ -143,23 +210,24 @@ export function createPottyFx(floor: () => HTMLElement | null, top: () => HTMLEl
           }
           pg.globalAlpha = 1;
         }
-        // the stream: from the rump, arcing out and down onto the floor - thin where it leaves the cat
+        // the stream: from the squatting rump, arcing gently down into the puddle right beneath
         const sg = stream.g;
         sg.setTransform(dpr, 0, 0, dpr, 0, 0);
         sg.clearRect(0, 0, stream.rect.width, stream.rect.height);
-        const fade = Math.min(1, t / 150, (ms - t) / 250);
+        const fade = Math.min(1, t / 160, (ms - t) / 260);
         if (fade > 0) {
           const f = from(), fx0 = f.x - stream.rect.left, fy0 = f.y - stream.rect.top;
-          const cx = fx0 + (x - fx0) * 0.55 + (x > fx0 ? 8 : -8) * scale, cy = fy0 + (y - fy0) * 0.15;
+          const cx = fx0 + (x - fx0) * 0.52 + (x >= fx0 ? 3 : -3) * scale;
+          const cy = fy0 + (y - fy0) * 0.24;
           const at2 = (u: number) => ({ x: (1 - u) ** 2 * fx0 + 2 * (1 - u) * u * cx + u * u * x, y: (1 - u) ** 2 * fy0 + 2 * (1 - u) * u * cy + u * u * y });
           sg.lineCap = 'round';
           for (let i = 0; i < 16; i++) {
             const a = at2(i / 16), b = at2((i + 1) / 16);
             const w = (PUDDLE.streamFrom + (PUDDLE.streamTo - PUDDLE.streamFrom) * (i / 16)) * scale;
-            sg.strokeStyle = `rgba(226, 192, 80, ${0.75 * fade})`; sg.lineWidth = w;
+            sg.strokeStyle = `rgba(226, 192, 80, ${0.72 * fade})`; sg.lineWidth = w;
             sg.beginPath(); sg.moveTo(a.x, a.y); sg.lineTo(b.x, b.y); sg.stroke();
-            sg.strokeStyle = `rgba(255, 250, 225, ${0.6 * fade})`; sg.lineWidth = w * 0.3;
-            sg.beginPath(); sg.moveTo(a.x - w * 0.2, a.y); sg.lineTo(b.x - w * 0.2, b.y); sg.stroke();
+            sg.strokeStyle = `rgba(255, 250, 225, ${0.55 * fade})`; sg.lineWidth = w * 0.28;
+            sg.beginPath(); sg.moveTo(a.x - w * 0.18, a.y); sg.lineTo(b.x - w * 0.18, b.y); sg.stroke();
           }
         }
         frame = requestAnimationFrame(tick);
@@ -198,64 +266,77 @@ export function createPottyFx(floor: () => HTMLElement | null, top: () => HTMLEl
   };
 }
 
-/** The coil laid so far (`built` 0..1, from the bottom up), round a base point on the floor. */
-function drawSoftServe(g: CanvasRenderingContext2D, base: { x: number; y: number }, scale: number, built: number) {
-  if (built <= 0) return;
-  const S = SOFT_SERVE;
-  // its shadow on the floor
-  g.fillStyle = 'rgba(40, 24, 12, 0.18)';
-  g.beginPath(); g.ellipse(base.x, base.y + 2 * scale, S.width * scale * 0.62, S.width * scale * 0.18, 0, 0, Math.PI * 2); g.fill();
-  // the rope as overlapping round blobs along a narrowing spiral, the ones round the back drawn first
-  const blobs: { x: number; y: number; r: number; depth: number; t: number }[] = [];
-  const last = Math.floor(S.steps * built);
-  for (let i = 0; i <= last; i++) {
-    const t = i / S.steps;
-    const angle = t * S.turns * Math.PI * 2;
-    const radius = S.width * scale * 0.5 * (1 - t) ** 0.85;
-    const thick = S.thickness * scale * (1 - S.thinning * t);
-    blobs.push({
-      x: base.x + Math.cos(angle) * radius,
-      // seen from a little above: the coil's round squashed, each turn higher
-      y: base.y - S.height * scale * t + Math.sin(angle) * radius * 0.32 - thick * 0.6,
-      r: thick, depth: Math.sin(angle) + t * 3, t,
-    });
-  }
-  // the curled tip
-  if (built >= 1) {
-    const top = blobs[blobs.length - 1];
-    for (let k = 1; k <= 6; k++) blobs.push({ x: top.x + Math.sin(k * 0.55) * 3 * scale, y: top.y - k * 1.3 * scale, r: top.r * (1 - k / 8), depth: 10 + k, t: 1 });
-  }
-  blobs.sort((a, b) => a.depth - b.depth);
-  for (const b of blobs) {
-    const shade = g.createRadialGradient(b.x - b.r * 0.35, b.y - b.r * 0.4, b.r * 0.1, b.x, b.y, b.r);
-    shade.addColorStop(0, '#a87a52');
-    shade.addColorStop(0.55, '#7c5132');
-    shade.addColorStop(1, '#4f311c');
-    g.fillStyle = shade;
-    g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
-  }
-  // a soft gloss along the coil's upper edges
-  g.fillStyle = 'rgba(255, 236, 214, 0.28)';
-  for (const b of blobs) if (b.depth > 0.3) { g.beginPath(); g.ellipse(b.x - b.r * 0.3, b.y - b.r * 0.45, b.r * 0.35, b.r * 0.18, -0.4, 0, Math.PI * 2); g.fill(); }
+/** One organic, slightly tapered warm-brown feline poop segment with studio shading & soft gloss. */
+function drawPoopCapsule(g: CanvasRenderingContext2D, x: number, y: number, len: number, rad: number, angle: number) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(angle);
+  const half = Math.max(rad * 0.6, len * 0.5 - rad * 0.4);
+  // Subtle contact shadow right beneath this segment
+  g.fillStyle = 'rgba(32, 18, 8, 0.22)';
+  g.beginPath();
+  g.ellipse(0, rad * 0.72, half + rad * 0.85, rad * 0.55, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Organic slightly curved sausage silhouette
+  const grad = g.createLinearGradient(0, -rad, 0, rad);
+  grad.addColorStop(0, '#9e6f47');
+  grad.addColorStop(0.45, '#734828');
+  grad.addColorStop(1, '#472a15');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.moveTo(-half, -rad * 0.88);
+  g.quadraticCurveTo(0, -rad * 1.12, half, -rad * 0.82);
+  g.arc(half, 0, rad * 0.82, -Math.PI / 2, Math.PI / 2);
+  g.quadraticCurveTo(0, rad * 1.05, -half, rad * 0.88);
+  g.arc(-half, 0, rad * 0.88, Math.PI / 2, -Math.PI / 2);
+  g.closePath();
+  g.fill();
+
+  // Natural subtle crease & warm top specular highlight
+  g.strokeStyle = 'rgba(54, 30, 14, 0.34)';
+  g.lineWidth = Math.max(0.8, rad * 0.22);
+  g.beginPath();
+  g.moveTo(-half * 0.15, -rad * 0.55);
+  g.quadraticCurveTo(half * 0.05, 0, -half * 0.05, rad * 0.55);
+  g.stroke();
+
+  g.fillStyle = 'rgba(255, 238, 218, 0.28)';
+  g.beginPath();
+  g.ellipse(-half * 0.12, -rad * 0.38, Math.max(1.5, half * 0.62), Math.max(0.9, rad * 0.26), -0.08, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
 }
 
-/** Sand heaped over it (`cover` 0..1): grains falling in from round it, then a low mound. */
-function drawSand(g: CanvasRenderingContext2D, base: { x: number; y: number }, scale: number, cover: number, grains: { a: number; r: number; s: number; t: number }[]) {
-  const S = SOFT_SERVE;
-  const mound = g.createRadialGradient(base.x, base.y - S.height * scale * 0.25, 2, base.x, base.y - S.height * scale * 0.2, S.width * scale * 0.75);
-  mound.addColorStop(0, `rgba(222, 200, 156, ${0.95 * cover})`);
-  mound.addColorStop(0.7, `rgba(206, 182, 134, ${0.9 * cover})`);
-  mound.addColorStop(1, 'rgba(206, 182, 134, 0)');
+/** Granular cat-litter mound raked over the spot (`cover` 0..1) so it looks genuinely buried in sand. */
+function drawSandMound(
+  g: CanvasRenderingContext2D,
+  base: { x: number; y: number },
+  scale: number,
+  cover: number,
+  grains: { a: number; r: number; s: number; t: number; shade: number }[],
+) {
+  const rx = (POOP_CLUSTER.width * 0.68 + 9 * cover) * scale;
+  const ry = (POOP_CLUSTER.height * 0.36 + 7 * cover) * scale;
+  const cy = base.y - 3.5 * scale * cover;
+  const mound = g.createRadialGradient(base.x - rx * 0.14, cy - ry * 0.35, 1.5, base.x, cy, rx);
+  mound.addColorStop(0, `rgba(232, 212, 172, ${0.96 * cover})`);
+  mound.addColorStop(0.68, `rgba(210, 185, 138, ${0.92 * cover})`);
+  mound.addColorStop(1, 'rgba(196, 170, 122, 0)');
   g.fillStyle = mound;
-  g.beginPath(); g.ellipse(base.x, base.y - S.height * scale * 0.28 * cover, S.width * scale * 0.72, S.height * scale * (0.25 + 0.45 * cover), 0, 0, Math.PI * 2); g.fill();
+  g.beginPath();
+  g.ellipse(base.x, cy, rx, ry, 0, 0, Math.PI * 2);
+  g.fill();
+
   for (const grain of grains) {
     if (grain.t > cover) continue;
-    const x = base.x + Math.cos(grain.a) * grain.r * S.width * scale * 0.7;
-    const y = base.y - S.height * scale * 0.3 * cover + Math.sin(grain.a) * grain.r * S.height * scale * 0.5;
-    g.fillStyle = 'rgba(176, 150, 104, 0.8)';
-    g.beginPath(); g.arc(x, y, grain.s * scale, 0, Math.PI * 2); g.fill();
+    const gx = base.x + Math.cos(grain.a) * grain.r * rx * 0.88;
+    const gy = cy + Math.sin(grain.a) * grain.r * ry * 0.82;
+    g.fillStyle = grain.shade > 0.5 ? 'rgba(168, 140, 94, 0.82)' : 'rgba(244, 228, 196, 0.78)';
+    g.beginPath();
+    g.arc(gx, gy, grain.s * scale, 0, Math.PI * 2);
+    g.fill();
   }
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const easeOut = (v: number) => 1 - (1 - v) * (1 - v);

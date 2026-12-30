@@ -21,6 +21,7 @@ export interface BubbleAttribution {
 }
 
 import { createGlass, type Glass } from './glass.ts';
+import { affection } from './affection.ts';
 import { createPottyFx } from './potty-fx.ts';
 
 export interface StageFx {
@@ -136,21 +137,56 @@ export interface BubbleStyle {
   /** round = a normal bubble, rect = square corners, cloud = a thought bubble, spiky = a shout. */
   shape: 'round' | 'rect' | 'cloud' | 'spiky';
   shadow: boolean;
+  /** Visual material: classic warm cat-eared bubble or studio-matched Liquid Glass. */
+  variant?: 'cat' | 'liquid-glass';
+  /** Light crystal glass or dark obsidian glass (for liquid-glass variant). */
+  appearance?: 'light' | 'dark';
+  /** Active character id when customized per companion (e.g. keqing, huangquan). */
+  personaId?: string;
+  /** Optional character display label for persona styling. */
+  personaLabel?: string;
+  /** Layered translucent refractive fill gradient (liquid-glass). */
+  glassGradient?: string;
+  /** Specular top rim highlight (liquid-glass). */
+  glassRimTop?: string;
+  /** Soft coloured bottom bounce rim (liquid-glass). */
+  glassRimBottom?: string;
+  /** Hairline outer edge ring for optical separation against any desktop wallpaper. */
+  glassOuterBorder?: string;
+  /** Subtle interior optical glow tint. */
+  glassGlow?: string;
+  /** Accent highlight for chips. */
+  glassAccent?: string;
+  /** Backdrop blur radius, e.g. '16px'. */
+  glassBlur?: string;
+  /** Scene-adapted optical ink shadow (mirrors --ink-glass-shadow in studio.css). */
+  textShadow?: string;
 }
 
 export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
-  background: 'rgba(255, 252, 247, 0.92)',
-  // Warm frosted-glass pill: soft dark cocoa text, delicate warm hairline border, compact & refined.
-  text: '#46362C',
-  accentText: '#8E6F5B',
-  border: 'rgba(176, 134, 102, 0.28)',
+  background: '#ffffff',
+  text: '#111720',
+  accentText: '#111720',
+  border: '#ffffff8f',
   borderWidth: 1,
-  radius: 16,
-  fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif',
-  fontSize: 12.5,
+  radius: 23,
+  fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+  fontSize: 16,
   fontWeight: 500,
   shape: 'round',
   shadow: true,
+  variant: 'liquid-glass',
+  appearance: 'light',
+  personaId: undefined,
+  personaLabel: undefined,
+  glassGradient: 'linear-gradient(155deg, #ffffffec, #ffffffd4 62%, #ffffffe3)',
+  glassRimTop: '#fffffff2',
+  glassRimBottom: '#ffffff6b',
+  glassOuterBorder: '#171d2a1c',
+  glassGlow: '#9b6b4f15',
+  glassAccent: '#9b6b4f',
+  glassBlur: '0px',
+  textShadow: '0 .5px 1px #ffffffef, 0 0 4px #ffffffcc',
 };
 
 const STYLE_ID = 'lingxi-fx-styles';
@@ -162,9 +198,9 @@ const CSS = `
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  z-index: 2;
+  z-index: 4;
 }
-.lingxi-fx-layer.lingxi-fx-floor { z-index: auto; }
+.lingxi-fx-layer.lingxi-fx-floor { z-index: 1; }
 .lingxi-fx-hand {
   position: absolute;
   font-size: 64px;
@@ -192,23 +228,34 @@ const CSS = `
   55%  { opacity: 1; }
   100% { opacity: 0; }
 }
-.lingxi-fx-heart {
-  position: absolute;
-  font-size: 26px;
-  line-height: 1;
-  will-change: transform, opacity;
-  animation: lingxi-heart-rise var(--dur) cubic-bezier(.25,.6,.3,1) forwards;
-}
 .lingxi-fx-potty { position:absolute; width:120px; height:70px; transform:translate(-50%,-50%); animation:lingxi-potty var(--dur) ease-in-out forwards; }
 .lingxi-fx-potty svg { width:100%; height:100%; overflow:visible; }
 @keyframes lingxi-potty { 0% { opacity:0; transform:translate(-50%,-50%) scale(.35); } 18%,75% { opacity:1; transform:translate(-50%,-50%) scale(1); } 100% { opacity:0; transform:translate(-50%,-50%) scale(1.1); } }
-.lingxi-fx-accent { position:absolute; color:#b49c73; font-size:24px; font-weight:300; animation:lingxi-accent 950ms ease-out forwards; }
-@keyframes lingxi-accent { from { opacity:0; transform:translate(-50%,0) scale(.5); } 25% { opacity:.8; } to { opacity:0; transform:translate(calc(-50% + var(--dx)),var(--dy)) scale(1.2); } }
-@keyframes lingxi-heart-rise {
-  0%   { opacity: 0; transform: translate(-50%, 0) scale(.4) rotate(var(--tilt)); }
-  14%  { opacity: 1; transform: translate(-50%, -14px) scale(1.12) rotate(var(--tilt)); }
-  100% { opacity: 0; transform: translate(calc(-50% + var(--drift)), var(--rise)) scale(.85) rotate(var(--tilt)); }
+.lingxi-fx-scent {
+  position: absolute;
+  width: 44px;
+  height: 54px;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  animation: lingxi-scent-rise 1850ms ease-out forwards;
 }
+@keyframes lingxi-scent-rise {
+  0%   { opacity: 0; transform: translate(-50%, -80%) scale(0.7); }
+  22%  { opacity: 0.78; transform: translate(-50%, -102%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -148%) scale(1.16); }
+}
+.lingxi-fx-sand-grain {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: lingxi-sand-arc var(--dur) cubic-bezier(.22,.68,.4,1) forwards;
+}
+@keyframes lingxi-sand-arc {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }
+  18%  { opacity: 0.95; transform: translate(calc(-50% + var(--mx)), calc(-50% + var(--my))) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.7); }
+}
+
 /* 集中線. Centred ON the focus point rather than covering the layer, so the element can simply
    be moved to follow a subject that is travelling. The group scales down toward its own centre
    while fading, so the lines appear to rush inward at whatever they are centred on. */
@@ -245,10 +292,12 @@ const CSS = `
   0%, 100% { opacity: 0; }
   18%, 76% { opacity: 1; }
 }
-.lingxi-fx-tilted { animation: lingxi-tilt var(--dur) cubic-bezier(.36,.07,.19,.97); }
+/* Use individual CSS transform properties (rotate / translate) so shaking & tilting NEVER clobber
+   the 3D kitten canvas's inline transform: translate3d(left, top, 0) screen positioning! */
+.lingxi-fx-tilted { animation: lingxi-tilt var(--dur) cubic-bezier(.36,.07,.19,.97); transform-origin: 50% 60%; }
 @keyframes lingxi-tilt {
-  0%, 100% { transform: rotate(0deg); }
-  22%, 70% { transform: rotate(var(--deg)); }
+  0%, 100% { rotate: 0deg; }
+  22%, 70% { rotate: var(--deg); }
 }
 .lingxi-fx-tap-ripple {
   position: absolute;
@@ -267,76 +316,112 @@ const CSS = `
 .lingxi-fx-bubble {
   position: absolute;
   --bubble-y: -100%;
+  --bubble-tail-x: 50%;
   transform: translate(-50%, var(--bubble-y));
   width: max-content;
-  max-width: min(256px, calc(100% - 24px));
+  max-width: min(264px, calc(100% - 28px));
+  min-width: 64px;
   box-sizing: border-box;
-  padding: 7px 13px;
+  padding: 9px 15px;
   border-radius: var(--bubble-radius);
   border: var(--bubble-border-width) solid var(--bubble-border);
   background: var(--bubble-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--bubble-text);
   font-family: var(--bubble-font);
   font-size: var(--bubble-size);
   font-weight: var(--bubble-weight);
   line-height: 1.5;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.015em;
   text-align: left;
   white-space: pre-wrap;
   word-break: normal;
   overflow-wrap: anywhere;
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - 36px);
   display: flex;
   flex-direction: column;
-  box-shadow: var(--bubble-shadow);
-  animation: lingxi-bubble-in 220ms cubic-bezier(.22,1,.36,1) forwards;
-  transform-origin: 50% 100%;
+  box-shadow: var(--bubble-shadow), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+  animation: lingxi-bubble-in 280ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  transform-origin: var(--bubble-tail-x, 50%) 100%;
+  will-change: transform, opacity;
 }
-.lingxi-fx-bubble::after {
-  content: "";
+/* Cute perky cat ears perched on the top corners of default rounded bubbles */
+.lingxi-bubble-ears {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: -10px;
+  height: 14px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.lingxi-fx-bubble:not(.shape-round) .lingxi-bubble-ears { display: none; }
+.lingxi-bubble-ear {
+  width: 20px;
+  height: 14px;
+  overflow: visible;
+  transform-origin: 50% 100%;
+  animation: lingxi-ear-perk 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.lingxi-bubble-ear.right { animation-delay: 55ms; }
+@keyframes lingxi-ear-perk {
+  0%   { transform: scaleY(0.55) rotate(-8deg); }
+  60%  { transform: scaleY(1.12) rotate(3deg); }
+  100% { transform: scaleY(1) rotate(0deg); }
+}
+/* Tiny soft paw watermark on cat's own speech bubbles */
+.lingxi-bubble-paw {
+  position: absolute;
+  right: 7px;
+  bottom: 5px;
+  width: 14px;
+  height: 14px;
+  opacity: 0.22;
+  pointer-events: none;
+}
+.lingxi-fx-bubble:not(.shape-round) .lingxi-bubble-paw { display: none; }
+/* Seamless curved speech tail (SVG, overlaps bottom border cleanly with zero seam) */
+.lingxi-bubble-tail {
   position: absolute;
   left: var(--bubble-tail-x, 50%);
-  bottom: calc(-5.5px - var(--bubble-border-width));
-  width: 10px;
+  bottom: -8.5px;
+  width: 18px;
   height: 10px;
-  background: var(--bubble-bg);
-  border-right: var(--bubble-border-width) solid var(--bubble-border);
-  border-bottom: var(--bubble-border-width) solid var(--bubble-border);
-  border-bottom-right-radius: 2.5px;
-  transform: translateX(-50%) rotate(45deg);
+  transform: translateX(-50%);
+  overflow: visible;
+  pointer-events: none;
 }
 .lingxi-fx-bubble.below {
   --bubble-y: 0%;
+  transform-origin: var(--bubble-tail-x, 50%) 0%;
 }
-.lingxi-fx-bubble.below::after {
-  top: calc(-7.5px - var(--bubble-border-width));
+.lingxi-fx-bubble.below .lingxi-bubble-tail {
+  top: -8.5px;
   bottom: auto;
-  border-right: 0;
-  border-bottom: 0;
-  border-left: var(--bubble-border-width) solid var(--bubble-border);
-  border-top: var(--bubble-border-width) solid var(--bubble-border);
-  transform: translateX(-50%) rotate(45deg);
+  transform: translateX(-50%) scaleY(-1);
+}
+.lingxi-fx-bubble.shape-cloud .lingxi-bubble-tail,
+.lingxi-fx-bubble.shape-spiky .lingxi-bubble-tail {
+  display: none;
 }
 /* A thought bubble trails little puffs instead of a pointer. */
 .lingxi-fx-bubble.shape-cloud::after {
+  content: "";
+  position: absolute;
+  left: var(--bubble-tail-x, 50%);
   width: 11px;
   height: 11px;
   margin-left: -5px;
   bottom: -14px;
+  background: var(--bubble-bg);
   border: var(--bubble-border-width) solid var(--bubble-border);
   border-radius: 50%;
-  transform: none;
   box-shadow: -10px 13px 0 calc(var(--bubble-border-width) * -0.8) var(--bubble-bg),
     -10px 13px 0 calc(var(--bubble-border-width) * 0.2) var(--bubble-border);
 }
 .lingxi-fx-bubble.shape-cloud.below::after {
   top: -14px;
   bottom: auto;
-  border: var(--bubble-border-width) solid var(--bubble-border);
-  border-radius: 50%;
-  transform: none;
   box-shadow: 10px -13px 0 calc(var(--bubble-border-width) * -0.8) var(--bubble-bg),
     10px -13px 0 calc(var(--bubble-border-width) * 0.2) var(--bubble-border);
 }
@@ -355,8 +440,7 @@ const CSS = `
     0% 44%, 7% 32%
   );
 }
-.lingxi-fx-bubble.shape-spiky::after { display: none; }
-.lingxi-fx-bubble.leaving { animation: lingxi-bubble-out 260ms ease-in forwards; }
+.lingxi-fx-bubble.leaving { animation: lingxi-bubble-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 
 /* Who the cat is speaking for. Sits on the bubble's corner and leaves with it - attribution is
    only meaningful while there is something to attribute, so it needs no life of its own. */
@@ -406,24 +490,127 @@ const CSS = `
   overflow: hidden;
   pointer-events: none;
 }
+
+.lingxi-fx-bubble.variant-liquid-glass {
+  --enter: lx-moon;
+  --pace: 480ms;
+  /* The desktop projection already provides a pixel-aligned left edge. */
+  transform: translateY(var(--bubble-y));
+  padding: 9px 17px;
+  min-width: 0;
+  max-width: min(332px, calc(100% - 32px));
+  line-height: 1.54;
+  letter-spacing: .01em;
+  background: var(--bubble-glass-bg, var(--bubble-bg));
+  border: var(--bubble-border-width) solid var(--bubble-border);
+  outline: none;
+  -webkit-backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  box-shadow:
+    inset 0 1px 0 var(--bubble-rim-top, transparent),
+    inset 1px 0 1px #ffffff54, inset -1px 0 1px #ffffff2b,
+    inset 0 -1px var(--bubble-rim-bottom, transparent),
+    0 0 0 .5px var(--bubble-outer-border, transparent),
+    var(--bubble-shadow);
+  text-shadow: var(--bubble-text-shadow, none);
+  animation: var(--enter) var(--pace) cubic-bezier(.2,.75,.22,1) backwards;
+}
+.lingxi-fx-bubble.variant-liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 62% 35% at 30% 0%, #ffffff59, transparent 80%),
+    radial-gradient(ellipse 58% 28% at 72% 106%, #ffffff5c, transparent 85%);
+}
+.lingxi-fx-bubble.variant-liquid-glass.appearance-dark::before { opacity: .45; }
+.lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-body {
+  position: relative;
+  text-align: start;
+  text-wrap: pretty;
+  line-break: strict;
+}
+.lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-source {
+  font: 600 12px/1.4 -apple-system, "PingFang SC", sans-serif;
+  margin-bottom: 3px;
+  max-width: 100%;
+}
+.lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-mark,
+.lingxi-fx-bubble.variant-liquid-glass .lingxi-bubble-badge {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+/* Position stays on transform. Independent translate/scale never overwrite
+   head tracking or the flip at the top edge of the desktop. */
+.lingxi-fx-bubble.persona-keqing    { --enter: lx-star;    --pace: 340ms; }
+.lingxi-fx-bubble.persona-huangquan { --enter: lx-mist;    --pace: 560ms; }
+.lingxi-fx-bubble.persona-jinliu    { --enter: lx-moon;    --pace: 490ms; }
+.lingxi-fx-bubble.persona-yaemiko   { --enter: lx-petal;   --pace: 520ms; }
+.lingxi-fx-bubble.persona-raiden    { --enter: lx-thunder; --pace: 380ms; }
+.lingxi-fx-bubble.persona-furina    { --enter: lx-wave;    --pace: 540ms; }
+
+@keyframes lx-star {
+  from { opacity: 0; translate: -12px 3px; scale: .93; }
+  68% { opacity: 1; translate: 2px 0; }
+}
+@keyframes lx-mist {
+  from { opacity: 0; translate: 0 -8px; }
+  65% { opacity: .85; }
+}
+@keyframes lx-moon {
+  from { opacity: 0; translate: 0 11px; }
+  60% { opacity: .96; }
+}
+@keyframes lx-petal {
+  from { opacity: 0; translate: 10px -6px; rotate: 2.5deg; }
+  70% { opacity: 1; translate: -1px 1px; rotate: -.5deg; }
+}
+@keyframes lx-thunder {
+  from { opacity: 0; scale: .82 1; filter: brightness(1.4); }
+  55% { opacity: 1; scale: 1.015 1; filter: brightness(1.08); }
+}
+@keyframes lx-wave {
+  from { opacity: 0; scale: .9; translate: 0 9px; }
+  50% { opacity: 1; scale: 1.025; translate: 0 -4px; }
+  78% { scale: .994; translate: 0 1px; }
+}
+.lingxi-fx-bubble.variant-liquid-glass.leaving { animation: lx-dissolve 230ms ease-in forwards; }
+@keyframes lx-dissolve { to { opacity: 0; translate: 0 -4px; } }
+@media (prefers-reduced-motion: reduce) {
+  .lingxi-fx-bubble.variant-liquid-glass, .lingxi-fx-bubble.variant-liquid-glass.leaving { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .lingxi-fx-bubble.variant-liquid-glass {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #f5f6fa;
+    text-shadow: none;
+  }
+  .lingxi-fx-bubble.variant-liquid-glass.appearance-dark {
+    background: #1a1528;
+  }
+}
 @keyframes lingxi-bubble-in {
-  0%   { opacity: 0; transform: translate(-50%, var(--bubble-y, -100%)) scale(.92); }
+  0%   { opacity: 0; transform: translate(-50%, calc(var(--bubble-y, -100%) + 6px)) scale(0.84); }
   100% { opacity: 1; transform: translate(-50%, var(--bubble-y, -100%)) scale(1); }
 }
 @keyframes lingxi-bubble-out {
   0%   { opacity: 1; transform: translate(-50%, var(--bubble-y, -100%)) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, calc(var(--bubble-y, -100%) - 8%)) scale(.94); }
+  100% { opacity: 0; transform: translate(-50%, calc(var(--bubble-y, -100%) - 10px)) scale(0.92); }
 }
 .lingxi-fx-shaking { animation: lingxi-shake var(--dur) cubic-bezier(.36,.07,.19,.97); }
 @keyframes lingxi-shake {
-  0%, 100% { transform: translate(0, 0); }
-  10% { transform: translate(calc(var(--amp) * -1), calc(var(--amp) * .4)); }
-  22% { transform: translate(var(--amp), calc(var(--amp) * -.5)); }
-  35% { transform: translate(calc(var(--amp) * -.75), calc(var(--amp) * -.3)); }
-  48% { transform: translate(calc(var(--amp) * .7), calc(var(--amp) * .45)); }
-  62% { transform: translate(calc(var(--amp) * -.45), calc(var(--amp) * .2)); }
-  78% { transform: translate(calc(var(--amp) * .28), calc(var(--amp) * -.18)); }
-  90% { transform: translate(calc(var(--amp) * -.12), 0); }
+  0%, 100% { translate: 0 0; }
+  10% { translate: calc(var(--amp) * -1) calc(var(--amp) * .4); }
+  22% { translate: var(--amp) calc(var(--amp) * -.5); }
+  35% { translate: calc(var(--amp) * -.75) calc(var(--amp) * -.3); }
+  48% { translate: calc(var(--amp) * .7) calc(var(--amp) * .45); }
+  62% { translate: calc(var(--amp) * -.45) calc(var(--amp) * .2); }
+  78% { translate: calc(var(--amp) * .28) calc(var(--amp) * -.18); }
+  90% { translate: calc(var(--amp) * -.12) 0; }
 }
 `;
 
@@ -435,13 +622,18 @@ function ensureStyles() {
   document.head.append(style);
 }
 
-const HEART_GLYPHS = ['💗', '💖', '❤️', '💕', '💞'];
+
 
 /** How long a set attribution waits for its bubble before it is dropped unused. */
 const ATTRIBUTION_TTL_MS = 3000;
 
-/** `onSay`: every line that goes up in a bubble, as shown (the voice reads it - voice.ts). */
-export function createStageFx(options: { onSay?: (text: string) => void } = {}): StageFx {
+/** `onSay`: every line that goes up in a bubble, as shown (the voice reads it - voice.ts).
+ *  `getBubbleAnchor`: optional live cat-head query so every new bubble spawns directly above
+ *  the cat on frame 0 (never flashing at (0, 0) or jumping from a stale previous location). */
+export function createStageFx(options: {
+  onSay?: (text: string) => void;
+  getBubbleAnchor?: () => { x: number; y: number } | null;
+} = {}): StageFx {
   let layer: HTMLDivElement | null = null;
   // what lies on the floor rather than on the glass: under the (transparent) canvas, so the cat covers it where it
   // stands on it
@@ -454,14 +646,79 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
   /** Who the next bubble speaks for, or null for the cat speaking as itself. */
   let attribution: BubbleAttribution | null = null;
   let attributionAt = 0;
+  let stageContainer: HTMLElement | null = null;
   let shakeTarget: HTMLElement | null = null;
+  function resolveShakeTarget(): HTMLElement | null {
+    if (shakeTarget?.isConnected) return shakeTarget;
+    if (!stageContainer) return null;
+    shakeTarget =
+      stageContainer.querySelector<HTMLElement>('canvas.lx-kitten-canvas')
+      ?? stageContainer.querySelector<HTMLElement>('canvas');
+    return shakeTarget;
+  }
   let bubbleStyle: BubbleStyle = { ...DEFAULT_BUBBLE_STYLE };
   let bubble: HTMLDivElement | null = null;
   let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Where the current bubble was last anchored, so a cat sitting still does not re-lay it out. */
-  let bubbleAnchoredAt: { bubble: HTMLDivElement; x: number; y: number } | null = null;
+  /** Where the current bubble was last anchored (plus measured size so image/font reflow re-centers). */
+  let bubbleAnchoredAt: { bubble: HTMLDivElement; x: number; y: number; w: number; h: number; vw: number; vh: number } | null = null;
+  /** Last known cat-head screen coordinate so new bubbles spawn directly over the cat (never flashing at 0,0!). */
+  let lastBubbleAnchor: { x: number; y: number } | null = null;
   /** Effects that follow the cat rather than staying where they were fired. */
   const tracked = new Set<SVGElement>();
+
+  function positionBubble(x: number, y: number, force = false) {
+    if (!bubble) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    lastBubbleAnchor = { x, y };
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const width = bubble.offsetWidth || 0;
+    const height = bubble.offsetHeight || 0;
+    const viewportWidth = layer?.clientWidth || width || 1200;
+    const viewportHeight = layer?.clientHeight || height || 800;
+    if (
+      !force
+      && bubbleAnchoredAt?.bubble === bubble
+      && bubbleAnchoredAt.x === rx
+      && bubbleAnchoredAt.y === ry
+      && bubbleAnchoredAt.w === width
+      && bubbleAnchoredAt.h === height
+      && bubbleAnchoredAt.vw === viewportWidth
+      && bubbleAnchoredAt.vh === viewportHeight
+    ) {
+      return;
+    }
+    bubbleAnchoredAt = { bubble, x: rx, y: ry, w: width, h: height, vw: viewportWidth, vh: viewportHeight };
+    const inset = 16;
+    const isGlass = bubble.className.includes('variant-liquid-glass');
+    const earHeadroom = isGlass ? 0 : 14;
+    const minCenter = Math.min(viewportWidth / 2, width / 2 + inset);
+    const maxCenter = Math.max(viewportWidth / 2, viewportWidth - width / 2 - inset);
+    const safeX = Math.max(minCenter, Math.min(maxCenter, x));
+    const left = safeX - width / 2;
+    // Keep tail aligned with the cat's head while staying well inside the pill's rounded corners.
+    const tailPercent = Math.max(16, Math.min(84, ((x - left) / Math.max(1, width)) * 100));
+    bubble.style.setProperty('--bubble-tail-x', `${tailPercent}%`);
+
+    const aboveTop = y - height;
+    const belowTop = y;
+    const canFitAbove = aboveTop >= inset + earHeadroom;
+    const canFitBelow = belowTop + height <= viewportHeight - inset;
+    const below = !canFitAbove && canFitBelow;
+    if (typeof bubble.classList?.toggle === 'function') {
+      bubble.classList.toggle('below', below);
+    } else if (below) {
+      bubble.classList?.add('below');
+    } else {
+      bubble.classList?.remove('below');
+    }
+    const visualTop = below
+      ? belowTop
+      : Math.max(inset + earHeadroom, Math.min(Math.max(inset + earHeadroom, viewportHeight - height - inset), aboveTop));
+    bubble.style.left = `${Math.round(isGlass ? left : safeX)}px`;
+    bubble.style.top = `${Math.round(below ? visualTop : visualTop + height)}px`;
+    if (bubble.style.visibility === 'hidden') bubble.style.visibility = '';
+  }
 
   function moveTo(node: SVGElement, x: number, y: number) {
     node.style.left = `${Math.round(x)}px`;
@@ -493,6 +750,7 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
   return {
     mount(container: HTMLElement) {
       ensureStyles();
+      stageContainer = container;
       layer = document.createElement('div');
       layer.className = 'lingxi-fx-layer';
       container.append(layer);
@@ -502,7 +760,7 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
         floor.className = 'lingxi-fx-layer lingxi-fx-floor';
         container.prepend(floor);
       }
-      shakeTarget = container.querySelector('canvas');
+      shakeTarget = resolveShakeTarget();
     },
 
     clawSlash(x, y, options = {}) {
@@ -554,42 +812,11 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
     },
 
     hearts(x, y, count = 9) {
-      if (!layer) return;
-      for (let i = 0; i < count; i += 1) {
-        const heart = document.createElement('div');
-        heart.className = 'lingxi-fx-heart';
-        heart.textContent = HEART_GLYPHS[Math.floor(Math.random() * HEART_GLYPHS.length)];
-        heart.style.left = `${x + (Math.random() - 0.5) * 90}px`;
-        heart.style.top = `${y + (Math.random() - 0.5) * 30}px`;
-        heart.style.fontSize = `${18 + Math.random() * 20}px`;
-        heart.style.setProperty('--rise', `${-130 - Math.random() * 170}px`);
-        heart.style.setProperty('--drift', `${(Math.random() - 0.5) * 120}px`);
-        heart.style.setProperty('--tilt', `${(Math.random() - 0.5) * 40}deg`);
-        heart.style.setProperty('--dur', `${1500 + Math.random() * 900}ms`);
-        heart.style.animationDelay = `${i * 55}ms`;
-        layer.append(heart);
-        autoRemove(heart, 3200);
-      }
+      if (layer) affection(layer, x, y, count);
     },
 
     treats(x, y, count = 8) {
-      if (!layer) return;
-      const glyphs = ['🐟', '✨', '💛', '🐾', '🐟'];
-      for (let i = 0; i < count; i += 1) {
-        const piece = document.createElement('div');
-        piece.className = 'lingxi-fx-heart';
-        piece.textContent = glyphs[i % glyphs.length];
-        piece.style.left = `${x + (Math.random() - 0.5) * 96}px`;
-        piece.style.top = `${y + (Math.random() - 0.5) * 34}px`;
-        piece.style.fontSize = `${19 + Math.random() * 14}px`;
-        piece.style.setProperty('--rise', `${-125 - Math.random() * 145}px`);
-        piece.style.setProperty('--drift', `${(Math.random() - 0.5) * 115}px`);
-        piece.style.setProperty('--tilt', `${(Math.random() - 0.5) * 32}deg`);
-        piece.style.setProperty('--dur', `${1450 + Math.random() * 750}ms`);
-        piece.style.animationDelay = `${i * 65}ms`;
-        layer.append(piece);
-        autoRemove(piece, 3000);
-      }
+      if (layer) affection(layer, x, y, count, true);
     },
 
     tapRipple(x, y) {
@@ -663,22 +890,50 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
 
     pottyAccent(kind, x, y) {
       if (!layer) return;
-      for (let i = 0; i < (kind === 'sand' ? 9 : 3); i += 1) {
-        const mark = document.createElement('span');
-        mark.className = 'lingxi-fx-accent';
-        mark.textContent = kind === 'sand' ? '·' : '≈';
-        mark.style.left = `${x + (i - 4) * 9}px`;
-        mark.style.top = `${y - (kind === 'scent' ? 20 : 0)}px`;
-        mark.style.setProperty('--dx', `${(i - 4) * 10}px`);
-        mark.style.setProperty('--dy', `${kind === 'sand' ? -15 - (i % 3) * 8 : -45 - i * 12}px`);
-        layer.append(mark);
-        autoRemove(mark, 1100);
+      if (kind === 'scent') {
+        if (typeof document.createElementNS !== 'function') return;
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'lingxi-fx-scent');
+        svg.setAttribute('viewBox', '0 0 44 54');
+        svg.style.left = `${x}px`;
+        svg.style.top = `${y}px`;
+        svg.innerHTML =
+          '<path d="M12 48 Q7 38 13 28 Q19 18 12 8" fill="none" stroke="rgba(168,142,102,0.58)" stroke-width="2.1" stroke-linecap="round"/>' +
+          '<path d="M23 50 Q18 39 24 27 Q30 16 23 5" fill="none" stroke="rgba(154,128,88,0.68)" stroke-width="2.3" stroke-linecap="round"/>' +
+          '<path d="M33 47 Q28 38 34 29 Q39 20 33 11" fill="none" stroke="rgba(176,152,114,0.52)" stroke-width="1.9" stroke-linecap="round"/>';
+        layer.append(svg);
+        autoRemove(svg, 1950);
+        return;
+      }
+      // Realistic arcing litter/sand particles kicked toward the poop mound
+      const colors = ['#d6bf92', '#c5a976', '#e4d2ad', '#b39460'];
+      for (let i = 0; i < 16; i += 1) {
+        const grain = document.createElement('span');
+        grain.className = 'lingxi-fx-sand-grain';
+        const size = 2.4 + (i % 4) * 1.1;
+        const spread = (Math.random() - 0.5) * 44;
+        const peakY = -18 - Math.random() * 24;
+        const endX = spread * 1.15;
+        const endY = 4 + (Math.random() - 0.5) * 12;
+        grain.style.width = `${size}px`;
+        grain.style.height = `${size}px`;
+        grain.style.background = colors[i % colors.length];
+        grain.style.left = `${x + (Math.random() - 0.5) * 16}px`;
+        grain.style.top = `${y + (Math.random() - 0.5) * 6}px`;
+        grain.style.setProperty('--mx', `${(endX * 0.48).toFixed(1)}px`);
+        grain.style.setProperty('--my', `${peakY.toFixed(1)}px`);
+        grain.style.setProperty('--dx', `${endX.toFixed(1)}px`);
+        grain.style.setProperty('--dy', `${endY.toFixed(1)}px`);
+        grain.style.setProperty('--dur', `${460 + Math.round(Math.random() * 280)}ms`);
+        grain.style.animationDelay = `${(i % 6) * 65}ms`;
+        layer.append(grain);
+        autoRemove(grain, 1250);
       }
     },
 
     shake(pixels, durationMs) {
-      if (!shakeTarget) return;
-      const target = shakeTarget;
+      const target = resolveShakeTarget();
+      if (!target) return;
       // Restart cleanly if a second shake lands while the first is still running - without
       // this, re-adding the class mid-animation does nothing at all.
       target.classList.remove('lingxi-fx-shaking');
@@ -760,8 +1015,8 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
     },
 
     tilt(degrees, durationMs) {
-      if (!shakeTarget) return;
-      const target = shakeTarget;
+      const target = resolveShakeTarget();
+      if (!target) return;
       target.classList.remove('lingxi-fx-tilted');
       void target.offsetWidth;
       target.style.setProperty('--deg', `${degrees}deg`);
@@ -786,9 +1041,23 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
       this.hush();
       options.onSay?.(trimmed);
       // Long lines need longer on screen; short ones should not linger.
-      const hold = durationMs ?? Math.min(9000, 1800 + trimmed.length * 130);
+      const hold = durationMs ?? (bubbleStyle.variant === 'liquid-glass'
+        ? Math.min(14000, Math.max(4200, 2900 + Array.from(trimmed).length * 110))
+        : Math.min(9000, 1800 + trimmed.length * 130));
       const node = document.createElement('div');
-      node.className = `lingxi-fx-bubble shape-${bubbleStyle.shape}`;
+      const isGlass = bubbleStyle.variant === 'liquid-glass';
+      const isDarkGlass = isGlass && bubbleStyle.appearance === 'dark';
+      const classes = [
+        'lingxi-fx-bubble',
+        `shape-${bubbleStyle.shape}`,
+        isGlass ? 'variant-liquid-glass' : 'variant-cat',
+        isDarkGlass ? 'appearance-dark' : 'appearance-light',
+      ];
+      if (bubbleStyle.personaId) classes.push(`persona-${bubbleStyle.personaId}`);
+      node.className = classes.join(' ');
+      if (bubbleStyle.personaId && typeof node.setAttribute === 'function') {
+        node.setAttribute('data-persona', bubbleStyle.personaId);
+      }
       node.style.setProperty('--bubble-bg', bubbleStyle.background);
       node.style.setProperty('--bubble-text', bubbleStyle.text);
       node.style.setProperty('--bubble-accent-text', bubbleStyle.accentText);
@@ -798,15 +1067,29 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
       node.style.setProperty('--bubble-font', bubbleStyle.fontFamily);
       node.style.setProperty('--bubble-size', `${bubbleStyle.fontSize}px`);
       node.style.setProperty('--bubble-weight', String(bubbleStyle.fontWeight));
+      if (isGlass) {
+        if (bubbleStyle.glassGradient) node.style.setProperty('--bubble-glass-bg', bubbleStyle.glassGradient);
+        if (bubbleStyle.glassRimTop) node.style.setProperty('--bubble-rim-top', bubbleStyle.glassRimTop);
+        if (bubbleStyle.glassRimBottom) node.style.setProperty('--bubble-rim-bottom', bubbleStyle.glassRimBottom);
+        if (bubbleStyle.glassOuterBorder) node.style.setProperty('--bubble-outer-border', bubbleStyle.glassOuterBorder);
+        if (bubbleStyle.glassGlow) node.style.setProperty('--bubble-glass-glow', bubbleStyle.glassGlow);
+        if (bubbleStyle.glassAccent) node.style.setProperty('--bubble-glass-accent', bubbleStyle.glassAccent);
+        if (bubbleStyle.glassBlur) node.style.setProperty('--bubble-glass-blur', bubbleStyle.glassBlur);
+        if (bubbleStyle.textShadow) node.style.setProperty('--bubble-text-shadow', bubbleStyle.textShadow);
+      }
       // The hard offset shadow is comic-book depth - right for a shout (spiky), too loud for a
       // quiet line. Soft shapes get a diffuse lift instead.
       node.style.setProperty(
         '--bubble-shadow',
         !bubbleStyle.shadow
-          ? 'none'
+          ? '0 0 transparent'
           : bubbleStyle.shape === 'spiky'
             ? '0 6px 0 rgba(47, 42, 51, 0.18), 0 10px 22px rgba(0, 0, 0, 0.28)'
-            : '0 2px 6px rgba(47, 42, 51, 0.07), 0 14px 32px rgba(47, 42, 51, 0.13)',
+            : isGlass
+              ? isDarkGlass
+                ? '0 6px 16px rgba(13, 8, 36, .21), 0 2px 4px rgba(13, 8, 36, .12)'
+                : '0 1px 2px #191d281c, 0 5px 15px #161a2919'
+              : '0 2px 6px rgba(47, 42, 51, 0.07), 0 14px 32px rgba(47, 42, 51, 0.13)',
       );
       const body = document.createElement('div');
       body.className = `lingxi-bubble-body${trimmed.length <= 12 && !trimmed.includes('\n') ? ' short' : ''}`;
@@ -852,10 +1135,25 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
           const fallback = makeBadge();
           if (fallback) mark.replaceWith(fallback);
           else mark.remove();
+          if (bubble === node && lastBubbleAnchor) positionBubble(lastBubbleAnchor.x, lastBubbleAnchor.y, true);
+        });
+        mark.addEventListener('load', () => {
+          if (bubble === node && lastBubbleAnchor) positionBubble(lastBubbleAnchor.x, lastBubbleAnchor.y, true);
         });
         sourceRow?.append(mark);
       } else if (source?.badge) {
         sourceRow?.append(makeBadge()!);
+      }
+      if (typeof document.createElementNS === 'function') {
+        if (!isGlass) {
+          const ears = document.createElement('div');
+          ears.className = 'lingxi-bubble-ears';
+          ears.setAttribute('aria-hidden', 'true');
+          ears.innerHTML =
+            '<svg class="lingxi-bubble-ear left" viewBox="0 0 20 14"><path d="M2 13 C2 5 6 1 9.5 1.5 C13 2 16 7 18 13 Z" fill="var(--bubble-bg)" stroke="var(--bubble-border)" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.5 12 C6 7.5 8 4.8 9.6 5.2 C11.4 5.6 13 8.2 14.2 12 Z" fill="#FFD1DC"/><rect x="2.2" y="10.2" width="15.6" height="5" fill="var(--bubble-bg)"/></svg>' +
+            '<svg class="lingxi-bubble-ear right" viewBox="0 0 20 14"><path d="M18 13 C18 5 14 1 10.5 1.5 C7 2 4 7 2 13 Z" fill="var(--bubble-bg)" stroke="var(--bubble-border)" stroke-width="1.5" stroke-linejoin="round"/><path d="M14.5 12 C14 7.5 12 4.8 10.4 5.2 C8.6 5.6 7 8.2 5.8 12 Z" fill="#FFD1DC"/><rect x="2.2" y="10.2" width="15.6" height="5" fill="var(--bubble-bg)"/></svg>';
+          node.append(ears);
+        }
       }
       if (sourceRow && source) {
         const name = document.createElement('span');
@@ -866,19 +1164,56 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
         node.append(sourceRow);
       }
       node.append(body);
+      if (typeof document.createElementNS === 'function') {
+        if (!isGlass) {
+          if (!sourceRow) {
+            const paw = document.createElement('span');
+            paw.className = 'lingxi-bubble-paw';
+            paw.setAttribute('aria-hidden', 'true');
+            paw.innerHTML =
+              '<svg viewBox="0 0 20 20" width="14" height="14" fill="#E39A7E"><circle cx="6.2" cy="7.4" r="2.1"/><circle cx="10.2" cy="5.8" r="2.1"/><circle cx="14.2" cy="7.6" r="2.1"/><path d="M10 9.6 C6.9 9.6 5.2 12.2 5.8 14.4 C6.2 15.8 7.8 16.4 10 16.0 C12.2 16.4 13.8 15.8 14.2 14.4 C14.8 12.2 13.1 9.6 10 9.6 Z"/></svg>';
+            node.append(paw);
+          }
+          const tail = document.createElement('span');
+          tail.className = 'lingxi-bubble-tail';
+          tail.setAttribute('aria-hidden', 'true');
+          tail.innerHTML =
+            '<svg viewBox="0 0 18 10" width="18" height="10" style="overflow:visible;display:block"><path d="M1 -2.5 L17 -2.5 L17 0.5 L10.6 8.4 Q9 10.2 7.4 8.4 L1 0.5 Z" fill="var(--bubble-bg)"/><path d="M1.4 0.2 L7.5 8.3 Q9 10.1 10.5 8.3 L16.6 0.2" fill="none" stroke="var(--bubble-border)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+          node.append(tail);
+        }
+      }
+      const liveAnchor = options.getBubbleAnchor?.() ?? lastBubbleAnchor;
+      if (!liveAnchor) {
+        // Hide until first anchorBubble() delivers real cat coordinates so it NEVER flashes at (0, 0).
+        node.style.visibility = 'hidden';
+      }
       layer.append(node);
       bubble = node;
+      bubbleAnchoredAt = null;
+      if (liveAnchor) {
+        positionBubble(liveAnchor.x, liveAnchor.y, true);
+      }
       bubbleTimer = setTimeout(() => {
+        if (bubble !== node) return;
         node.classList.add('leaving');
         bubbleTimer = setTimeout(() => {
           node.remove();
-          if (bubble === node) bubble = null;
-        }, 280);
+          if (bubble === node) {
+            bubble = null;
+            bubbleAnchoredAt = null;
+          }
+        }, 250);
       }, hold);
     },
 
     setBubbleStyle(style) {
-      bubbleStyle = { ...bubbleStyle, ...style };
+      const next = { ...bubbleStyle, ...style };
+      if (next.variant !== bubbleStyle.variant || next.personaId !== bubbleStyle.personaId) {
+        // A carried-over line must not appear to come from the next companion.
+        if (bubble) this.hush();
+
+      }
+      bubbleStyle = next;
     },
 
     anchorEffects(x, y) {
@@ -886,45 +1221,7 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
     },
 
     anchorBubble(x, y) {
-      if (!bubble) return;
-      // Called every frame. Measuring the bubble below forces a layout whenever the previous frame
-      // moved it, so a bubble over a cat that has not moved is left exactly where it is.
-      const rx = Math.round(x);
-      const ry = Math.round(y);
-      if (bubbleAnchoredAt?.bubble === bubble && bubbleAnchoredAt.x === rx && bubbleAnchoredAt.y === ry) return;
-      bubbleAnchoredAt = { bubble, x: rx, y: ry };
-      // Keep the entire bubble inside the transparent companion window. The cat is allowed to
-      // roam to the display edge, but a centred bubble there would lose its left/right half.
-      // Width is explicit in CSS (rather than auto) so measuring it here cannot create a
-      // right-edge feedback loop where each reposition makes the next layout narrower.
-      const width = bubble.offsetWidth;
-      const height = bubble.offsetHeight;
-      const viewportWidth = layer?.clientWidth ?? width;
-      const viewportHeight = layer?.clientHeight ?? height;
-      const inset = 12;
-      const minCenter = Math.min(viewportWidth / 2, width / 2 + inset);
-      const maxCenter = Math.max(viewportWidth / 2, viewportWidth - width / 2 - inset);
-      const safeX = Math.max(minCenter, Math.min(maxCenter, x));
-      const left = safeX - width / 2;
-      // The tail should continue to point toward the cat after the bubble is pulled inward,
-      // while staying away from a rounded corner where it would look detached.
-      const tailPercent = Math.max(8, Math.min(92, ((x - left) / Math.max(1, width)) * 100));
-      bubble.style.setProperty('--bubble-tail-x', `${tailPercent}%`);
-
-      // Prefer above-head placement. If the cat is near the top edge, flip below it; when
-      // neither side has enough room (small window / unusually long text), clamp the visible
-      // rectangle instead of letting it disappear off-screen.
-      const aboveTop = y - height;
-      const belowTop = y;
-      const canFitAbove = aboveTop >= inset;
-      const canFitBelow = belowTop + height <= viewportHeight - inset;
-      const below = !canFitAbove && canFitBelow;
-      bubble.classList.toggle('below', below);
-      const visualTop = below
-        ? belowTop
-        : Math.max(inset, Math.min(Math.max(inset, viewportHeight - height - inset), aboveTop));
-      bubble.style.left = `${Math.round(safeX)}px`;
-      bubble.style.top = `${Math.round(below ? visualTop : visualTop + height)}px`;
+      positionBubble(x, y);
     },
 
     hush() {
@@ -932,6 +1229,7 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
       bubbleTimer = null;
       bubble?.remove();
       bubble = null;
+      bubbleAnchoredAt = null;
     },
 
     clear() {
@@ -953,6 +1251,7 @@ export function createStageFx(options: { onSay?: (text: string) => void } = {}):
       glass?.dispose();
       glass = null;
       shakeTarget = null;
+      stageContainer = null;
     },
   };
 }

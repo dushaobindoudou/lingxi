@@ -1,0 +1,179 @@
+{
+  "characters": {
+    "keqing": {
+      "bones": 21,
+      "skirtNodes": 196,
+      "dynamicBones": 8,
+      "shoeVerts": 1031,
+      "embeddedHose": 93008
+    },
+    "huangquan": {
+      "bones": 17,
+      "skirtNodes": 0,
+      "dynamicBones": 50,
+      "shoeVerts": 634,
+      "embeddedHose": 0
+    },
+    "jinliu": {
+      "bones": 17,
+      "skirtNodes": 0,
+      "dynamicBones": 50,
+      "shoeVerts": 904,
+      "embeddedHose": 0
+    },
+    "yaemiko": {
+      "bones": 22,
+      "skirtNodes": 0,
+      "dynamicBones": 61,
+      "shoeVerts": 828,
+      "embeddedHose": 2273
+    },
+    "raiden": {
+      "bones": 22,
+      "skirtNodes": 0,
+      "dynamicBones": 48,
+      "shoeVerts": 773,
+      "embeddedHose": 1888
+    },
+    "furina": {
+      "bones": 22,
+      "skirtNodes": 0,
+      "dynamicBones": 64,
+      "shoeVerts": 1328,
+      "embeddedHose": 5153
+    }
+  },
+  "features": {
+    "nightRain": {
+      "hosiery": 0,
+      "fps": 55
+    },
+    "pinAndTear": {
+      "tears": 2,
+      "pins": 2,
+      "skirtNodes": 196
+    },
+    "barefootAndFolded": {
+      "barefoot": true,
+      "folded": [
+        true,
+        true
+      ]
+    },
+    "desktopTransparentCornerAlpha": 0
+  },
+  "complexDance": {
+    "keqing": [
+      {
+        "beat": 2,
+        "tag": "groove-crossstep",
+        "skirtPenetrationsResolved": 222,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.103,
+        "footRightY": 0.103
+      },
+      {
+        "beat": 10,
+        "tag": "high-kick-right-75deg",
+        "skirtPenetrationsResolved": 432,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.103,
+        "footRightY": 0.586
+      },
+      {
+        "beat": 14,
+        "tag": "high-kick-left-75deg",
+        "skirtPenetrationsResolved": 74,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.586,
+        "footRightY": 0.103
+      },
+      {
+        "beat": 18,
+        "tag": "pirouette-360-spin",
+        "skirtPenetrationsResolved": 188,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.103,
+        "footRightY": 0.352
+      },
+      {
+        "beat": 21.6,
+        "tag": "deep-squat-drop",
+        "skirtPenetrationsResolved": 193,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.103,
+        "footRightY": 0.11
+      },
+      {
+        "beat": 30.8,
+        "tag": "grand-finale-wink",
+        "skirtPenetrationsResolved": 183,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.138,
+        "footRightY": 0.103
+      }
+    ],
+    "huangquan": [
+      {
+        "beat": 2,
+        "tag": "groove-crossstep",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.113,
+        "footRightY": 0.114
+      },
+      {
+        "beat": 10,
+        "tag": "high-kick-right-75deg",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.113,
+        "footRightY": 0.71
+      },
+      {
+        "beat": 14,
+        "tag": "high-kick-left-75deg",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.625,
+        "footRightY": 0.113
+      },
+      {
+        "beat": 18,
+        "tag": "pirouette-360-spin",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.113,
+        "footRightY": 0.455
+      },
+      {
+        "beat": 21.6,
+        "tag": "deep-squat-drop",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.113,
+        "footRightY": 0.147
+      },
+      {
+        "beat": 30.8,
+        "tag": "grand-finale-wink",
+        "skirtPenetrationsResolved": 0,
+        "activeCapsules": 14,
+        "footMaxPenetrationMm": 0,
+        "footLeftY": 0.179,
+        "footRightY": 0.113
+      }
+    ]
+  }
+}

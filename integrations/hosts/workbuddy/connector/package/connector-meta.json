@@ -1,0 +1,24 @@
+{
+  "name": "灵犀桌宠",
+  "name_zh": "灵犀桌宠",
+  "name_en": "Lingxi Desktop Cat",
+  "description": "让 macOS 桌面上的 3D 小猫复述任务进度、表达心情、提醒待办。需另装免费的灵犀应用。",
+  "description_zh": "让 macOS 桌面上的 3D 小猫复述任务进度、表达心情、提醒待办。需另装免费的灵犀应用。",
+  "description_en": "A 3D cat on your macOS desktop: task progress, moods, reminders. Needs the free Lingxi app.",
+  "source": "lingxi-cat-mcp",
+  "type": "mcp",
+  "version": "1.0.0",
+  "minWorkbuddyVersion": "5.0.0",
+  "examples_zh": [
+    "这一轮在改登录页，让猫知道我开始了",
+    "测试全过了，让猫高兴一下",
+    "45 分钟后提醒我起来走走",
+    "猫现在在干嘛"
+  ],
+  "examples_en": [
+    "Let the cat know I'm starting on the login page",
+    "Tests all passed, let the cat celebrate",
+    "Remind me to stretch in 45 minutes",
+    "What is the cat doing right now"
+  ]
+}
