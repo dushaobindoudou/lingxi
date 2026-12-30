@@ -2194,7 +2194,7 @@ function renderHomeAgents(data: AgentActivity): { key: string; revision: number 
   strip.replaceChildren(...(nodes.length ? nodes : ['Agent 暂无报告']));
   strip.parentElement!.setAttribute('aria-label', nodes.map(n => n.title).join('，') || 'Agent 暂无报告');
 
-  for (const host of ['dsh', 'agy', 'workbuddy', 'doubao', 'cursor']) {
+  for (const host of ['dsh', 'agy', 'workbuddy', 'doubao', 'cursor', 'hermes']) {
     const badge = document.getElementById(`${host}-status-badge`);
     const activity = recent.find((row) => agentTarget(row.agent || row.provider) === host);
     const seen = registered.some((agent) => agentTarget(agent.id) === host);

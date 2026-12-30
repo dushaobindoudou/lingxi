@@ -27,6 +27,7 @@ import claudeMarkUrl from '../../../../integrations/hosts/claude/assets/claude-m
 import codexMarkUrl from '../../../../integrations/hosts/codex/codex-mark.svg';
 import cursorMarkUrl from '../../../../integrations/hosts/cursor/cursor-mark.svg';
 import dshMarkUrl from '../../../../integrations/hosts/dsh/dsh-mark.svg';
+import hermesMarkUrl from '../../../../integrations/hosts/hermes/hermes-mark.svg';
 import agyMarkUrl from '../../../../integrations/hosts/agy/agy-mark.svg';
 import workbuddyMarkUrl from '../../../../integrations/hosts/workbuddy/workbuddy-mark.svg';
 import doubaoMarkData from '../../../../integrations/hosts/doubao/doubao-logo?raw';
@@ -150,6 +151,7 @@ const AGENT_MARKS: AgentMark[] = [
   { key: 'cursor', label: 'Cursor', chip: '#2F2A33', url: cursorMarkUrl },
   { key: 'workbuddy', label: 'WorkBuddy', chip: '#0AC89F', url: workbuddyMarkUrl },
   { key: 'doubao', label: '豆包', chip: '#E6EEFF', url: doubaoMarkData.trim() },
+  { key: 'hermes', label: 'Hermes Agent', chip: '#EFEAFF', url: hermesMarkUrl },
 ];
 
 /** The mark for a known host agent, or undefined - callers keep their letter-badge fallback. */

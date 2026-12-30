@@ -153,7 +153,7 @@ const MODE_FREE: &str = "free";
 /// The AI coding agents this build knows how to name/select in the "Agent 接入" page.
 /// "none" means no agent is treated as actively connected. This is a *label* today - see
 /// the doc comment on `set_active_agent` for what it does and, honestly, doesn't yet do.
-const KNOWN_AGENTS: [&str; 8] = ["none", "dsh", "codex", "claude", "workbuddy", "doubao", "cursor", "agy"];
+const KNOWN_AGENTS: [&str; 9] = ["none", "dsh", "codex", "claude", "workbuddy", "doubao", "cursor", "agy", "hermes"];
 const DEFAULT_CAT_NAME: &str = "灵犀";
 
 /// Visual themes ("主题"). Ids must match apps/lingxi/src/data/skins.json - that file is the

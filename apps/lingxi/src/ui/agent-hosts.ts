@@ -7,6 +7,7 @@ export const AGENT_HOSTS = [
   { id: 'workbuddy', aliases: ['workbuddy', 'codebuddy'] },
   { id: 'doubao', aliases: ['doubao', '豆包'] },
   { id: 'cursor', aliases: ['cursor'] },
+  { id: 'hermes', aliases: ['hermes'] },
 ] as const;
 
 export type AgentHost = typeof AGENT_HOSTS[number]['id'];

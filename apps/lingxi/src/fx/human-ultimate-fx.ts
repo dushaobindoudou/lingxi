@@ -8,10 +8,10 @@
 // Timeline is locked to the rig cue clock so preview and desktop stay 1:1.
 import * as THREE from 'three';
 import { screenUltimateFx } from './ultimate-screen-fx.ts';
-import electroThumb from '../assets/ult-thumbs/ult-electro.webp';
-import eclipseThumb from '../assets/ult-thumbs/ult-eclipse.webp';
-import hydroThumb from '../assets/ult-thumbs/ult-hydro.webp';
-import sakuraThumb from '../assets/ult-thumbs/ult-sakura.webp';
+const electroThumb = new URL('../assets/ult-thumbs/ult-electro.webp', import.meta.url).href;
+const eclipseThumb = new URL('../assets/ult-thumbs/ult-eclipse.webp', import.meta.url).href;
+const hydroThumb = new URL('../assets/ult-thumbs/ult-hydro.webp', import.meta.url).href;
+const sakuraThumb = new URL('../assets/ult-thumbs/ult-sakura.webp', import.meta.url).href;
 
 export type HumanUltimateId = 'ult-electro' | 'ult-eclipse' | 'ult-hydro' | 'ult-sakura';
 
