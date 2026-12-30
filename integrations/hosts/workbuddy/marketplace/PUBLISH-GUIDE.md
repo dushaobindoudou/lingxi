@@ -25,7 +25,7 @@ WorkBuddy 技能市场接收的是**一个 zip**，里面只能有：
 | 环境体检（装没装 / 启没启动 / 桥通不通） | **能** | `scripts/check.sh`，只读，不安装不启动 |
 | 检测 hooks 装没装、在合适时机提示升级 | **能** | 读 `settings.json` 判断，只读；一场对话最多提一次 |
 | 每轮对话自动反应（hooks） | 不能 | 需要写 `~/.workbuddy/settings.json`，只有插件/安装器能做 |
-| 带类型的 13 个 MCP 工具 | 不能 | 需要写 `~/.workbuddy/mcp.json` 并由用户点信任 |
+| 带类型的 18 个 MCP 工具 | 不能 | 需要写 `~/.workbuddy/mcp.json` 并由用户点信任 |
 | 桌宠应用本体（.app） | 不随包分发，但能代装 | 用户同意后 `scripts/install.sh` 从 GitHub Releases 下载、校验签名并安装 |
 
 **这不是缺陷，是定位。** 技能市场那条路的体验是：

@@ -123,6 +123,8 @@ export interface HumanCharacterBundle {
     floorY: number,
     globalFade?: number,
   ): void;
+  /** Toggle Foot-Study anatomical leg/foot SSS, toenail lacquer & silk hosiery micro-sheen refinement. */
+  setFootStudyRefine(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -375,7 +377,7 @@ const surfaceDisplacement = /* glsl */ `
       #ifdef HAS_FOOT_ANATOMY
         float thickness = (0.00055 + 0.00090 * _footAnatomy.z)
           * clamp(_Hose.y, 0.2, 1.0) * step(0.04, _Hose.y) * step(.001, _stocking_coords.w > 0. ? uHoseHem.x : uHoseHem.y);
-        transformed = mix(transformed + normalize(normal) * thickness, cloth, _seamBlend);
+        transformed = uHoseHem.x + uHoseHem.y < 0.001 ? transformed : cloth + n * thickness * (1.0 - clamp(_seamBlend, 0.0, 1.0));
       #else
         transformed = cloth;
       #endif
@@ -660,6 +662,8 @@ uniform float uBlush;
 uniform vec3 uHosieryColor;
 // Per-leg stocking hem height in rest-space metres (x: side w>=0, y: side w<0)
 uniform vec2 uHoseHem;
+// Foot-Study optical refinement toggle (1.0 = enabled, 0.0 = legacy baseline for A/B comparison)
+uniform float uFootStudyRefine;
 
 // Animated raindrops / wet gloss
 uniform float uRaindrops;
@@ -982,13 +986,11 @@ void shadeSurface() {
     materialColor = m4 ? uMatColor4 : materialColor;
     materialColor = m5 ? uMatColor5 : materialColor;
     vec3 mainTexColor = albedo * materialColor;
-    // The exported GLB maps the shoe shaft to the tan atlas band that the Unity
-    // build paints as dark navy leather; the reference shoes are low-cut, so the
-    // dark leather covers the visible shoe body only and the upper shaft fades
-    // back to the atlas tone (reads as ankle stocking, matching the reference).
-    float shoeLeather = step(0.5, vShoeWeight) * smoothstep(0.032, 0.042, vModelPos.y)
+    // Only Keqing's GLB maps the low-cut pump shaft onto a tan atlas band; tint that band to
+    // rich readable violet-navy satin leather instead of crushing every character's shoes to black!
+    float shoeLeather = step(0.5, uIsKeqing) * step(0.5, vShoeWeight) * smoothstep(0.032, 0.042, vModelPos.y)
       * (1.0 - smoothstep(0.085, 0.105, vModelPos.y));
-    mainTexColor = mix(mainTexColor, vec3(0.010, 0.0045, 0.040), shoeLeather);
+    mainTexColor = mix(mainTexColor, vec3(0.068, 0.056, 0.145), shoeLeather * 0.82);
 
     // AO from LightMap.g (signed remap), vertex colour AO and painted ramp
     float lightMapOffset = lm.g - 0.5;
@@ -1305,27 +1307,85 @@ void shadeSurface() {
       col *= mix(vec3(1.0), bareBlush, bareCov * footBody);
       // Soft AO tucked between sculpted toes and ankle hollows (softened smoothly under tight nylon).
       col *= 1.0 - creaseM * footBody * mix(0.24, 0.09, smoothstep(0.08, 0.52, sockCov));
+
+      // Foot-Study dermis.js + lacquer optical refinement (toggleable via uFootStudyRefine)
+      if (uFootStudyRefine > 0.5) {
+        // 1) RGB-split tissue wrap subsurface scattering on bare foot & toes
+        vec3 sssWrap = vec3(0.52, 0.32, 0.245);
+        vec3 tissue = pow(clamp((ndl + sssWrap) / (1.0 + sssWrap), 0.0, 1.0), vec3(1.33, 1.26, 1.20));
+        float termZone = smoothstep(-0.32, 0.28, ndl) * (1.0 - smoothstep(0.28, 0.76, ndl));
+        float soleZone = (1.0 - smoothstep(0.006, 0.026, vModelPos.y)) * smoothstep(0.01, 0.14, vModelPos.z);
+        float instepZone = smoothstep(0.018, 0.058, vModelPos.y) * smoothstep(0.02, 0.125, vModelPos.z) * smoothstep(0.25, 0.85, N.y);
+        // Subtle dorsal extensor tendon specular modulation along the instep
+        float tendonRidges = (0.5 + 0.5 * cos((abs(vModelPos.x) - 0.042) * 235.0)) * instepZone;
+        float skinSpec = pow(saturate(dot(N, halfWS)), 18.0) * (0.12 + 0.16 * tendonRidges) * (0.35 + 0.65 * saturate(ndl + 0.35));
+        float footRim = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.8);
+        vec3 dermisLift = col * (tissue - vec3(0.55)) * vec3(0.24, 0.11, 0.09) * bareCov * footBody;
+        vec3 roseEdge = vec3(0.95, 0.38, 0.34) * (termZone * 0.13 + soleZone * 0.11 + tipBlush * 0.10 + footRim * 0.09) * bareCov * footBody;
+        col += dermisLift + roseEdge + vec3(1.0, 0.93, 0.90) * skinSpec * bareCov * footBody;
+        // Micro interdigital deepening between toes
+        col *= 1.0 - creaseM * bareCov * footBody * 0.14;
+      }
+
       // Natural toenail gloss specular + subtle pale lunula tip when barefoot.
       if (bareCov > 0.01 && nailM > 0.02) {
-        vec3 nailTint = mix(col, vec3(0.96, 0.84, 0.84), 0.34);
+        vec3 nailTint = mix(col, vec3(0.97, 0.84, 0.85), uFootStudyRefine > 0.5 ? 0.44 : 0.34);
         float nailSpec = pow(saturate(dot(N, halfWS)), 32.0) * (0.28 + 0.45 * saturate(ndl + 0.25));
-        col = mix(col, nailTint + vec3(0.92, 0.88, 0.90) * nailSpec, nailM * bareCov * footBody);
+        float nailExtra = 0.0;
+        if (uFootStudyRefine > 0.5) {
+          // Foot-Study lacquer dual-arc softbox reflection + sharp glint
+          float ndhN = saturate(dot(N, halfWS));
+          float softboxArc = pow(ndhN, 10.0) * 0.22 + pow(ndhN, 72.0) * 0.62;
+          float nailRim = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.2) * 0.16;
+          nailExtra = softboxArc + nailRim;
+        }
+        col = mix(col, nailTint + vec3(1.0, 0.91, 0.94) * (nailSpec + nailExtra), nailM * bareCov * footBody);
       }
       // Stocking-clad foot: silky grazing sheen over curved instep and pressure tint near heel/ball.
       if (sockCov > 0.05) {
         float footSheen = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.4) * smoothstep(0.010, 0.075, vModelPos.y);
         float padPress = (1.0 - smoothstep(0.004, 0.022, vModelPos.y)) * (0.14 + 0.10 * clamp(1.0 - abs(vModelPos.z - 0.06) * 8.0, 0.0, 1.0));
         col *= 1.0 - padPress * sockCov;
-        col += vec3(0.95, 0.93, 1.0) * footSheen * 0.14 * sockCov * _Hose.z;
+        float boost = uFootStudyRefine > 0.5 ? 0.24 : 0.14;
+        col += vec3(0.95, 0.93, 1.0) * footSheen * boost * sockCov * _Hose.z;
       }
       // Subtle cuff contact shadow when a bare ankle emerges from an armored greave (e.g. JinLiu).
       if (uIsGreaveSeam > 0.5 && vSeamBlend > 0.001) {
-        col *= 1.0 - vSeamBlend * vSeamBlend * 0.34;
+        float sbAO = clamp(vSeamBlend, 0.0, 1.0);
+        col *= 1.0 - sbAO * sbAO * 0.34;
       }
     }
   #endif
 
-  // Universal shoe finish across all 6 models: crisp sole grounding, leather/satin sheen,
+  // Leg skin SSS + longitudinal silk hosiery anisotropic micro-sheen & cuff indentation (Foot-Study craft)
+  if (uFootStudyRefine > 0.5 && uHasStockingCoords > 0.5 && vKnitMember > 0.5 && vShoeWeight < 0.5) {
+    float legHemH = vStockingCoords.w > 0.0 ? uHoseHem.x : uHoseHem.y;
+    float legY = vStockingCoords.y;
+    float underStocking = stockingMask * step(0.001, legHemH) * (1.0 - smoothstep(legHemH - 0.012, legHemH + 0.006, legY));
+    float bareLeg = 1.0 - underStocking;
+    // Bare leg warm subsurface scattering along calf/thigh grazing shadow edge
+    if (bareLeg > 0.05) {
+      float legTerm = smoothstep(-0.28, 0.24, ndl) * (1.0 - smoothstep(0.24, 0.72, ndl));
+      float legRim = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.6);
+      col += col * vec3(0.20, 0.07, 0.06) * legTerm * bareLeg;
+      col += vec3(1.0, 0.88, 0.86) * legRim * 0.07 * bareLeg;
+    }
+    // Stocking-clad leg: longitudinal silk yarn anisotropy + gentle elastic cuff compression shadow
+    if (underStocking > 0.05) {
+      vec3 legAxis = vec3(0.0, 1.0, 0.0);
+      vec3 T = normalize(legAxis - N * dot(legAxis, N));
+      float th = dot(T, halfWS);
+      float anisoSpec = pow(saturate(sqrt(max(0.0, 1.0 - th * th))), 26.0) * (0.28 + 0.72 * saturate(ndl + 0.35));
+      float grazingSheen = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.2) * (0.4 + 0.6 * saturate(ndl + 0.4));
+      col += mix(vec3(0.88, 0.86, 0.96), vec3(1.0, 0.96, 0.98), 0.5) * (anisoSpec * 0.14 + grazingSheen * 0.12) * underStocking * clamp(_Hose.z, 0.25, 1.4);
+      // Elastic band indentation shadow right at the stocking cuff edge
+      float distToHem = abs(legY - legHemH);
+      float cuffBand = exp(-pow(distToHem / 0.0085, 2.0)) * step(0.05, legHemH) * step(legHemH, 0.96);
+      col *= 1.0 - cuffBand * 0.16;
+    }
+  }
+
+  // Universal shoe finish across all 6 models: crisp sole grounding, readable satin/leather sheen,
   // and realistic darkened cushioned interior lining when shoes are slipped off.
   if (vShoeWeight > 0.5) {
     float shoeSide = vModelPos.x >= 0.0 ? 1.0 : -1.0;
@@ -1335,23 +1395,22 @@ void shadeSurface() {
       float depthAO = 0.55 + 0.45 * smoothstep(0.0, 0.08, vModelPos.y);
       col = mix(col * vec3(0.24, 0.22, 0.28), vec3(0.035, 0.028, 0.044), 0.72) * depthAO;
     } else {
-      float soleAO = smoothstep(0.0, 0.032, vModelPos.y);
-      col *= mix(0.68, 1.0, soleAO);
-      float shoeFres = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.8);
-      float shoeSpec = pow(saturate(dot(N, halfWS)), 24.0) * (0.20 + 0.45 * saturate(ndl + 0.3));
-      col += vec3(0.90, 0.91, 1.0) * (shoeFres * 0.12 + shoeSpec * 0.18) * soleAO;
+      float soleAO = smoothstep(0.0, 0.028, vModelPos.y);
+      // Lift overly crushed dark shadows on footwear while preserving sculptural form & gold/trim detail.
+      float shoeWrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+      vec3 shoeFloor = albedo * (0.20 + 0.16 * shoeWrap) + vec3(0.014, 0.012, 0.020);
+      col = max(col, shoeFloor);
+      col *= mix(0.86, 1.0, soleAO);
+      float shoeFres = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.4);
+      float shoeSpec = pow(saturate(dot(N, halfWS)), 20.0) * (0.26 + 0.54 * saturate(ndl + 0.35));
+      col += vec3(0.92, 0.93, 1.0) * (shoeFres * 0.16 + shoeSpec * 0.24) * (0.35 + 0.65 * soleAO);
     }
   }
 
   if (uIsKeqing > 0.5 && uIsHair < 0.5 && uWardrobePart < 0.5) {
-    // Low-cut leather pumps and heel counter sit in deep navy shadow in the reference.
-    float shoeDark = step(0.5, vShoeWeight) * (1.0 - smoothstep(0.105, 0.14, vModelPos.y));
-    col *= mix(vec3(1.0), vec3(0.40, 0.40, 0.50), shoeDark);
-
     // Unity paints the back of the pump onto the stocking and crowns the front
-    // rim with a silver crystal fringe. Reproduce that silhouette in model space:
-    // the navy quarter rises high around the ankle sides/heel, dips low across
-    // the instep, and the fringe spikes rise from the front rim.
+    // rim with a silver crystal fringe. Reproduce that silhouette in model space
+    // with proper key-light wrap and satin leather sheen so it never turns pitch black.
     vec3 sp = vModelPos;
     if (sp.y < 0.215 && abs(sp.x) < 0.095) {
       float side = sp.x >= 0.0 ? 1.0 : -1.0;
@@ -1361,11 +1420,15 @@ void shadeSurface() {
       float rr = max(length(rel.xz), 1e-4);
       float front = rel.z / rr;
       float rimY = mix(0.176, 0.101, smoothstep(-0.05, 0.55, front));
-      // The embedded-hose foot below the shell is navy inside the pump too; only
-      // the raised front opening exposes the stocking.
+      // The embedded-hose foot below the shell is satin indigo-navy inside the pump;
+      // only the raised front opening exposes the stocking.
       float cover = (1.0 - smoothstep(rimY - 0.003, rimY + 0.002, sp.y)) * smoothstep(0.004, 0.010, sp.y) * worn;
       float nUp = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-      vec3 navy = mix(vec3(0.009, 0.006, 0.038), vec3(0.020, 0.015, 0.066), nUp * nUp);
+      float keyWrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+      float pumpFres = pow(saturate(1.0 - abs(dot(N, viewWS))), 2.5);
+      float pumpSpec = pow(saturate(dot(N, halfWS)), 22.0) * (0.28 + 0.55 * keyWrap);
+      vec3 navy = mix(vec3(0.048, 0.040, 0.115), vec3(0.140, 0.120, 0.265), clamp(nUp * 0.55 + keyWrap * 0.45, 0.0, 1.0));
+      navy += vec3(0.76, 0.78, 0.96) * (pumpFres * 0.14 + pumpSpec * 0.22);
       col = mix(col, navy, cover);
       // Silver crystal fringe along the front rim.
       float band = smoothstep(0.12, 0.42, front);
@@ -1374,8 +1437,8 @@ void shadeSurface() {
       float tooth = abs(fract(ang * 10.0 + 0.5) - 0.5) * 2.0;
       float crownH = 0.34 + 0.66 * tooth;
       float crown = band * step(-0.22, cy) * (1.0 - smoothstep(crownH - 0.14, crownH + 0.05, cy)) * worn;
-      vec3 crownCol = mix(vec3(0.020, 0.016, 0.052), vec3(0.170, 0.165, 0.250), smoothstep(0.10, 0.55, tooth + cy * 0.35));
-      crownCol = mix(crownCol, vec3(0.500, 0.490, 0.620), smoothstep(0.55, 1.0, tooth * 0.7 + cy * 0.5));
+      vec3 crownCol = mix(vec3(0.075, 0.068, 0.145), vec3(0.260, 0.255, 0.365), smoothstep(0.10, 0.55, tooth + cy * 0.35));
+      crownCol = mix(crownCol, vec3(0.680, 0.675, 0.800), smoothstep(0.55, 1.0, tooth * 0.7 + cy * 0.5));
       col = mix(col, crownCol, crown);
     }
   }
@@ -1478,7 +1541,11 @@ ${surfaceDisplacement}
   float distScale = clamp(clipPos.w * 0.36, 0.42, 1.35);
   float seamFade = 1.0;
   #ifdef HAS_FOOT_ANATOMY
-    seamFade = 1.0 - smoothstep(0.0, 0.85, _seamBlend);
+    float hemOn = 0.0;
+    #ifdef HAS_STOCKING_COORDS
+      hemOn = step(0.001, _stocking_coords.w > 0.0 ? uHoseHem.x : uHoseHem.y);
+    #endif
+    seamFade = mix(1.0, 1.0 - smoothstep(0.0, 0.85, _seamBlend), hemOn) * (1.0 - step(1.5, _seamBlend));
   #endif
   vec3 extrudeNormal = normalize(objectNormal);
   transformed += extrudeNormal * (uOutlineWidth * widthWeight * distScale * seamFade);
@@ -1741,6 +1808,7 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
   // Shared live accessory state: every toon + outline material references these same objects.
   const wardrobe = new Wardrobe();
   const hoseHem = { value: new THREE.Vector2(hoseTop, hoseTop) };
+  const footStudyRefine = { value: 1.0 };
   const hoseAnim = {
     cur: [hoseTop, hoseTop],
     target: [hoseTop, hoseTop],
@@ -1995,6 +2063,7 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
         uStockingLeg: { value: 0 },
         uHosieryColor: { value: new THREE.Color(...HOSIERY_COLORS.black) },
         uHoseHem: hoseHem,
+        uFootStudyRefine: footStudyRefine,
         uShoeProgress: shoeUniforms.uShoeProgress,
         uShoeTravel: shoeUniforms.uShoeTravel,
         uShoeProgressPos: shoeUniforms.uShoeProgressPos,
@@ -2104,6 +2173,15 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
       avgR/=srcRing.length; avgG/=srcRing.length; avgB/=srcRing.length; avgA/=srcRing.length;
     }
     const vertCols=new Float32Array(pos.count*4);
+    const restAttr=geometry.getAttribute('_restPos');
+    const rimRest:Array<[number,number,number,number,number,number,number,number]>=[];
+    if(srcColor&&restAttr&&srcRing.length){
+      for(let k=0;k<srcRing.length;k++){
+        const gi=seamStart+k, si=srcRing[k];
+        rimRest.push([restAttr.getX(gi),restAttr.getY(gi),restAttr.getZ(gi),
+          srcColor.getX(si),srcColor.getY(si),srcColor.getZ(si),vcItemSize>=4?srcColor.getW(si):1,0]);
+      }
+    }
     for(let i=0;i<pos.count;i++){
       if(i>=seamStart && (i-seamStart)<srcRing.length){
         const si=srcRing[i-seamStart];
@@ -2113,12 +2191,26 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
           vertCols.set([1,1,1,1],4*i);
         }
       }else{
-        const sb=seamBlendAttr?seamBlendAttr.getX(i):0;
+        const rawSb=seamBlendAttr?seamBlendAttr.getX(i):0;
+        const sb=Math.min(1,Math.max(0,rawSb));
+        let cR=avgR,cG=avgG,cB=avgB,cA=avgA;
+        if(sb>0&&rimRest.length&&restAttr){
+          const rx=restAttr.getX(i),ry=restAttr.getY(i),rz=restAttr.getZ(i);
+          let best=null,bd=Infinity;
+          for(const q of rimRest){
+            const d=(q[0]-rx)**2+(q[1]-ry)**2+(q[2]-rz)**2;
+            if(d<bd){bd=d;best=q;}
+          }
+          if(best){
+            const w=sb*sb*(3-2*sb);
+            cR=avgR+(best[3]-avgR)*w; cG=avgG+(best[4]-avgG)*w; cB=avgB+(best[5]-avgB)*w; cA=avgA+(best[6]-avgA)*w;
+          }
+        }
         vertCols.set([
-          THREE.MathUtils.lerp(1,avgR,sb),
-          THREE.MathUtils.lerp(1,avgG,sb),
-          THREE.MathUtils.lerp(1,avgB,sb),
-          THREE.MathUtils.lerp(1,avgA,sb),
+          THREE.MathUtils.lerp(1,cR,sb),
+          THREE.MathUtils.lerp(1,cG,sb),
+          THREE.MathUtils.lerp(1,cB,sb),
+          THREE.MathUtils.lerp(1,cA,sb),
         ],4*i);
       }
       uv.set([pos.getX(i),pos.getZ(i)],2*i);
@@ -2160,7 +2252,7 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
         defines: { HAS_STOCKING_COORDS: '1', ...(geometry.attributes._seamBlend ? { HAS_FOOT_ANATOMY: '1' } : {}) },
         side: THREE.BackSide,
         uniforms: {
-          uOutlineWidth: { value: 0.00092 },
+          uOutlineWidth: { value: 0.00105 },
           uOutlineColor: { value: outlineColor },
           uPullOrigin: { value: new THREE.Vector3() },
           uPullDelta: { value: new THREE.Vector3() },
@@ -2940,6 +3032,9 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
     setShoeDrag,
     setShadowHeight,
     setFeetShadow,
+    setFootStudyRefine(enabled: boolean) {
+      footStudyRefine.value = enabled ? 1.0 : 0.0;
+    },
     dispose,
   };
 }

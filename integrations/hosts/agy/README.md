@@ -2,7 +2,7 @@
 
 本目录提供符合 Antigravity（`agy`）原生插件规范的完整集成包，一次安装即可同时获得：
 
-1. **14 个 `lingxi_*` MCP 工具**（通过 `plugin/mcp_config.json` 启动零依赖本机 MCP 服务，含最新组合控制工具 `lingxi_act` 与任务上报 `lingxi_task`）；
+1. **18 个 `lingxi_*` MCP 工具**（通过 `plugin/mcp_config.json` 启动零依赖本机 MCP 服务，含组合控制 `lingxi_act`、任务上报 `lingxi_task`、内置健康提醒 `lingxi_wellness` nudge、角色台词 `lingxi_configure` humanLines）；
 2. **6 阶段生命周期钩子**（`plugin/hooks.json` → `hooks/agy-event.mjs`），**只报关键节点**：
    - `SessionStart`：向灵犀登记 `agy`（`Antigravity` / `AG`）身份；应用未启动且未设置 `LINGXI_AUTOSTART=0` 时后台静默拉起；上报 `queued`；
    - `PreInvocation`：一轮开始时上报一次 `running`（不带用户原话）；刚答完选择题时再报一次 `running`；
@@ -16,7 +16,13 @@
 
 ## 安装与校验
 
-在仓库根目录执行：
+在仓库根目录执行（推荐，幂等并同时安装 6 份技能到 `~/.gemini/skills`）：
+
+```sh
+bash integrations/hosts/agy/install.sh
+```
+
+或手动执行：
 
 ```sh
 agy plugin validate ./integrations/hosts/agy/plugin --strict

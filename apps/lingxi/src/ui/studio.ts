@@ -1,7 +1,16 @@
-import { currentScene, resolveScene, sceneKey } from './studio-scene.ts';
+import { invoke } from '@tauri-apps/api/core';
+import {
+  computeSceneGroundMetrics,
+  currentScenePreference,
+  resolveScene,
+  sceneKey,
+  type StudioSceneId,
+  type StudioScenePreference,
+} from './studio-scene.ts';
 export type { StudioSceneId } from './studio-scene.ts';
 import { uiIcon, type IconName } from './icons.ts';
 import { mountLiquidGlass, type LiquidGlassController } from './liquid-glass.ts';
+import { mountTooltips } from './tooltip.ts';
 
 const byId = (id: string) => document.getElementById(id)!;
 const studio = document.querySelector<HTMLElement>('.studio')!;
@@ -58,26 +67,109 @@ export function setSheet(page: string) {
   glassController?.sync();
 }
 
-function applyScene(name: string | null) {
-  const scene = resolveScene(name);
+function syncSceneGround(scene: StudioSceneId) {
+  const rect = studio.getBoundingClientRect();
+  const metrics = computeSceneGroundMetrics(
+    scene,
+    rect.width || window.innerWidth,
+    rect.height || window.innerHeight,
+  );
+  studio.style.setProperty('--scene-pos-y', metrics.bgPosY);
+  studio.style.setProperty('--scene-cat-ground', metrics.catGround);
+  studio.style.setProperty('--scene-human-bottom', `${metrics.humanBottomPx}px`);
+}
+
+function applyScene(pref: StudioScenePreference | string | null) {
+  const isSystem = !pref || pref === 'system';
+  const scene = resolveScene(isSystem ? 'system' : pref);
   studio.dataset.scene = scene;
   const appearance = scene === 'night' ? 'dark' : 'light';
   studio.dataset.appearance = appearance;
   document.documentElement.dataset.appearance = appearance;
+  syncSceneGround(scene);
   for (const button of document.querySelectorAll<HTMLElement>('[data-theme]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.theme === scene));
+    const active = isSystem ? button.dataset.theme === 'system' : button.dataset.theme === scene;
+    button.setAttribute('aria-pressed', String(active));
   }
   glassController?.sync();
 }
 
+function scrollCapabilities(el: HTMLElement): { canY: boolean; canX: boolean } {
+  const style = getComputedStyle(el);
+  const canY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 1;
+  const canX = (style.overflowX === 'auto' || style.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1;
+  return { canY, canX };
+}
+
+function canScrollInDirection(el: HTMLElement, dx: number, dy: number): { ok: boolean; canX: boolean; canY: boolean } {
+  const { canY, canX } = scrollCapabilities(el);
+  if (Math.abs(dy) >= Math.abs(dx) && canY) {
+    if ((dy < 0 && el.scrollTop > 0) || (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1)) {
+      return { ok: true, canX, canY };
+    }
+  }
+  if (Math.abs(dx) > Math.abs(dy) && canX) {
+    if ((dx < 0 && el.scrollLeft > 0) || (dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1)) {
+      return { ok: true, canX, canY };
+    }
+  }
+  return { ok: false, canX, canY };
+}
+
 export function setupStudio(navigate: (page: string) => void) {
   glassController = mountLiquidGlass(studio);
-  applyScene(currentScene());
+  mountTooltips(studio);
+  applyScene(currentScenePreference());
+  window.addEventListener('resize', () => syncSceneGround(resolveScene(studio.dataset.scene ?? 'atelier')));
+  // Lock root viewport against macOS two-finger trackpad scroll / rubber-banding / horizontal swipe drift.
+  window.addEventListener('scroll', () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+  }, { passive: true });
+  document.addEventListener('wheel', (event) => {
+    const rawTarget = event.target instanceof Element
+      ? event.target
+      : (event.target as Node | null)?.parentElement ?? null;
+    // Allow visible 3D human stage's own zoom wheel handler (which calls preventDefault itself).
+    const humanStage = rawTarget?.closest('#home-portrait-stage') as HTMLElement | null;
+    if (humanStage && !humanStage.hidden) return;
+    let cur: Element | null = rawTarget;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur instanceof HTMLElement) {
+        const res = canScrollInDirection(cur, event.deltaX, event.deltaY);
+        if (res.ok) {
+          // If a vertically-only scrollable pane receives diagonal two-finger deltas (deltaX != 0),
+          // consume deltaY manually and preventDefault so WKWebView cannot rubber-band the whole page sideways.
+          if (!res.canX && Math.abs(event.deltaX) > 0.5) {
+            cur.scrollTop += event.deltaY;
+            event.preventDefault();
+          }
+          return;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    event.preventDefault();
+  }, { passive: false, capture: true });
+  if (typeof window.matchMedia === 'function') {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemChange = () => {
+      if (currentScenePreference() === 'system') applyScene('system');
+    };
+    if (media.addEventListener) media.addEventListener('change', onSystemChange);
+    else media.addListener?.(onSystemChange);
+  }
+  // Allow external/agent theme updates to reflect immediately in the Studio window.
+  window.addEventListener('storage', (e) => {
+    if (e.key === sceneKey) applyScene(currentScenePreference());
+  });
+  window.addEventListener('lingxi:scene-changed', () => applyScene(currentScenePreference()));
   for (const button of document.querySelectorAll<HTMLElement>('[data-theme]')) {
     button.onclick = () => {
-      const theme = resolveScene(button.dataset.theme ?? null);
-      applyScene(theme);
-      try { localStorage.setItem(sceneKey, theme); } catch { notify('主题仅在本次打开时生效'); }
+      const raw = button.dataset.theme ?? 'system';
+      const pref: StudioScenePreference = raw === 'system' ? 'system' : resolveScene(raw);
+      applyScene(pref);
+      try { localStorage.setItem(sceneKey, pref); } catch { notify('主题仅在本次打开时生效'); }
+      void invoke('set_scene', { scene: pref }).catch(() => {});
       showPopover();
     };
   }

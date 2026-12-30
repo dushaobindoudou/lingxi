@@ -56,21 +56,5 @@
       [15, { "turn": 344, "sway": 0.044, "roll": 7, "twist": 14, "look": 10, "tilt": -11, "openL": 72, "openR": 42, "reachL": -40, "reachR": -30, "elbowL": -46, "elbowR": -78, "waveL": 26, "waveR": 22, "hipL": -12, "kneeL": 20, "ankleL": -8, "hipR": -6, "kneeR": 12, "ankleR": -6 }],
       [16.5, { "turn": 360 }]
     ]
-  },
-  {
-    "id": "dance-catwalk",
-    "label": "时尚猫步 · T台走秀",
-    "bpm": 114,
-    "keys": [
-      [0, {}],
-      [1, { "sway": 0.048, "travel": 0.036, "roll": -9, "twist": 16, "turn": -10, "look": 10, "tilt": -4, "openL": 14, "openR": 18, "reachL": 18, "reachR": -22, "elbowL": -14, "elbowR": -24, "hipL": -28, "kneeL": 26, "ankleL": 6, "hipR": 16, "kneeR": 18, "ankleR": -14, "sideL": -7, "sideR": 4 }],
-      [2, { "sway": -0.048, "travel": 0.036, "roll": 9, "twist": -16, "turn": 10, "look": -10, "tilt": 4, "openL": 18, "openR": 14, "reachL": -22, "reachR": 18, "elbowL": -24, "elbowR": -14, "hipL": 16, "kneeL": 18, "ankleL": -14, "hipR": -28, "kneeR": 26, "ankleR": 6, "sideL": 4, "sideR": -7 }],
-      [3, { "sway": 0.052, "travel": 0.036, "roll": -10, "twist": 18, "turn": -12, "look": 12, "tilt": -5, "openL": 16, "openR": 20, "reachL": 20, "reachR": -24, "elbowL": -14, "elbowR": -26, "hipL": -30, "kneeL": 28, "ankleL": 6, "hipR": 16, "kneeR": 20, "ankleR": -14, "sideL": -8, "sideR": 4 }],
-      [4, { "sway": -0.052, "travel": 0.036, "roll": 10, "twist": -18, "turn": 12, "look": -12, "tilt": 5, "openL": 20, "openR": 16, "reachL": -24, "reachR": 20, "elbowL": -26, "elbowR": -14, "hipL": 16, "kneeL": 20, "ankleL": -14, "hipR": -30, "kneeR": 28, "ankleR": 6, "sideL": 4, "sideR": -8 }],
-      [5.5, { "sway": 0.056, "roll": -12, "twist": 24, "turn": -24, "look": 22, "tilt": -7, "openL": 22, "openR": 36, "reachL": -10, "reachR": -20, "elbowL": -24, "elbowR": -76, "hipL": -14, "kneeL": 18, "ankleL": 12, "sideL": 10, "hipR": -4, "kneeR": 8, "ankleR": -4 }],
-      [7.5, { "turn": 180, "openL": 32, "openR": 32, "reachL": -20, "reachR": -20, "elbowL": -28, "elbowR": -28, "look": 20, "hipR": -22, "kneeR": 38, "ankleR": 10 }],
-      [9.5, { "turn": 344, "sway": -0.052, "roll": 11, "twist": -20, "look": -16, "tilt": 8, "openL": 36, "openR": 22, "reachL": -20, "reachR": -10, "elbowL": -78, "elbowR": -24, "hipR": -14, "kneeR": 18, "ankleR": 12, "sideR": 10, "hipL": -4, "kneeL": 8, "ankleL": -4 }],
-      [11, { "turn": 360 }]
-    ]
   }
 ]

@@ -58,13 +58,8 @@ The six 3D companions each come with outfits, hosiery patterns and lighting opti
 
 ## Install or upgrade
 
-1. Download the universal DMG for Apple silicon and Intel from [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest). Verify it against `SHA256SUMS.txt` on the same page. Version 2.1.0 is ad hoc signed and has no Apple notarization. macOS may block the first launch.
-2. Quit the old app and drag 灵犀 into Applications, replacing the previous copy. You can keep an existing compatible pack.
-3. To install a pack, get the matching source release. From the repository root, run the command below with Node.js 22+ and your pack directory. Restart Lingxi after verification.
-
-```sh
-node scripts/install-kitten-pack.mjs "/path/to/pack"
-```
+1. Download the universal DMG for Apple silicon and Intel from [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest). Verify it against `SHA256SUMS.txt` on the same page. The current build is ad hoc signed and has no Apple notarization. macOS may block the first launch.
+2. Quit the old app and drag 灵犀 into Applications, replacing the previous copy. The app bundle includes the verified kitten model pack, so 3D companions load immediately after a fresh install; an existing compatible local pack still takes precedence.
 
 Select English under 设置 → 语言 / Language. Some system menus remain in Chinese. User content stays in its original language.
 
@@ -73,7 +68,7 @@ Select English under 设置 → 语言 / Language. Some system menus remain in C
 Use bubbles and gestures to signal completion, errors or approval requests. Review permissions and recent calls in Settings.
 
 - [Codex · Claude Code · Cursor · WorkBuddy · Antigravity · DSH · Doubao](integrations/README.md)
-- [MCP · 16 tools](packages/mcp-server/README.md) · Local bridge `127.0.0.1:47811`
+- [MCP · 18 tools](packages/mcp-server/README.md) · Local bridge `127.0.0.1:47811`
 - Optional edge-tts speech sends the text to an online speech service.
 
 ## Get involved

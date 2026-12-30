@@ -1,20 +1,15 @@
 #!/usr/bin/env bash
 # 灵犀 · 豆包专用安装器。
 #
-# 豆包（Doubao）没有进程外插件机制——没有 Claude Code 那种 hooks 配置文件，会话生命周期
-# 事件不外露，所以没有「确定性的一半」，只有模型主动那一半。豆包的插件形态是：
+# 豆包桌面端的个人插件（plugin/，用 dbx upload --source personal 上传）带着 Skills 和 Hooks：
+# 四个 hook 事件让「确定性的一半」由插件自己报。安装器管的是插件之外、必须落在本机的东西：
 #
-#   1. 技能：装进豆包的技能根（.user_skills），豆包 agent 读 SKILL.md 才会驱动猫
+#   1. 技能：装进豆包当前 profile 的技能根（.user_skills），豆包 agent 读 SKILL.md 才会驱动猫
 #   2. CLI 包装器：bin/lingxi 放在豆包 agent shell 的 PATH 上，固定以豆包身份说话
-#
-# 外加一个不属于任何宿主、但也必须配对的共享件：
-#
 #   3. POST /agents  用 doubao-logo 注册身份，徽章才是「豆」而不是默认字母
-#
-# 以及替豆包补上「确定性的一半」：
-#
-#   4. 回合监听：bin/lingxi-doubao-watch 由 LaunchAgent 常驻，读豆包自己的日志里「任务开始 /
-#      结束 / 等你回答」三种行（只含会话 id，不含对话内容），像别的宿主的 hook 一样报给猫。
+#   4. 兜底回合监听：个人插件 hooks 没生效时（没装/没启用插件、旧客户端），
+#      bin/lingxi-doubao-watch 由 LaunchAgent 常驻，读豆包自己的日志里「任务开始 / 结束 / 等你回答」
+#      三种行（只含会话 id，不含对话内容）报给猫。插件 hooks 报过之后它看见标记就让位。
 #      LINGXI_DOUBAO_WATCH=0 不装这一项。
 #
 #   ./install.sh                  # 正常安装，幂等
@@ -27,9 +22,36 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 PLUGIN="${REPO}/integrations/hosts/doubao"
-# 豆包技能根：默认是豆包 agent workspace 的 .user_skills（当前被豆包枚举的根）。
-# 豆包改版换目录时用 LINGXI_DOUBAO_SKILLS 覆盖。
-DOUBAO_SKILLS="${LINGXI_DOUBAO_SKILLS:-${HOME}/Library/Application Support/Doubao/Default/.doubao/agent_mode/workspace/.user_skills}"
+# 豆包技能根：豆包按 profile 分目录（当前是 "Profile 1"，旧版是 "Default"），自动找最近活跃的
+# 那个 profile 的 .user_skills；豆包再改目录时用 LINGXI_DOUBAO_SKILLS 覆盖。
+find_doubao_skills() {
+  if [ -n "${LINGXI_DOUBAO_SKILLS:-}" ]; then
+    printf '%s' "${LINGXI_DOUBAO_SKILLS}"
+    return 0
+  fi
+  local base="${HOME}/Library/Application Support/Doubao" best="" best_mtime=-1 dir profile root mtime
+  for dir in "${base}"/*/.doubao/agent_mode/workspace; do
+    [ -d "${dir}" ] || continue
+    root="${dir}/.user_skills"
+    # Prefer the profile whose workspace (or .sessions) was touched most recently.
+    mtime="$(stat -f %m "${dir}" 2>/dev/null || echo 0)"
+    if [ -d "${dir}/.sessions" ]; then
+      local sm
+      sm="$(stat -f %m "${dir}/.sessions" 2>/dev/null || echo 0)"
+      [ "${sm}" -gt "${mtime}" ] && mtime="${sm}"
+    fi
+    if [ "${mtime}" -gt "${best_mtime}" ]; then
+      best_mtime="${mtime}"
+      best="${root}"
+    fi
+  done
+  if [ -n "${best}" ] && [ -d "${best}" ]; then
+    printf '%s' "${best}"
+  else
+    printf '%s' "${base}/Profile 1/.doubao/agent_mode/workspace/.user_skills"
+  fi
+}
+DOUBAO_SKILLS="$(find_doubao_skills)"
 SHARED_SKILLS="${REPO}/integrations/skills"
 DOUBAO_SKILL_SRC="${PLUGIN}/skills"
 CLI_DIR="${HOME}/.local/bin"   # 豆包 agent 的 shell PATH 已包含它（lingxi health 自证过）
@@ -85,7 +107,7 @@ backup_once() {
 # ---------------------------------------------------------------- 卸载
 if [ "${UNINSTALL}" = 1 ]; then
   echo "撤销豆包接入："
-  for s in lingxi lingxi-doubao lingxi-authoring; do
+  for s in lingxi lingxi-doubao lingxi-authoring lingxi-health lingxi-dance lingxi-lines; do
     dest="${DOUBAO_SKILLS}/${s}"
     if [ -L "${dest}" ]; then
       target="$(readlink "${dest}")"
@@ -101,6 +123,16 @@ if [ "${UNINSTALL}" = 1 ]; then
       esac
     else
       note "${dest} 不存在或不是软链，不碰"
+    fi
+    # install_skill may have moved a plain directory Doubao copied here out of the way.
+    if ls "${dest}".bak-lingxi-doubao-* >/dev/null 2>&1; then
+      bak="$(ls -d "${dest}".bak-lingxi-doubao-* | head -1)"
+      if [ "${DRY_RUN}" = 1 ]; then
+        note "会恢复原来的技能目录 ${dest} ← ${bak}"
+      else
+        mv "${bak}" "${dest}"
+        log "已恢复原来的技能目录 ${dest}"
+      fi
     fi
   done
   # 只撤自己的 CLI 包装器：没备份（不是我们装的）就不动。
@@ -157,17 +189,17 @@ fi
 echo "1. 技能（${DOUBAO_SKILLS}）"
 # 软链而不是拷贝：git pull 一次豆包跟着更新。两层都装（integrations/hosts/PLUGIN-STANDARD.md 六）：
 # 系统层 lingxi（插件内的逐字副本，上传技能时整个文件夹带走）和 lingxi-authoring（共享版），
-# 宿主层 lingxi-doubao（豆包才成立的事：没有 hook、身份、只用 CLI）。
+# 宿主层 lingxi-doubao（豆包才成立的事：身份、hooks 与兜底监听、只用 CLI）。
+# 豆包有时把技能复制成普通目录（不是软链）：先备份再换成软链，不直接报错退出。
 install_skill() {
   local name="$1" src="$2"
   local dest="${DOUBAO_SKILLS}/${name}"
-  if [ -e "${dest}" ] && [ ! -L "${dest}" ]; then
-    echo "✗ ${dest} 是普通目录，安装器不覆盖它；请手动确认后重跑" >&2
-    exit 1
-  fi
   if [ -L "${dest}" ] && [ "$(readlink "${dest}")" = "${src}" ]; then
     note "${name}: 已是指向 ${src} 的软链，跳过"
     return 0
+  fi
+  if [ -e "${dest}" ] && [ ! -L "${dest}" ]; then
+    backup_once "${dest}" "$(date +%Y%m%d-%H%M%S)"
   fi
   if [ "${DRY_RUN}" = 1 ]; then
     note "会软链 ${dest} → ${src}"
@@ -180,6 +212,9 @@ install_skill() {
 install_skill "lingxi"          "${DOUBAO_SKILL_SRC}/lingxi"
 install_skill "lingxi-doubao"   "${DOUBAO_SKILL_SRC}/lingxi-doubao"
 install_skill "lingxi-authoring" "${SHARED_SKILLS}/lingxi-authoring"
+install_skill "lingxi-health" "${SHARED_SKILLS}/lingxi-health"
+install_skill "lingxi-dance" "${SHARED_SKILLS}/lingxi-dance"
+install_skill "lingxi-lines" "${SHARED_SKILLS}/lingxi-lines"
 
 # ---------------------------------------------------------------- 2. CLI 包装器
 echo "2. CLI 包装器（${CLI_LINK}）"
@@ -252,7 +287,7 @@ PLIST
   # 重装时先卸下旧的，才会用上新的脚本路径和 python。
   "${LAUNCHCTL}" bootout "gui/$(id -u)/${WATCH_LABEL}" >/dev/null 2>&1 || true
   if "${LAUNCHCTL}" bootstrap "gui/$(id -u)" "${WATCH_PLIST}" >/dev/null 2>&1; then
-    log "回合监听已启动：豆包每轮开始、结束、等你回答都会报给猫"
+    log "回合监听已启动：豆包个人插件 hooks 没生效时兜底报开始、结束、等你回答"
   else
     note "LaunchAgent 已写好但没能启动；注销重新登录后会自动运行"
   fi
@@ -263,3 +298,7 @@ echo "完成。验收："
 echo "  lingxi agents                                        # doubao 应带「豆」与 #E6EEFF"
 echo "  lingxi task completed write proud \"豆包接好了\"       # 让猫真的反应一次"
 echo "  lingxi events                                       # 应看到 provider=doubao 的事件"
+echo
+echo "让「确定性的一半」由豆包自己的 hooks 来报：上传个人插件（只需一次）"
+echo "  cd \"${PLUGIN}/plugin\" && dbx upload --source personal"
+echo "上传后个人插件会自动安装并启用；没上传时上面的监听兜底。"

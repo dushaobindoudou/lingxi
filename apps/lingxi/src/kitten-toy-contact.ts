@@ -334,6 +334,11 @@ export function resolveTravelHeading(input: TravelHeadingInput): number {
   if (turningHard && gapDist < 28 && goalBearing !== null) {
     return goalBearing;
   }
+  // If visualPos slightly overshot targetPos or life-engine hooked opposite during a turn while
+  // the real destination is still ahead (>24px away), stay locked on goalBearing instead of whipping 180°.
+  if (goalBearing !== null && gapBearing !== null && goalDist > 24 && Math.cos(gapBearing - goalBearing) < -0.15) {
+    return goalBearing;
+  }
   if (gapDist > 6 && gapBearing !== null) {
     return gapBearing;
   }

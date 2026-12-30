@@ -9,7 +9,7 @@ const labels: Record<string,string> = {
   '每日健康计划已开启':'Daily breaks enabled','已关闭健康计划，其他日程保留':'Daily breaks off. Your other reminders are unchanged.',
   '伙伴昵称':'Nickname','仅对当前伙伴生效':'For this companion','保存':'Save','性格备注':'Personality notes','已保存':'Saved',
   '宠物':'Pet','桌面宠物':'Desktop pet','小伙伴':'Companions','灵犀空间':'Scenes','光影氛围':'Lighting',
-  '晨曦画室':'Studio','暖灰日光':'Daylight','云雾青岚':'Mist','湖山晨露':'Lakeside','暮光浮屿':'Dusk','霞光水镜':'Sunset','星穹夜境':'Night','深邃暗色':'Dark',
+  '晨曦画室':'Studio','暖灰日光':'Daylight','云雾青岚':'Mist','湖山晨露':'Lakeside','暮光浮屿':'Dusk','霞光水镜':'Sunset','星穹夜境':'Night','深邃暗色':'Dark','竹韵古庭':'Courtyard','青石水墨':'Ink & Stone',
   '桌面右键可快捷互动':'Right-click your companion to play','相伴天数':'Days together','今日分钟':'Minutes today','鱼干':'Treats','贴贴':'Pats','快捷互动':'Quick actions','日程提醒':'Reminders','到点气泡轻提醒':'Bubble alerts','暂无提醒':'No reminders','每天':'Daily','添加':'Add',
   'AI 扩展联动':'AI integrations','同步工具任务状态':'Task updates','读取中…':'Loading…','互动动作':'Actions','轻点即刻回应':'Click to play','喂鱼干':'Treat','卖个萌':'Pose','桌面玩具':'Toys','再点收起':'Click again to put away','翻肚皮':'Roll over','收起玩具':'Put toys away','桌面演出':'Performances','不挡操作':'Click-through','停止演出':'Stop','动作与神态':'Gestures','打个招呼':'Say hello','随机台词':'Random line','实时动作':'Actions','情绪表情':'Expressions','角色台词':'Lines','桌面气泡':'Speech bubble','头顶冒泡':'Show above pet','发送':'Send',
   '打招呼':'Wave','点头':'Nod','摇头':'Shake head','转圈':'Spin','鞠躬':'Bow','欢呼':'Cheer','伸懒腰':'Stretch','踩奶':'Knead','打哈欠':'Yawn','抖抖毛':'Shake','揣手手':'Loaf','舔爪爪':'Groom','起跳':'Jump','逗猫棒':'Wand','挥动追扑':'Chase','毛线球':'Yarn','抛球弹跳':'Bounce','激光笔':'Laser','红点潜扑':'Pounce','轻抚撸猫':'Pet','摸头翻肚':'Belly rub',

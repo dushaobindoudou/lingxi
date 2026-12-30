@@ -21,7 +21,7 @@ HOOK_SRC="${REPO}/integrations/hosts/cursor/lingxi-cursor.sh"
 SERVER="${REPO}/packages/mcp-server/src/index.mjs"
 SKILL_SRC="${REPO}/integrations/skills"
 HOST_SKILL_SRC="${REPO}/integrations/hosts/cursor/skills"
-SKILL_NAMES="lingxi lingxi-authoring lingxi-cursor"
+SKILL_NAMES="lingxi lingxi-authoring lingxi-health lingxi-dance lingxi-lines lingxi-cursor"
 skill_src() {
   case "$1" in
     lingxi-cursor) printf '%s' "${HOST_SKILL_SRC}/$1" ;;
@@ -72,7 +72,7 @@ if [ "${UNINSTALL}" = 1 ]; then
   if [ "${DRY_RUN}" = 1 ]; then
     note "会从 ${MCP_JSON} 删掉 mcpServers.lingxi（仅当 args 指向本仓库）"
     note "会从 ${HOOKS_JSON} 删掉命令里含 lingxi-cursor.sh 的条目"
-    note "会删除软链 ${HOOK_LINK} 与 ${SKILLS_DIR}/{lingxi,lingxi-authoring,lingxi-cursor}"
+    note "会删除软链 ${HOOK_LINK} 与 ${SKILLS_DIR}/{lingxi,lingxi-authoring,lingxi-health,lingxi-dance,lingxi-lines,lingxi-cursor}"
   else
     python3 - "${MCP_JSON}" "${SERVER}" "${HOOKS_JSON}" <<'PY'
 import json, os, sys
@@ -223,14 +223,19 @@ PY
 fi
 
 echo "3. skill（${SKILLS_DIR}/）"
-# 两层都装（integrations/hosts/PLUGIN-STANDARD.md 六）：系统层 lingxi、lingxi-authoring 来自共享目录，
+# 两层都装（integrations/hosts/PLUGIN-STANDARD.md 六）：系统层 lingxi、lingxi-authoring、lingxi-health、lingxi-dance、lingxi-lines 来自共享目录，
 # 宿主层 lingxi-cursor 只写 Cursor 才成立的事（身份、hooks 报了什么、MCP 信任）。
 for s in ${SKILL_NAMES}; do
   dest="${SKILLS_DIR}/${s}"
   src="$(skill_src "${s}")"
   if [ -e "${dest}" ] && [ ! -L "${dest}" ]; then
-    echo "✗ ${dest} 是普通目录，安装器不覆盖它" >&2
-    exit 1
+    # 应用「一键接入」会写托管副本（带 .lingxi-installed 戳）；换成跟随仓库的软链不丢东西。
+    if [ -f "${dest}/.lingxi-installed" ] && cmp -s "${dest}/SKILL.md" "${dest}/.lingxi-installed"; then
+      [ "${DRY_RUN}" = 1 ] || rm -rf "${dest}"
+    else
+      echo "✗ ${dest} 是普通目录且内容被改过，安装器不覆盖它" >&2
+      exit 1
+    fi
   fi
   if [ "${DRY_RUN}" = 1 ]; then
     note "会软链 ${dest} → ${src}"
@@ -268,4 +273,4 @@ echo "  {\"conversation_id\":\"cursor-e2e\",\"text\":\"Cursor 通知链路检查
 echo "  EOF"
 echo "  lingxi events    # provider=cursor，summary=本轮回复结束"
 echo
-echo "Cursor 会在首次使用这个 MCP 时问你是否信任，点允许之后 13 个工具才会出现。"
+echo "Cursor 会在首次使用这个 MCP 时问你是否信任，点允许之后 18 个工具才会出现。"

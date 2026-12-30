@@ -35,8 +35,10 @@ import {
   glossPctForGloss,
 } from './data/hosiery-presets.ts';
 import { createHumanRenderer } from './human-renderer.ts';
-import { InteractionEscalator, escalatedCatReaction, getHumanPersonaLine, type HumanPropMode } from './human-interactions.ts';
+import { InteractionEscalator, escalatedCatReaction, getHumanFuryLine, getHumanPersonaLine, type HumanPropMode } from './human-interactions.ts';
+import { CLOTH_FURY_ON_PULL, playClothFury } from './fx/cloth-fury-fx.ts';
 import { createHumanPropsLayer } from './fx/human-props.ts';
+import { fxMusic } from './fx/fx-music.ts';
 import {
   isAbstractAction,
   resolveCompanionAction,
@@ -46,7 +48,7 @@ import { frameDelta } from './animation-clock.ts';
 import { inputProtectedRegions } from './input-avoidance.ts';
 import { createRendererSwitcher, type RenderStyle } from './renderer-switcher.ts';
 import { createStageFx, type BubbleAttribution } from './fx/stage-fx.ts';
-import { currentScene, sceneKey } from './ui/studio-scene.ts';
+import { currentScene, desktopAppearance, sceneKey } from './ui/studio-scene.ts';
 import { resolveBubbleStyle } from './ui/human-bubble-themes.ts';
 import { createDesktopToys } from './fx/desktop-toys.ts';
 import { GROUNDED_PIN_ACTIONS, LYING_ACTIONS, yarnBallRadiusForWidth } from './kitten-toy-contact.ts';
@@ -164,6 +166,7 @@ async function main() {
     humanLooks?: Record<string, Record<string, string>>;
     inputAvoidance?: boolean;
     autoEffects?: { enabled: boolean };
+    scene?: string;
     /** The five sliders from 主界面. The engine reads these - see applyStatus. */
     personalityTraits?: Partial<Personality>;
     voice?: VoiceSettings;
@@ -289,7 +292,7 @@ async function main() {
   let switchLockUntil = 0;
 
   if (initialKittenBootRef.ready) {
-    setStyleMorphOverlay(true);
+    if (launchStyle !== 'human' || matchMedia('(prefers-reduced-motion: reduce)').matches) setStyleMorphOverlay(true);
     const bootMeta = launchStyle === 'human' ? currentHumanModel : `${currentKittenModel}/${currentKittenCoat}`;
     void invoke('debug_log', { message: `[style] cold-boot ${launchStyle} (${bootMeta})` }).catch(() => {});
     void initialKittenBootRef.ready.then(() => {
@@ -429,10 +432,12 @@ async function main() {
   }
   function syncBubbleTheme(): void {
     void syncTrayPortrait();
+    const scene = currentScene();
     fx.setBubbleStyle(resolveBubbleStyle({
       form: currentForm,
       humanModel: currentHumanModel,
-      scene: currentScene(),
+      scene,
+      appearance: desktopAppearance(scene),
       customStyle: renderer.customBubbleStyle,
     }));
   }
@@ -440,18 +445,32 @@ async function main() {
   window.addEventListener('storage', event => {
     if (event.key === sceneKey || event.key === null) syncBubbleTheme();
   });
+  const colorSchemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)');
+  const onColorSchemeChange = () => syncBubbleTheme();
+  if (colorSchemeMedia?.addEventListener) {
+    colorSchemeMedia.addEventListener('change', onColorSchemeChange);
+  } else {
+    colorSchemeMedia?.addListener?.(onColorSchemeChange);
+  }
   dlog('renderer + fx layer mounted');
 
   let workArea: WorkArea = await host.ready();
   dlog(`workArea ready: ${JSON.stringify(workArea)}`);
   const workLogical = logicalSize(workArea);
-  const startPos = {
-    x: workLogical.width / 2,
-    y: workLogical.height / 2,
-  };
+  const startGrounded = launchStyle !== 'human';
+  const startPos = startGrounded
+    ? {
+        x: Math.round(workLogical.width * 0.72),
+        y: Math.max(40, workLogical.height - 10),
+      }
+    : {
+        x: workLogical.width / 2,
+        y: workLogical.height / 2,
+      };
   const engine = createLifeEngine({
     bounds: workLogical,
     position: startPos,
+    groundMode: startGrounded,
     toyInteraction: renderer.toyInteraction,
   });
   renderer.resize(logicalSize(workArea).width, logicalSize(workArea).height);
@@ -493,17 +512,22 @@ async function main() {
     if (!(height > 0) || !(halfWidth > 0)) return;
 
     const wl = logicalSize(workArea);
-    // Keep the entire companion inside the work area and allow full-screen roaming
-    // instead of pinning human partners into the bottom Dock/taskbar strip.
+    // Keep the entire companion inside the work area.
+    // For the desktop cat, anchor its actual 3D paws right onto the bottom desktop floor
+    // (above the Dock/taskbar) instead of adding the transparent bottom canvas padding (`below`),
+    // which used to leave the cat hovering ~65px above the floor!
     const isHumanNow = renderer.activeStyle === 'human' || renderer.requestedStyle === 'human';
-    const sideMargin = isHumanNow ? Math.max(EDGE_MARGIN, Math.round(halfWidth * 0.7)) : EDGE_MARGIN;
-    const bottomMargin = Math.min(below + (isHumanNow ? 12 : 0), Math.max(below, wl.height - above - 40));
+    const sideMargin = isHumanNow ? Math.max(EDGE_MARGIN, Math.round(halfWidth * 0.7)) : Math.max(EDGE_MARGIN, Math.round(halfWidth * 0.55));
+    const catFloorMargin = Math.max(6, Math.min(18, Math.round(height * 0.035)));
+    const bottomMargin = isHumanNow
+      ? Math.min(below + 12, Math.max(below, wl.height - above - 40))
+      : catFloorMargin;
 
     engine.setMargins({
       left: 0,
       right: 0,
       top: above - height * 0.5,
-      bottom: below - height * 0.5,
+      bottom: isHumanNow ? below - height * 0.5 : Math.min(catFloorMargin, below - height * 0.5),
       roam: {
         left: sideMargin,
         right: sideMargin,
@@ -516,6 +540,7 @@ async function main() {
   const isWindows = navigator.userAgent.includes('Windows');
   function syncFormLocomotionPolicy() {
     const isHumanNow = renderer.activeStyle === 'human' || renderer.requestedStyle === 'human';
+    engine.setGroundMode(!isHumanNow);
     if (isHumanNow) {
       // Full-screen roaming with balanced unobtrusive sides so companions do not crowd the bottom Dock/taskbar.
       engine.setEdgePreference(
@@ -526,8 +551,8 @@ async function main() {
     } else {
       engine.setEdgePreference(
         isWindows
-          ? { right: 1.2, left: 1.6, bottom: 0.2, top: 0.6, worstCorner: { x: 1, y: 0 } }
-          : { right: 1.6, left: 1.15, bottom: 0.7, top: 0.25, worstCorner: { x: 0, y: 0 } },
+          ? { right: 0.2, left: 0.2, bottom: 4.0, top: 0.0, worstCorner: { x: 1, y: 0 } }
+          : { right: 0.2, left: 0.2, bottom: 4.0, top: 0.0, worstCorner: { x: 0, y: 0 } },
       );
     }
   }
@@ -618,6 +643,9 @@ async function main() {
     userCamera = status.camera;
     renderer.setCameraPreset?.(status.camera);
     applyRenderStyle(status.renderStyle, currentForm);
+    if (typeof status.scene === 'string' && status.scene) {
+      try { localStorage.setItem(sceneKey, status.scene); } catch { /* ignore */ }
+    }
     syncBubbleTheme();
     inputAvoidanceEnabled = status.inputAvoidance !== false;
     autoEffectsEnabled = status.autoEffects?.enabled === true;
@@ -1113,9 +1141,93 @@ async function main() {
   }, () => !petting.enabled && !engine.toy && engine.state !== 'dragged');
   syncAutoEffects = enabled => performanceGate.setEnabled(enabled);
   syncAutoEffects(autoEffectsEnabled);
+  let surpriseAmbientTimer = 0;
+  const triggerHumanSurpriseFx = (preferUlt = false) => {
+    const isHumanNow = currentForm === 'human' || renderer.activeStyle === 'human';
+    if (!isHumanNow || renderer.playingAction) return false;
+    if (preferUlt || Math.random() < 0.45) {
+      const ult = HUMAN_ULT_BY_MODEL[currentHumanModel] ?? 'ult-electro';
+      if (renderer.playAction?.(ult)) {
+        markInteresting();
+        pinEngineForAction(performance.now(), true);
+        const head = renderer.headScreenPoint?.();
+        if (head) humanProps.burst(head.x, head.y + 40, 'sparkle');
+        return true;
+      }
+    }
+    // Brief 12s ambient desktop FX game surprise (butterfly / stargaze / breeze) with music!
+    if (!humanProps.mode && Math.random() < 0.35) {
+      const modes: Array<'butterfly' | 'stargaze' | 'breeze'> = ['butterfly', 'stargaze', 'breeze'];
+      const chosen = modes[Math.floor(Math.random() * modes.length)];
+      humanProps.setMode(chosen);
+      fxMusic.playForGame(chosen);
+      renderer.humanInteractive?.setPropEnvironment({
+        breezeBoost: chosen === 'breeze' ? 1.45 : 0,
+        forceRain: false,
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+      markInteresting();
+      window.clearTimeout(surpriseAmbientTimer);
+      surpriseAmbientTimer = window.setTimeout(() => {
+        if (humanProps.mode === chosen) {
+          humanProps.setMode(null);
+          renderer.humanInteractive?.setPropEnvironment({ breezeBoost: 0, forceRain: false });
+        }
+      }, 12_000);
+      return true;
+    }
+    const pick = pickWeighted(HUMAN_MINI_SURPRISES);
+    if (renderer.playAction?.(pick.action)) {
+      markInteresting();
+      pinEngineForAction(performance.now(), false);
+      renderer.playExpression?.(pick.expression, 3200);
+      const head = renderer.headScreenPoint?.();
+      if (head) humanProps.burst(head.x, head.y, pick.fx);
+      if (pick.lineCategory && !fx.speaking && Math.random() < 0.35) {
+        fx.say(getHumanPersonaLine(currentHumanModel, pick.lineCategory), undefined, null);
+      }
+      return true;
+    }
+    return false;
+  };
+  const triggerCatSurpriseFx = (preferPerformance = false) => {
+    const isHumanNow = currentForm === 'human' || renderer.activeStyle === 'human';
+    if (isHumanNow || renderer.playingAction || performances.active) return false;
+    if (preferPerformance) {
+      const quickShows = ['kiss-rush', 'zoomies', 'angry-claw'] as const;
+      const chosen = quickShows[Math.floor(Math.random() * quickShows.length)];
+      if (performanceGate.play(chosen, true)) {
+        markInteresting();
+        return true;
+      }
+    }
+    const pick = CAT_MINI_SURPRISES[Math.floor(Math.random() * CAT_MINI_SURPRISES.length)];
+    if (renderer.playAction?.(pick.action)) {
+      markInteresting();
+      pinEngineForAction(performance.now(), false);
+      renderer.playExpression?.(pick.expression, 2800);
+      fxMusic.playForAction('cheer');
+      const head = renderer.headScreenPoint?.();
+      if (head) fx.hearts(head.x, head.y, pick.hearts);
+      return true;
+    }
+    return false;
+  };
   void listen<boolean>('auto-effects-enabled', event => {
+    const wasOff = !autoEffectsEnabled;
     autoEffectsEnabled = event.payload;
     performanceGate.setEnabled(event.payload);
+    if (wasOff && autoEffectsEnabled) {
+      nextHumanUltAt = Date.now() + minutes([3, 6]);
+      nextMiniSurpriseAt = Date.now() + minutes([1.5, 3]);
+      nextMischiefAt = Date.now() + minutes([3, 6]);
+      // Play an immediate gentle signature FX + music preview when user enables surprises while idle!
+      if ((engine.state === 'idle' || engine.state === 'wander') && !engine.toy && !performances.active) {
+        if (!triggerHumanSurpriseFx(true)) {
+          triggerCatSurpriseFx(true);
+        }
+      }
+    }
   });
   void listen<{ id: string; automatic?: boolean }>('perform', event => {
     performanceGate.play(event.payload.id, event.payload.automatic !== false);
@@ -1175,7 +1287,7 @@ async function main() {
   };
   let nextMischiefAt = Date.now() + minutes(MISCHIEF.firstMin);
   let nextMiniSurpriseAt = Date.now() + minutes([1.5, 3]);
-  let nextHumanUltAt = Date.now() + minutes([8, 12]);
+  let nextHumanUltAt = Date.now() + minutes([3.5, 6.5]);
   setInterval(() => {
     if (!autoEffectsEnabled || tier === 'dormant') return;
     if ((engine.state !== 'idle' && engine.state !== 'wander') || engine.toy || performances.active || petting.enabled || quickMenu.isOpen || fabricPullAnchor || catOrbitActive) return;
@@ -1186,30 +1298,14 @@ async function main() {
     if (isHumanNow) {
       if (renderer.playingAction) return;
       if (nowMs >= nextHumanUltAt) {
-        nextHumanUltAt = nowMs + minutes([12, 20]);
-        nextMiniSurpriseAt = nowMs + minutes([3, 5]);
-        const ult = HUMAN_ULT_BY_MODEL[currentHumanModel] ?? 'ult-electro';
-        if (renderer.playAction?.(ult)) {
-          markInteresting();
-          pinEngineForAction(performance.now(), true);
-          const head = renderer.headScreenPoint?.();
-          if (head) humanProps.burst(head.x, head.y + 40, 'sparkle');
-        }
+        nextHumanUltAt = nowMs + minutes([6, 11]);
+        nextMiniSurpriseAt = nowMs + minutes([2.5, 4.5]);
+        triggerHumanSurpriseFx(true);
         return;
       }
       if (nowMs >= nextMiniSurpriseAt) {
-        nextMiniSurpriseAt = nowMs + minutes([2.5, 4.8]);
-        const pick = pickWeighted(HUMAN_MINI_SURPRISES);
-        if (renderer.playAction?.(pick.action)) {
-          markInteresting();
-          pinEngineForAction(performance.now(), false);
-          renderer.playExpression?.(pick.expression, 3200);
-          const head = renderer.headScreenPoint?.();
-          if (head) humanProps.burst(head.x, head.y, pick.fx);
-          if (pick.lineCategory && !fx.speaking && Math.random() < 0.35) {
-            fx.say(getHumanPersonaLine(currentHumanModel, pick.lineCategory), undefined, null);
-          }
-        }
+        nextMiniSurpriseAt = nowMs + minutes([2, 4]);
+        triggerHumanSurpriseFx(false);
       }
       return;
     }
@@ -1223,14 +1319,7 @@ async function main() {
     }
     if (nowMs >= nextMiniSurpriseAt && !renderer.playingAction) {
       nextMiniSurpriseAt = nowMs + minutes([2.5, 5]);
-      const pick = CAT_MINI_SURPRISES[Math.floor(Math.random() * CAT_MINI_SURPRISES.length)];
-      if (renderer.playAction?.(pick.action)) {
-        markInteresting();
-        pinEngineForAction(performance.now(), false);
-        renderer.playExpression?.(pick.expression, 2800);
-        const head = renderer.headScreenPoint?.();
-        if (head) fx.hearts(head.x, head.y, pick.hearts);
-      }
+      triggerCatSurpriseFx(false);
     }
   }, 20_000);
 
@@ -1270,6 +1359,63 @@ async function main() {
     petting.setEnabled(false);
     engine.setPetting(false);
     engine.clearToy();
+    if (humanProps.mode) {
+      humanProps.setMode(null);
+      renderer.humanInteractive?.setPropEnvironment({
+        breezeBoost: 0,
+        forceRain: false,
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+    }
+  });
+  void listen<{ kind: string }>('set-human-game', (event) => {
+    markInteresting();
+    const kind = event.payload.kind;
+    if (kind === 'none' || !kind) {
+      fxMusic.stop();
+      humanProps.setMode(null);
+      renderer.humanInteractive?.setPropEnvironment({
+        breezeBoost: 0,
+        forceRain: false,
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+      engine.clearIntent();
+      return;
+    }
+    if (kind === 'butterfly' || kind === 'stargaze' || kind === 'breeze' || kind === 'rain' || kind === 'touch') {
+      if (petting.enabled) petting.setEnabled(false);
+      humanProps.setMode(kind);
+      renderer.humanInteractive?.setPropEnvironment({
+        breezeBoost: kind === 'breeze' ? 1.45 : 0,
+        forceRain: kind === 'rain',
+        sfxEnabled: currentVoiceSettings.sfx,
+      });
+      if (kind === 'butterfly') {
+        fxMusic.playForGame('butterfly');
+        renderer.playAction?.('wink-tilt');
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propButterfly'), undefined, null);
+      } else if (kind === 'stargaze') {
+        fxMusic.playForGame('stargaze');
+        renderer.playAction?.('cheer');
+        fx.say('流星落下来啦，一起把星愿接住吧！', undefined, null);
+      } else if (kind === 'breeze') {
+        fxMusic.playForGame('breeze');
+        renderer.playExpression?.('温柔', 3000);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propBreeze'), undefined, null);
+      } else if (kind === 'rain') {
+        fxMusic.playForGame('rain');
+        renderer.playExpression?.('温柔', 3200);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propRain'), undefined, null);
+      } else if (kind === 'touch') {
+        engine.hold(5000, performance.now(), false);
+        renderer.playExpression?.('害羞', 3000);
+        fx.say(getHumanPersonaLine(currentHumanModel, 'propTouch'), undefined, null);
+      }
+    }
+  });
+  void listen<string>('scene-changed', (event) => {
+    try { localStorage.setItem(sceneKey, event.payload); } catch { /* ignore */ }
+    syncBubbleTheme();
   });
   void listen('request-play-mode', () => {
     void emit('play-mode', { kind: petting.enabled ? 'pet' : engine.toy?.kind ?? null });
@@ -1455,7 +1601,7 @@ async function main() {
       return;
     }
     if (action === 'human-dance' || action === 'human-entrance' || action === 'human-ultimate') {
-      const dancePool = ['dance-super-shy', 'dance-whiplash', 'dance-idol', 'dance-catwalk', 'dance-charleston'];
+      const dancePool = ['dance-super-shy', 'dance-whiplash', 'dance-idol', 'dance-charleston'];
       const defaultUltByChar: Record<string, string> = {
         keqing: 'ult-electro',
         raiden: 'ult-electro',
@@ -1488,6 +1634,7 @@ async function main() {
     }
     if (
       action === 'human-prop-butterfly' ||
+      action === 'human-prop-stargaze' ||
       action === 'human-prop-touch' ||
       action === 'human-prop-breeze' ||
       action === 'human-prop-rain' ||
@@ -1495,6 +1642,7 @@ async function main() {
     ) {
       const nextMode: HumanPropMode =
         action === 'human-prop-butterfly' ? 'butterfly' :
+        action === 'human-prop-stargaze' ? 'stargaze' :
         action === 'human-prop-touch' ? 'touch' :
         action === 'human-prop-breeze' ? 'breeze' :
         action === 'human-prop-rain' ? 'rain' : null;
@@ -1506,12 +1654,19 @@ async function main() {
         sfxEnabled: currentVoiceSettings.sfx,
       });
       if (nextMode === 'butterfly') {
+        fxMusic.playForGame('butterfly');
         renderer.playAction?.('wink-tilt');
         fx.say(getHumanPersonaLine(currentHumanModel, 'propButterfly'), undefined, null);
+      } else if (nextMode === 'stargaze') {
+        fxMusic.playForGame('stargaze');
+        renderer.playAction?.('cheer');
+        fx.say('流星落下来啦，一起把星愿接住吧！', undefined, null);
       } else if (nextMode === 'breeze') {
+        fxMusic.playForGame('breeze');
         renderer.playExpression?.('温柔', 3000);
         fx.say(getHumanPersonaLine(currentHumanModel, 'propBreeze'), undefined, null);
       } else if (nextMode === 'rain') {
+        fxMusic.playForGame('rain');
         renderer.playExpression?.('温柔', 3200);
         fx.say(getHumanPersonaLine(currentHumanModel, 'propRain'), undefined, null);
       } else if (nextMode === 'touch') {
@@ -1519,6 +1674,7 @@ async function main() {
         renderer.playExpression?.('害羞', 3000);
         fx.say(getHumanPersonaLine(currentHumanModel, 'propTouch'), undefined, null);
       } else {
+        fxMusic.stop();
         engine.clearIntent();
         fx.say('收好道具啦，继续安静陪着你～', undefined, null);
       }
@@ -1571,6 +1727,9 @@ async function main() {
       const next: VoiceSettings = { ...currentVoiceSettings, sfx: !currentVoiceSettings.sfx };
       currentVoiceSettings = next;
       voice.set(next);
+      fxMusic.enabled = next.sfx;
+      fxMusic.volume = next.volume;
+      if (!next.sfx) fxMusic.stop();
       renderer.humanInteractive?.setPropEnvironment({ sfxEnabled: next.sfx });
       void invoke('set_voice_settings', { settings: next }).catch(() => {});
       if (next.sfx) {
@@ -1865,7 +2024,17 @@ async function main() {
       if (pulled?.tears) changeHumanLook({tears:pulled.tears});
       if (pulled?.snapped) {
         humanProps.burst(snapPos.x, snapPos.y, 'snap');
-        if (now - lastTapBubbleAt >= 2600) {
+        if (CLOTH_FURY_ON_PULL) {
+          const head = renderer.headScreenPoint?.();
+          const furyAnchor = head
+            ? { x: (head.x + snapPos.x) * 0.5, y: head.y + (snapPos.y - head.y) * 0.45 }
+            : { x: snapPos.x, y: snapPos.y };
+          playClothFury(furyAnchor, { durationMs: 2350 });
+          if (now - lastTapBubbleAt >= 2600) {
+            fx.say(getHumanFuryLine(currentHumanModel), undefined, null);
+            lastTapBubbleAt = now;
+          }
+        } else if (now - lastTapBubbleAt >= 2600) {
           fx.say(getHumanPersonaLine(currentHumanModel, 'pullSnap'), undefined, null);
           lastTapBubbleAt = now;
         }

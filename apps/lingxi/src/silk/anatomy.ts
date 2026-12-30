@@ -69,6 +69,38 @@ export class SkinSurface {
     }
     return this.count-1;
   }
+  shiftRest(i:number,off:T.Vector3){
+    const acc=new Float64Array(16), tmp=new T.Matrix4();
+    for(let c=0;c<4;c++){
+      const w=this.weights[i*4+c]; if(!(w>1e-6))continue;
+      tmp.copy(jointToRoot(this.root,this.mesh,this.joints[i*4+c]));
+      for(let k=0;k<16;k++)acc[k]+=tmp.elements[k]*w;
+    }
+    const inv=new T.Matrix4(); for(let k=0;k<16;k++)inv.elements[k]=acc[k]; inv.invert();
+    const o0=new T.Vector3().applyMatrix4(inv), o1=off.clone().applyMatrix4(inv).sub(o0);
+    this.positions[i*3]+=o1.x; this.positions[i*3+1]+=o1.y; this.positions[i*3+2]+=o1.z;
+    this.rest[i*3]+=off.x; this.rest[i*3+1]+=off.y; this.rest[i*3+2]+=off.z;
+  }
+  addWeighted(p:T.Vector3,js:number[],ws:number[]){
+    let sum=0; for(const w of ws)sum+=w;
+    if(!(sum>1e-8)){this.add(p,js[0],js[0],0);return this.count-1;}
+    const pairs=js.map((j,i)=>({j,w:ws[i]/sum})).filter(q=>q.w>1e-5).sort((a,b)=>b.w-a.w).slice(0,4);
+    let total=0; for(const q of pairs)total+=q.w;
+    const acc=new Float64Array(16), tmp=new T.Matrix4();
+    for(const q of pairs){
+      tmp.copy(jointToRoot(this.root,this.mesh,q.j));
+      for(let i=0;i<16;i++)acc[i]+=tmp.elements[i]*(q.w/total);
+    }
+    const M=new T.Matrix4(); for(let i=0;i<16;i++)M.elements[i]=acc[i];
+    const v=p.clone().applyMatrix4(M.invert());
+    this.positions.push(v.x,v.y,v.z);
+    this.rest.push(p.x,p.y,p.z);
+    for(let c=0;c<4;c++){
+      this.joints.push(pairs[c]?.j??pairs[0].j);
+      this.weights.push(pairs[c]?.w??0);
+    }
+    return this.count-1;
+  }
   geometry(){
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(this.positions,3));
@@ -130,7 +162,7 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
     const d2=(v:typeof a)=>(v.x-x)**2+(v.z-z)**2+(v.y-low+clearance)**2;
     const weight=t*d2(a)/((1-t)*d2(b)+t*d2(a));
     return {a,b,t,lowerIndex:i<=0?rim.length-1:i-1,upperIndex:i<0?0:i,
-      x,z,shin:lerp(a.shin,b.shin,weight)};
+      y:lerp(a.y,b.y,t),x,z,shin:lerp(a.shin,b.shin,weight)};
   }
   const profiles=Array.from({length:rim.length?sides:0},(_,i)=>profile(i*2*PI/sides));
   // Skin across the joint itself. Cuff height varies with the footwear
@@ -156,9 +188,41 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
     const shin=flex*cuffWeight;
     return surface.add(p,joint,calf<0?joint:calf,shin);
   }
+  // Pure geometry of one ankle/template ring sample (r = 0 sculpt, world-root local mm).
+  function sectionPoint(w:number,by:number,bz:number,fy:number,fz:number,shift:number,arch:number,slope:number,i:number){
+    const a=i*2*PI/sides,x=cos(a),s=sin(a),t=(s+1)/2;
+    const baseZ=lerp(bz,fz,t),baseX=shift+w*x;
+    let px=baseX,z=baseZ;
+    let y=lerp(by,fy,t)+arch*(1-x)*(1-t)/2-slope*x*t;
+    const medEnv=Math.max(0,-x)**4,latEnv=Math.max(0,x)**4;
+    px+=2.5*(1-smoothstep(Math.abs(y-57),0,15))*(1-smoothstep(Math.abs(z+6),0,24))*latEnv
+       -2.9*(1-smoothstep(Math.abs(y-69),0,16))*(1-smoothstep(Math.abs(z-5),0,24))*medEnv;
+    const rearMask=Math.max(0,-s)**2;
+    const achillesCurve=Math.exp(-(((y-54)/22)**2))*4.2*rearMask;
+    const heelBulb=Math.exp(-(((y-18)/15)**2))*3.6*rearMask;
+    const achillesRidge=Math.exp(-((x/.28)**2))*1.8*rearMask*(1-smoothstep(Math.abs(y-52),0,34));
+    const achillesHollow=Math.exp(-(((Math.abs(x)-.52)/.24)**2))*2.0*rearMask*(1-smoothstep(Math.abs(y-52),0,34));
+    z+=achillesCurve-heelBulb+achillesHollow-achillesRidge;
+    y+=Math.exp(-(((y-3)/9)**2))*Math.max(0,-s)*1.2;
+    const frontMask=Math.max(s,0)**2;
+    const instepCrown=Math.exp(-(((z-56)/34)**2))*3.8*frontMask*(1-smoothstep(y,65,98));
+    const instepEnv=(1-smoothstep(Math.abs(z-74),0,48))*frontMask;
+    const tendonWave=instepEnv*(0.5+0.5*cos(x*13.0))*0.85;
+    y+=instepCrown+instepEnv*(1-x)*2.4+tendonWave;
+    const soleMask=Math.max(0,-s);
+    const archMask=soleMask*(1-smoothstep(Math.abs(z-56),0,34))*smoothstep(-x,.05,.75);
+    const hollowAO=Math.min(1,achillesHollow*.32+archMask*.58);
+    return {x:px,y,z,archMask,hollowAO};
+  }
   function section(w:number,by:number,bz:number,fy:number,fz:number,shift=0,arch=0,slope=0,r=0,matchRim=false){
     const start=surface.count;
     for(let i=0;i<sides;i++){
+      if(!matchRim&&r===0){
+        const q=sectionPoint(w,by,bz,fy,fz,shift,arch,slope,i);
+        point(q.x,q.y,q.z,0,q.archMask,0,q.hollowAO,profiles[i]?.shin);
+        if(start){const u=start+i,v=start+(i+1)%sides;face(u-sides,v-sides,u);face(u,v-sides,v);}
+        continue;
+      }
       const a=i*2*PI/sides,x=cos(a),s=sin(a),t=(s+1)/2;
       const baseZ=lerp(bz,fz,t);
       const baseX=shift+w*x;
@@ -205,14 +269,118 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
       }
     }
   }
-  // Leave a full strip below even the lowest point of the irregular cut.
-  const top=rim.length?rise+low-clearance:neck;
-  const steps=rim.length?Math.max(2,Math.ceil((top-neck)/7)):0;
-  for(let i=steps;i>0;i--){
-    const t=i/steps,r=t*t*(2-t),y=lerp(neck,top,t);
-    section(19.4,y,-26.8,y,26.8,0,0,0,r,true);
+  // C1 loft from the authored cut ring down to the template ankle section:
+  // cubic Hermite across the whole calf-to-ankle band using the body mesh's
+  // own edge slopes above the cut, so the silhouette has no cuff step.
+  const ankleRing=template.sections[0];
+  const nextRing=template.sections[1];
+  const ringY=ankleRing[1];
+  let loftRows=0, lap=0;
+  const topY=rim.length?rise+Math.max(...rim.map(v=>v.y)):neck;
+  if(rim.length>=3&&topY-ringY>12){
+    const edgeIdx=new Set(rim.map(q=>q.i));
+    const nb=new Map<number,Set<number>>();
+    for(const i of edgeIdx)nb.set(i,new Set());
+    const idx=mesh.geometry.index;
+    const link=(a:number,b:number)=>{
+      if(edgeIdx.has(a))nb.get(a)!.add(b);
+      if(edgeIdx.has(b))nb.get(b)!.add(a);
+    };
+    if(idx){
+      for(let t=0;t<idx.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);link(a,b);link(b,c);link(c,a);}
+    }else{
+      const n=mesh.geometry.attributes.position.count;
+      for(let t=0;t+2<n;t+=3){link(t,t+1);link(t+1,t+2);link(t+2,t);}
+    }
+    const toRoot=root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+    const tv=new T.Vector3();
+    const toLocal=(p:T.Vector3)=>{const d=p.clone().sub(cuff);return {x:d.dot(lateral)/scale,z:d.dot(forward)/scale,y:d.y/scale};};
+    const slopes=new Map<number,{x:number,z:number}>();
+    for(const [i,set] of nb){
+      const p0v=edge.get(i); if(!p0v)continue;
+      const p0=toLocal(p0v);
+      let sx=0,sz=0,cnt=0;
+      for(const j of set){
+        const pj=edge.get(j);
+        if(pj&&pj.distanceToSquared(p0v)<1e-12)continue;
+        let p1:{x:number;z:number;y:number};
+        try{ mesh.getVertexPosition(j,tv).applyMatrix4(toRoot); p1=toLocal(tv); }catch{ continue; }
+        const dy=p1.y-p0.y;
+        if(dy<1.2)continue;
+        sx+=(p1.x-p0.x)/dy; sz+=(p1.z-p0.z)/dy; cnt++;
+      }
+      if(cnt)slopes.set(i,{x:Math.max(-.75,Math.min(.75,sx/cnt)),z:Math.max(-.75,Math.min(.75,sz/cnt))});
+    }
+    const rimWeights=profiles.map(pr=>{
+      const m=new Map<number,number>();
+      for(const [v,f] of [[pr.a,1-pr.t],[pr.b,pr.t]] as const){
+        for(let k=0;k<4;k++){
+          const w=skinWeight.getComponent(v.i,k); if(w<=0)continue;
+          const j=skinIndex.getComponent(v.i,k);
+          m.set(j,(m.get(j)??0)+w*f);
+        }
+      }
+      return m;
+    });
+    const shift=cuff.clone().sub(origin);
+    const ox=shift.dot(lateral)/scale, oz=shift.dot(forward)/scale;
+    const rp=(v:number[],i:number)=>sectionPoint(v[0],v[1],v[2],v[3],v[4],v[5]??0,v[6]??0,v[7]??0,i);
+    const cols=profiles.map((pr,i)=>{
+      const sa0=slopes.get(pr.a.i), sb0=slopes.get(pr.b.i);
+      const sx=lerp(sa0?.x??0,sb0?.x??0,pr.t);
+      const sz=lerp(sa0?.z??0,sb0?.z??0,pr.t);
+      const q0=rp(ankleRing,i), q1=rp(nextRing,i);
+      const y0=rise+pr.y, dy=q0.y-y0, x0=pr.x+ox, z0=pr.z+oz;
+      return {
+        y0,x0,z0,bx:q0.x,bz:q0.z,byOff:q0.y-ringY,
+        m0x:(q0.x-x0)*.75+sx*dy*.25,m0z:(q0.z-z0)*.75+sz*dy*.25,
+        m1x:(q1.x-q0.x),m1z:(q1.z-q0.z),
+      };
+    });
+    loftRows=Math.max(8,Math.min(32,Math.ceil((topY-ringY)/4)));
+    lap=rim.length<24?0:5;
+    for(let row=0;row<loftRows;row++){
+      const f=row/loftRows;
+      for(let i=0;i<sides;i++){
+        const c=cols[i];
+        const dY=ringY-c.y0, tTop=lap/dY;
+        const t=lerp(tTop,1,f),t2=t*t,t3=t2*t;
+        const h00=2*t3-3*t2+1,h10=t3-2*t2+t,h01=-2*t3+3*t2,h11=t3-t2;
+        const shrink=1-0.04*(tTop<0?Math.max(0,t/tTop):0);
+        const x=(h00*c.x0+h10*c.m0x+h01*c.bx+h11*c.m1x)*shrink;
+        const z=(h00*c.z0+h10*c.m0z+h01*c.bz+h11*c.m1z)*shrink;
+        const yv=c.y0+dY*t+c.byOff*f;
+        const p=origin.clone().addScaledVector(lateral,x*scale).addScaledVector(forward,z*scale);
+        p.y+=yv*scale;
+        pushAnatomy(0,0,0);
+        const flex=smoothstep(yv,pivotY-22,pivotY+43)*(1-smoothstep(z,28,66));
+        const shin=flex*(profiles[i]?.shin??1);
+        const wb=1-smoothstep(t,0,0.5);
+        const acc=new Map<number,number>();
+        acc.set(joint,(1-shin)*(1-wb));
+        acc.set(calf<0?joint:calf,(acc.get(calf<0?joint:calf)??0)+shin*(1-wb));
+        for(const [j,w] of rimWeights[i])acc.set(j,(acc.get(j)??0)+w*wb);
+        const ent=[...acc].filter(q=>q[1]>1e-5).sort((a,b)=>b[1]-a[1]).slice(0,4);
+        surface.addWeighted(p,ent.map(q=>q[0]),ent.map(q=>q[1]));
+      }
+      if(row){
+        const base=surface.count-sides;
+        for(let i=0;i<sides;i++){
+          const u=base+i,v=base+(i+1)%sides;
+          face(u-sides,v-sides,u);face(u,v-sides,v);
+        }
+      }
+    }
+  }else{
+    const top=rim.length?rise+low-clearance:neck;
+    const steps=rim.length?Math.max(2,Math.ceil((top-neck)/7)):0;
+    for(let i=steps;i>0;i--){
+      const t=i/steps,r=t*t*(2-t),y=lerp(neck,top,t);
+      section(19.4,y,-26.8,y,26.8,0,0,0,r,true);
+    }
+    section(19.4,neck,-26.8,neck,26.8);
+    loftRows=steps+1;
   }
-  section(19.4,neck,-26.8,neck,26.8);
   for(const v of template.sections)section(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);
   const last=surface.count-sides, start=surface.count;
   const sharedEnd=surface.indices.length;
@@ -325,15 +493,15 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
   }
   for(let i=0;i<start;i++){
     const row=Math.floor(i/sides), j=i%sides, a=j*2*PI/sides;
-    if(row<=steps){
+    if(row<loftRows){
       let h=.142;
-      if(steps){
+      if(profiles[j]){
         const {lowerIndex,upperIndex,t}=profiles[j];
         const upper=lerp(chart.getY(seam+lowerIndex),chart.getY(seam+upperIndex),t);
-        h=lerp(.142,upper-clearance*scale,(steps-row)/steps);
+        h=lerp(heelCourses[0],upper-clearance*scale,(loftRows-row)/loftRows);
       }
       course(i,a,h,.021);
-    }else course(i,a,heelCourses[row-steps-1],.021);
+    }else course(i,a,heelCourses[row-loftRows],.021);
   }
   for(let i=start;i<seam;i++){
     const d=new T.Vector3().fromArray(surface.rest,i*3).sub(origin).divideScalar(scale);
@@ -375,7 +543,7 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
       dstNormal.setXYZ(seam+k,tmpN.x,tmpN.y,tmpN.z);
     }
     // Carry the calf shading into the transition rings.
-    const ringCount=steps;
+    const ringCount=loftRows;
     for(let ring=0;ring<ringCount;ring++){
       const blend=1-smoothstep(ring,0,ringCount);
       const offset=ring*sides;
@@ -397,12 +565,12 @@ export function bareFoot(root:T.Object3D,cut:Cut,side:number,floor:number,size:n
   const seamY=cuff.y;
   const seamBlend=new Float32Array(surface.count);
   for(let i=0;i<surface.count;i++){
-    if(i>=seam&&i<seam+rim.length)seamBlend[i]=1;
+    if(i>=seam&&i<seam+rim.length)seamBlend[i]=2;
     else{
       // restY is the authored root-local height; bind-space y drifts by mesh
       // and kept every transition ring at 0 (a hard outline lip at the cuff).
       const yPos=surface.rest[i*3+1];
-      seamBlend[i]=Number.isFinite(yPos)?Math.max(0,Math.min(1,1-(seamY-yPos)/(0.036*size))):0;
+      seamBlend[i]=Number.isFinite(yPos)?(yPos>seamY+1e-4?2:Math.max(0,Math.min(1,1-(seamY-yPos)/(0.036*size)))):0;
     }
   }
   g.setAttribute('_seamBlend',new T.BufferAttribute(seamBlend,1));

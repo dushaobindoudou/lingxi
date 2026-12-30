@@ -13,7 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync, readlinkSync, statSync, readdirSync,
+  mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, lstatSync, symlinkSync, readlinkSync, statSync, readdirSync, utimesSync,
 } from 'node:fs';
 import { tmpdir, platform } from 'node:os';
 import { join } from 'node:path';
@@ -90,7 +90,8 @@ test('the doubao skills are the shared system layer plus a doubao host layer', (
   const host = read(join(PLUGIN, 'skills/lingxi-doubao/SKILL.md'));
   assert.match(host, /^---\nname: lingxi-doubao\n/, 'host layer must be named lingxi-doubao');
   assert.match(host, /固定以豆包的身份说话/, 'must pin the doubao identity');
-  assert.match(host, /豆包没有 hook/, 'must not promise hooks Doubao does not have');
+  assert.match(host, /个人插件的? ?hooks?/, 'must describe the personal plugin hooks');
+  assert.doesNotMatch(host, /豆包没有 hook|把「这一轮结束了」/, 'must not carry the old no-hooks / stock-line claims');
   const script = read(join(PLUGIN, 'install.sh'));
   assert.match(script, /register "\$\{AGENT_ID\}"/, 'installer must register the identity with the CLI');
 });
@@ -110,6 +111,10 @@ test('install → idempotent re-install → uninstall, all inside a fake HOME', 
 
   // a "pre-lingxi" CLI the user had - uninstall must restore it
   symlinkSync('/fake/pre-lingxi-cli', join(cliDir, 'lingxi'));
+  // 豆包 may have copied the skill here as a plain directory; the installer backs it up, links
+  // its own, and uninstall puts the original back.
+  mkdirSync(join(skillsRoot, 'lingxi'), { recursive: true });
+  writeFileSync(join(skillsRoot, 'lingxi', 'SKILL.md'), 'old plain copy');
   // A fake launchctl: the installer must never load a real LaunchAgent from a test.
   const launchctl = join(home, 'launchctl');
   writeFileSync(launchctl, `#!/bin/sh\necho "$*" >> "${join(home, 'launchctl.log')}"\n`, { mode: 0o755 });
@@ -134,6 +139,9 @@ test('install → idempotent re-install → uninstall, all inside a fake HOME', 
   assert.match(read(join(home, 'launchctl.log')), /^bootstrap gui\/\d+ /m);
   const backups = readdirSync(cliDir).filter((f) => f.startsWith('lingxi.bak-lingxi-doubao-'));
   assert.equal(backups.length, 1, `expected exactly one backup, got ${backups.length}`);
+  const skillBackups = readdirSync(skillsRoot).filter((f) => f.startsWith('lingxi.bak-lingxi-doubao-'));
+  assert.equal(skillBackups.length, 1, 'a plain copied skill directory must be backed up, not overwritten');
+  assert.equal(read(join(skillsRoot, skillBackups[0], 'SKILL.md')), 'old plain copy');
 
   // idempotent: no new backup, wrapper untouched, exit 0
   const second = runInstaller(env);
@@ -141,14 +149,40 @@ test('install → idempotent re-install → uninstall, all inside a fake HOME', 
   assert.ok(!second.stdout.includes('已备份'), 'second install must not re-backup');
   assert.equal(readlinkSync(join(cliDir, 'lingxi')), join(PLUGIN, 'bin/lingxi'), 'wrapper must survive re-install');
 
-  // uninstall restores the original CLI and removes the skills
+  // uninstall restores the original CLI and removes our skills (and puts the plain copy back)
   const undo = runInstaller(env, ['--uninstall']);
   assert.equal(undo.status, 0, `uninstall failed:\n${undo.stdout}\n${undo.stderr}`);
-  assert.ok(!existsSync(join(skillsRoot, 'lingxi')), 'lingxi skill must be removed');
+  assert.ok(statSync(join(skillsRoot, 'lingxi')).isDirectory(), 'original plain skill directory must be restored');
+  assert.equal(read(join(skillsRoot, 'lingxi', 'SKILL.md')), 'old plain copy');
   assert.ok(!existsSync(join(skillsRoot, 'lingxi-doubao')), 'lingxi-doubao must be removed');
   assert.ok(!existsSync(plist), 'the watcher LaunchAgent must be removed');
   assert.ok(!existsSync(join(skillsRoot, 'lingxi-authoring')), 'lingxi-authoring must be removed');
   assert.equal(readlinkSync(join(cliDir, 'lingxi')), '/fake/pre-lingxi-cli', 'original CLI must be restored');
+});
+
+test('the installer finds the active 豆包 profile instead of the stale Default one', { skip: !onMac }, () => {
+  const home = mkdtempSync(join(tmpdir(), 'lingxi-doubao-profile-'));
+  const base = join(home, 'Library/Application Support/Doubao');
+  const oldRoot = join(base, 'Default/.doubao/agent_mode/workspace/.user_skills');
+  const newRoot = join(base, 'Profile 1/.doubao/agent_mode/workspace/.user_skills');
+  mkdirSync(join(base, 'Default/.doubao/agent_mode/workspace/.sessions'), { recursive: true });
+  mkdirSync(join(base, 'Profile 1/.doubao/agent_mode/workspace/.sessions'), { recursive: true });
+  mkdirSync(oldRoot, { recursive: true });
+  mkdirSync(newRoot, { recursive: true });
+  // Make "Profile 1" the freshly used profile (the old Default's mtime stays earlier).
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(join(base, 'Profile 1/.doubao/agent_mode/workspace/.sessions'), later, later);
+  const launchctl = join(home, 'launchctl');
+  writeFileSync(launchctl, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  try {
+    const result = runInstaller({ HOME: home, LINGXI_LAUNCHCTL: launchctl, LINGXI_PORT: '9', LINGXI_DOUBAO_WATCH: '0' });
+    assert.equal(result.status, 0, `install failed:\n${result.stdout}\n${result.stderr}`);
+    assert.ok(lstatSync(join(newRoot, 'lingxi')).isSymbolicLink(), 'Profile 1 must get the symlink');
+    assert.equal(read(join(newRoot, 'lingxi/SKILL.md')), read(SHARED_SKILL));
+    assert.ok(!existsSync(join(oldRoot, 'lingxi')), 'the stale Default profile must be left alone');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('the wrapper claims Doubao only when no other host has: ~/.local/bin is on every shell', () => {

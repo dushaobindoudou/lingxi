@@ -10,7 +10,7 @@ import type { HumanModelId } from './data/human-catalogue.ts';
 import type { HumanActionId, HumanExpressionName } from './human-rig-animator.ts';
 
 export type HumanBodyZone = 'head' | 'hair' | 'torso' | 'hosiery' | 'shoes';
-export type HumanPropMode = 'touch' | 'butterfly' | 'breeze' | 'rain' | null;
+export type HumanPropMode = 'touch' | 'butterfly' | 'stargaze' | 'breeze' | 'rain' | null;
 
 export interface HumanZoneReaction {
   zone: HumanBodyZone;
@@ -72,6 +72,7 @@ interface PersonaLines {
   doubleClick: string[];
   petting: string[];
   pullSnap: string[];
+  pullFury: string[];
   propButterfly: string[];
   propBreeze: string[];
   propRain: string[];
@@ -88,6 +89,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['准备好了！今天也要把计划漂亮地完成！', '放心吧，我会一直在这边陪你把关的。'],
     petting: ['唔……手挺暖的，稍微再摸一下也没关系。', '就、就一小会儿哦，待会儿继续干活！'],
     pullSnap: ['呀！你干嘛突然扯一下！', '真是的，别趁机恶作剧啊！'],
+    pullFury: ['喂——！谁准你扯我衣角的！再、再乱来我可要真的生气了！', '工作思路都被你扯断了！哼，这次绝不轻饶你！'],
     propButterfly: ['哇，这只光蝶真灵巧，等我跟过去看看！', '别飞太快呀，让我抓一下～'],
     propBreeze: ['风好舒服，吹得思路都清醒了。', '哎呀，裙摆要被风吹起来了！'],
     propRain: ['下雨了呢，听着雨声敲代码反而更安静了。', '雨滴落在衣角上闪闪的，挺好看的。'],
@@ -102,6 +104,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['别担心，迷失方向的时候，我会提醒你。', '星海漫长，还好这一程有灯火。'],
     petting: ['……嗯，很让人安心的温度。', '就这样安静待着，也挺好的。'],
     pullSnap: ['嗯……？刚才拉了一下么。', '别太调皮，小心衣料勾丝。'],
+    pullFury: ['……够了。衣衫凌乱，成何体统。', '此等顽劣之举，莫要再有下次。'],
     propButterfly: ['微光引路……我随它走一段。', '像迷途里的一点星火，很美。'],
     propBreeze: ['起风了。雷雨前的气息，不过今天很柔和。', '风吹散了倦意。'],
     propRain: ['细雨落下来了……我很喜欢这样的时刻。', '雨声会让世界慢下来。'],
@@ -116,6 +119,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['月色正清，今日诸事皆宜。', '有我在侧，杂念自消。'],
     petting: ['……仅此一次。', '哼，倒有几分让人放松。'],
     pullSnap: ['大胆！……衣摆都皱了。', '莫要戏弄于我。'],
+    pullFury: ['放肆！衣袂岂容你随意拉扯！', '哼，再敢扯我衣摆，休怪我剑下无情。'],
     propButterfly: ['区区微光，倒有几分灵气。', '随它行几步无妨。'],
     propBreeze: ['清风拂袂，正合剑心。', '衣袂翻飞，甚是惬意。'],
     propRain: ['霜雨微凉，最宜静心凝神。', '听雨片刻吧。'],
@@ -130,6 +134,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['嘻嘻，喊我做什么呀？想听狐狸小姐夸你两句吗？', '别闷头忙啦，陪我玩一小会儿嘛～'],
     petting: ['嗯～好舒服，再顺着发梢摸一摸嘛。', '真乖，奖励你一个好运祝福～'],
     pullSnap: ['呀～扯坏了可是要赔我十本轻小说的哦！', '哎呀，弹性不错吧？别玩上瘾啦～'],
+    pullFury: ['哎呀呀——扯坏了可是要赔的，而且，真的惹我生气了哦～', '狐狸的衣角可不是谁都能乱扯的呢，小家伙。'],
     propButterfly: ['小蝴蝶，带我们去哪儿逛逛呀？', '真有趣，等我抓来给你看～'],
     propBreeze: ['鸣神大社的山风也是这般轻柔呢～', '风把樱香都吹过来了。'],
     propRain: ['雨幕朦胧，最适合窝在桌边看闲书啦。', '雨珠挂在发梢上亮晶晶的呢。'],
@@ -144,6 +149,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['放心前行，雷光会为你照亮前路。', '今日份的团子牛奶……咳，今日的工作进展如何？'],
     petting: ['……意外地令人静心。', '再停留片刻也无碍。'],
     pullSnap: ['嗯？……请勿随意拉扯衣饰。', '真是拿你没有办法。'],
+    pullFury: ['……放肆。', '此身衣饰，岂容轻慢。'],
     propButterfly: ['雷光流萤般的蝴蝶，甚是灵动。', '我随它漫步片刻。'],
     propBreeze: ['微风过境，尘嚣尽散。', '风势渐起，衣袖翻飞。'],
     propRain: ['细雨伴雷，最是静谧。', '听雨可平心绪。'],
@@ -158,6 +164,7 @@ const PERSONA_LINES: Record<HumanModelId, PersonaLines> = {
     doubleClick: ['大幕拉开！专属鼓励时间到～加油加油！', '鼓掌鼓掌！今天的你表现堪称完美演出！'],
     petting: ['哇～好温柔，心情瞬间晴朗起来啦！', '再夸我两句，我给你表演个转圈圈！'],
     pullSnap: ['哇啊！别突然扯我衣服啦，大明星会害羞的！', '弹回去了！喂，不许拿我的礼服当玩具啦！'],
+    pullFury: ['喂——！这可是枫丹最贵的礼服！你、你居然真的扯啊！！', '大明星的披风不是玩具！本大人真的生气了！'],
     propButterfly: ['快看！是会发光的蝴蝶精灵！我要去追它啦～', '这画面简直像枫丹歌剧院的开场舞！'],
     propBreeze: ['风来得正好！披风飘起来的瞬间帅呆了吧！', '哎呀呀，抓紧帽子！'],
     propRain: ['水元素氛围拉满！雨中独舞也超浪漫的！', '雨滴亮晶晶的，像舞台特效一样！'],
@@ -244,6 +251,11 @@ export function reactionForZone(model: HumanModelId, zone: HumanBodyZone, hitCou
   if (n === 2) return { zone: 'torso', action: 'cheer', expression: '得意', line: pickRandom(ESCALATION_LINES.torso.cute), hitCount: n };
   if (n === 3) return { zone: 'torso', action: 'shy', expression: '害羞', line: pickRandom(ESCALATION_LINES.torso.shy), hitCount: n };
   return { zone: 'torso', action: 'shake', expression: '无语', line: pickRandom(ESCALATION_LINES.torso.speechless), hitCount: n };
+}
+
+export function getHumanFuryLine(model: HumanModelId): string {
+  const bank = PERSONA_LINES[model] ?? PERSONA_LINES.furina;
+  return pickRandom(bank.pullFury);
 }
 
 export function escalatedCatReaction(zone: 'nose' | 'paw' | 'body', hitCount = 1): CatZoneReaction {

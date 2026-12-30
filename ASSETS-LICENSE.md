@@ -51,7 +51,7 @@
 
 ## 4. 本项目原创素材
 
-- 猫 / 奶猫模型、动作、贴图、音效、图标、品牌图：本项目原创，适用 [LICENSE.md](LICENSE.md)。
+- 猫 / 奶猫模型、动作、贴图、音效、图标、品牌图，以及内置的 `kitten-v2` WebGPU 奶猫模型包：本项目原创，适用 [LICENSE.md](LICENSE.md)。安装包会将该模型包打包进应用 Resources 以支持离线加载。
 - `apps/lingxi/src/assets/scenes/*.jpg`、`assets/marketing/`：本项目自制渲染/宣传素材（宣传大图不入库，保留在检出的同级目录）。
 
 ## 维护规则

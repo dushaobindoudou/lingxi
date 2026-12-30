@@ -73,13 +73,137 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
   root.updateMatrixWorld(true);
   const mRootInv = root.matrixWorld.clone().invert();
 
+  const allSkinned: THREE.SkinnedMesh[] = [];
   const bodyMeshes: THREE.SkinnedMesh[] = [];
   root.traverse((obj) => {
     const sm = obj as THREE.SkinnedMesh;
     if (!sm.isSkinnedMesh || !sm.skeleton) return;
+    allSkinned.push(sm);
     if (!/^body/i.test(sm.name)) return;
     bodyMeshes.push(sm);
   });
+
+  // ── Pass 0: Re-bake mismatched rest-vs-bind leg bone offsets into bind space ──
+  // In huangquan.glb, Bip001 L Thigh has a (+6.0cm Y) rest-vs-bind translation delta and
+  // Bip001 R Thigh has a (+15.8cm Y, +5.3cm Z) delta relative to Pelvis (0cm). Any smooth
+  // Pelvis <-> Thigh weight blending (Pass 3) across a 15.8cm translation discontinuity rips
+  // the thighs right off the hips! Baking the pure rest-pose skinning delta into vertex
+  // positions and refreshing skeleton.boneInverses unifies Pelvis + both legs in one exact
+  // assembled bind space (rest delta = identity) while keeping the visual pose bit-identical.
+  {
+    const updatedSkeletons = new Set<THREE.Skeleton>();
+    const mDelta = new THREE.Matrix4();
+    const mTmp = new THREE.Matrix4();
+    const mBindInv = new THREE.Matrix4();
+    const vPos = new THREE.Vector3();
+    const vAcc = new THREE.Vector3();
+    const vNrm = new THREE.Vector3();
+    const vNAcc = new THREE.Vector3();
+    const mNrm = new THREE.Matrix3();
+
+    let needsRebake = false;
+    for (const sm of bodyMeshes) {
+      const bones = sm.skeleton.bones;
+      for (let j = 0; j < bones.length; j++) {
+        if (!/thigh|calf|foot/i.test(bones[j].name)) continue;
+        const inv = sm.skeleton.boneInverses[j];
+        if (!inv) continue;
+        mDelta.multiplyMatrices(bones[j].matrixWorld, inv);
+        const tx = mDelta.elements[12];
+        const ty = mDelta.elements[13];
+        const tz = mDelta.elements[14];
+        if (Math.hypot(tx, ty, tz) > 0.015) {
+          needsRebake = true;
+          break;
+        }
+      }
+      if (needsRebake) break;
+    }
+
+    if (needsRebake) {
+      // Pre-compute per-skeleton bone delta matrices BEFORE mutating any boneInverses,
+      // because multiple primitives/meshes often share the exact same THREE.Skeleton instance.
+      const skeletonDeltas = new Map<THREE.Skeleton, THREE.Matrix4[]>();
+      for (const sm of allSkinned) {
+        if (skeletonDeltas.has(sm.skeleton)) continue;
+        const mats = sm.skeleton.bones.map((bone, j) => {
+          const inv = sm.skeleton.boneInverses[j];
+          const d = new THREE.Matrix4();
+          if (inv) d.multiplyMatrices(bone.matrixWorld, inv);
+          return d;
+        });
+        skeletonDeltas.set(sm.skeleton, mats);
+      }
+
+      for (const sm of allSkinned) {
+        const geo = sm.geometry;
+        const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+        const nrm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+        const si = geo.attributes.skinIndex as THREE.BufferAttribute | undefined;
+        const sw = geo.attributes.skinWeight as THREE.BufferAttribute | undefined;
+        const deltas = skeletonDeltas.get(sm.skeleton);
+        if (!pos || !si || !sw || !deltas) continue;
+
+        mBindInv.copy(sm.bindMatrixInverse);
+        const meshDeltas = deltas.map((d) =>
+          new THREE.Matrix4().copy(mBindInv).multiply(d).multiply(sm.bindMatrix),
+        );
+
+        for (let i = 0; i < pos.count; i++) {
+          vPos.fromBufferAttribute(pos, i);
+          vAcc.set(0, 0, 0);
+          let wSum = 0;
+          for (let k = 0; k < 4; k++) {
+            const w = sw.getComponent(i, k);
+            if (w <= 1e-6) continue;
+            const bi = si.getComponent(i, k);
+            const md = meshDeltas[bi];
+            if (!md) continue;
+            vNAcc.copy(vPos).applyMatrix4(md);
+            vAcc.addScaledVector(vNAcc, w);
+            wSum += w;
+          }
+          if (wSum > 1e-5) {
+            if (Math.abs(wSum - 1) > 1e-4) vAcc.divideScalar(wSum);
+            pos.setXYZ(i, vAcc.x, vAcc.y, vAcc.z);
+          }
+
+          if (nrm) {
+            vNrm.fromBufferAttribute(nrm, i);
+            vAcc.set(0, 0, 0);
+            for (let k = 0; k < 4; k++) {
+              const w = sw.getComponent(i, k);
+              if (w <= 1e-6) continue;
+              const bi = si.getComponent(i, k);
+              const md = meshDeltas[bi];
+              if (!md) continue;
+              mNrm.setFromMatrix4(md);
+              vNAcc.copy(vNrm).applyMatrix3(mNrm);
+              vAcc.addScaledVector(vNAcc, w);
+            }
+            if (vAcc.lengthSq() > 1e-8) {
+              vAcc.normalize();
+              nrm.setXYZ(i, vAcc.x, vAcc.y, vAcc.z);
+            }
+          }
+        }
+        pos.needsUpdate = true;
+        if (nrm) nrm.needsUpdate = true;
+        geo.computeBoundingBox();
+        geo.computeBoundingSphere();
+
+        if (!updatedSkeletons.has(sm.skeleton)) {
+          updatedSkeletons.add(sm.skeleton);
+          for (let j = 0; j < sm.skeleton.bones.length; j++) {
+            mTmp.copy(sm.skeleton.bones[j].matrixWorld).invert();
+            if (sm.skeleton.boneInverses[j]) {
+              sm.skeleton.boneInverses[j].copy(mTmp);
+            }
+          }
+        }
+      }
+    }
+  }
 
   // ── Pass 1 & Pass 2: Connected-Island StarRail Arm/Waist & Sleeve Purification ──
   // Specifically fixes HuangQuan (arm-to-coat waist islands) and JinLiu (left arm sleeve stuck on Spine2 + waist islands).
@@ -443,7 +567,9 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
       } else if (y >= thighSocketY - 0.14 && y <= hipRootY + 0.02 && Math.abs(x) > 0.022 && Math.abs(x) < 0.175) {
         const domBone = si.getX(i);
         const domW = sw.getX(i);
-        if (domBone === pelvisIdx && domW > 0.60) {
+        // Never contaminate HuangQuan's tall right boot (y < 0.815) with Pelvis/Thigh crossover here;
+        // Pass 4 unifies Body_1 <-> Body_2 seam weights across hips, knees, and boot cuffs directly.
+        if (domBone === pelvisIdx && domW > 0.60 && (characterId !== 'huangquan' || y >= 0.815)) {
           const tLow = 1 - THREE.MathUtils.smoothstep(y, thighSocketY - 0.09, thighSocketY + 0.035);
           if (tLow > 0.02) {
             addWeightToVertex(si, sw, i, x >= 0 ? posXThighIdx : negXThighIdx, tLow * 0.48);
@@ -459,111 +585,302 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
     }
   }
 
-  // ── Pass 4: HuangQuan right-thigh bridge (viewer-left x < -0.02 gap fix) ───
-  // In huangquan.glb, her asymmetrical shorts cuff ends at y=0.874 on x < 0 while
-  // the thigh mesh terminates around y=0.835, leaving a 3.9cm see-through gap.
-  // Extrude a seamless skinned cylinder collar from the top leg ring up inside the shorts.
+  // ── Pass 4: HuangQuan leg-seam unification, boot-cuff purification & floating shard fix ──
+  // Fixes three real defects in huangquan.glb:
+  //   1. Body_1 right tall boot (y 0.54..0.81) had Pelvis=0.52 while Body_2 thigh underneath had
+  //      R_Thigh=1.00, ripping an 8.8cm gap whenever the leg bent!
+  //   2. Body_1 shorts hem (y 0.80..0.92) had Pelvis=1.00 while Body_2 upper thighs had mixed
+  //      Thigh/Pelvis weights, tearing 2.4-3.2cm seams at both hips during walking & squats!
+  //   3. Small bowknot tassel islands at (-0.20, 0.746, -0.13) were bound to Bip001_L_Hand,
+  //      causing detached shards to float beneath her palm whenever she raised her left arm!
   if (characterId === 'huangquan') {
-    for (const sm of bodyMeshes) {
-      const geo = sm.geometry;
-      const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
-      const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
-      const sc = geo.attributes._stocking_coords as THREE.BufferAttribute | undefined;
-      if (!pos || !sc || !sm.parent) continue;
-      const skBones = sm.skeleton.bones;
-      const pelvisIdx = skBones.findIndex((b) => /^(Hips|Pelvis|Bip001[\s_]*Pelvis)$/i.test(b.name));
-      const lThighIdx = skBones.findIndex((b) => /^Bip001[\s_]*L[\s_]*Thigh$/i.test(b.name));
-      if (pelvisIdx < 0 || lThighIdx < 0) continue;
+    const body1 = bodyMeshes.find((m) => /^body_1$/i.test(m.name));
+    const body2 = bodyMeshes.find((m) => /^body_2$/i.test(m.name));
 
-      const ringPts: Array<{ x: number; y: number; z: number; u: number; v: number }> = [];
-      let sumX = 0, sumZ = 0, maxY = -1e9;
-      for (let i = 0; i < pos.count; i++) {
-        if (Math.abs(Math.abs(sc.getW(i)) - 1) > 0.15) continue;
-        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-        if (x >= -0.008 || x < -0.18 || y < 0.785) continue;
-        ringPts.push({
-          x, y, z,
-          u: uv ? uv.getX(i) : 0,
-          v: uv ? uv.getY(i) : 0,
-        });
-        sumX += x; sumZ += z;
-        if (y > maxY) maxY = y;
-      }
-      if (ringPts.length < 24 || maxY < 0.80) continue;
+    if (body1 && body2) {
+      const pos1 = body1.geometry.attributes.position as THREE.BufferAttribute | undefined;
+      const si1 = body1.geometry.attributes.skinIndex as THREE.BufferAttribute | undefined;
+      const sw1 = body1.geometry.attributes.skinWeight as THREE.BufferAttribute | undefined;
+      const pos2 = body2.geometry.attributes.position as THREE.BufferAttribute | undefined;
+      const si2 = body2.geometry.attributes.skinIndex as THREE.BufferAttribute | undefined;
+      const sw2 = body2.geometry.attributes.skinWeight as THREE.BufferAttribute | undefined;
 
-      const cx = sumX / ringPts.length;
-      const cz = sumZ / ringPts.length;
-      const sectors = 28;
-      const sectorTop: Array<{ x: number; y: number; z: number; r: number; u: number; v: number } | null> =
-        new Array(sectors).fill(null);
-      for (const pt of ringPts) {
-        const ang = (Math.atan2(pt.z - cz, pt.x - cx) + Math.PI * 2) % (Math.PI * 2);
-        const s = Math.floor((ang / (Math.PI * 2)) * sectors) % sectors;
-        const prev = sectorTop[s];
-        if (!prev || pt.y > prev.y) {
-          sectorTop[s] = { ...pt, r: Math.hypot(pt.x - cx, pt.z - cz) };
+      if (pos1 && si1 && sw1 && pos2 && si2 && sw2) {
+        const bones1 = body1.skeleton.bones;
+        const bones2 = body2.skeleton.bones;
+        const pelvisIdx = bones1.findIndex((b) => /^(Hips|Pelvis|Bip001[\s_]*Pelvis)$/i.test(b.name));
+        const lThighIdx = bones1.findIndex((b) => /^Bip001[\s_]*L[\s_]*Thigh$/i.test(b.name));
+        const lCalfIdx = bones1.findIndex((b) => /^Bip001[\s_]*L[\s_]*Calf$/i.test(b.name));
+        const rThighIdx = bones1.findIndex((b) => /^Bip001[\s_]*R[\s_]*Thigh$/i.test(b.name));
+        const rCalfIdx = bones1.findIndex((b) => /^Bip001[\s_]*R[\s_]*Calf$/i.test(b.name));
+        const lHandIdx = bones1.findIndex((b) => /^Bip001[\s_]*L[\s_]*Hand$/i.test(b.name));
+        const bowL2Idx = bones1.findIndex((b) => /^\+BowknotS[\s_]*L[\s_]*A2$/i.test(b.name));
+        const bowL1Idx = bones1.findIndex((b) => /^\+BowknotS[\s_]*L[\s_]*A1$/i.test(b.name));
+
+        // Map Body_2 bone indices into Body_1's skeleton index space by bone name.
+        const b1ByName = new Map<string, number>();
+        bones1.forEach((b, idx) => b1ByName.set(b.name, idx));
+        const map2To1 = bones2.map((b) => b1ByName.get(b.name) ?? -1);
+
+        const legCoreSet = new Set<number>(
+          [pelvisIdx, lThighIdx, lCalfIdx, rThighIdx, rCalfIdx].filter((id) => id >= 0),
+        );
+        const toRoot1 = mRootInv.clone().multiply(body1.matrixWorld);
+        const toRoot2 = mRootInv.clone().multiply(body2.matrixWorld);
+
+        let mod1 = false;
+
+        // 4a. Strip bogus Pelvis weight from right tall boot vertices in Body_1 (y < 0.808, x > 0.004)
+        // so the upper boot stays locked to R_Thigh instead of tearing 8.8cm off the thigh.
+        if (pelvisIdx >= 0 && rThighIdx >= 0) {
+          for (let i = 0; i < pos1.count; i++) {
+            _vR.fromBufferAttribute(pos1, i).applyMatrix4(toRoot1);
+            if (_vR.x <= 0.004 || _vR.y < 0.54 || _vR.y > 0.808) continue;
+            let hasRThigh = 0;
+            let hasPelvis = 0;
+            let hasOther = 0;
+            for (let k = 0; k < 4; k++) {
+              const w = sw1.getComponent(i, k);
+              if (w <= 1e-4) continue;
+              const j = si1.getComponent(i, k);
+              if (j === rThighIdx) hasRThigh += w;
+              else if (j === pelvisIdx) hasPelvis += w;
+              else if (j !== rCalfIdx) hasOther += w;
+            }
+            if (hasRThigh > 0.15 && hasPelvis > 0.02 && hasOther < 0.05) {
+              // Remove Pelvis contamination below y=0.795; smoothly transfer to R_Thigh.
+              const keepPelvis = THREE.MathUtils.smoothstep(_vR.y, 0.792, 0.812) * hasPelvis;
+              const addThigh = hasPelvis - keepPelvis;
+              const nb = [si1.getX(i), si1.getY(i), si1.getZ(i), si1.getW(i)];
+              const nw = [sw1.getX(i), sw1.getY(i), sw1.getZ(i), sw1.getW(i)];
+              for (let k = 0; k < 4; k++) {
+                if (nb[k] === pelvisIdx) nw[k] = keepPelvis;
+                else if (nb[k] === rThighIdx) nw[k] += addThigh;
+              }
+              const sum = nw[0] + nw[1] + nw[2] + nw[3];
+              if (sum > 1e-5) {
+                for (let k = 0; k < 4; k++) nw[k] /= sum;
+                si1.setXYZW(i, nb[0], nb[1], nb[2], nb[3]);
+                sw1.setXYZW(i, nw[0], nw[1], nw[2], nw[3]);
+                mod1 = true;
+              }
+            }
+          }
+        }
+
+        // 4b. Cross-mesh seam weight unification: build spatial hash of Body_2 leg vertices and
+        // synchronize every nearby Body_1 leg/hip/boot-cuff vertex to Body_2's exact smooth weights.
+        const CELL = 0.018;
+        const hash = new Map<string, Array<{ idx: number; x: number; y: number; z: number }>>();
+        const keyOf = (gx: number, gy: number, gz: number) => `${gx},${gy},${gz}`;
+        for (let i = 0; i < pos2.count; i++) {
+          _vR.fromBufferAttribute(pos2, i).applyMatrix4(toRoot2);
+          const gx = Math.floor(_vR.x / CELL);
+          const gy = Math.floor(_vR.y / CELL);
+          const gz = Math.floor(_vR.z / CELL);
+          const k = keyOf(gx, gy, gz);
+          let bucket = hash.get(k);
+          if (!bucket) {
+            bucket = [];
+            hash.set(k, bucket);
+          }
+          bucket.push({ idx: i, x: _vR.x, y: _vR.y, z: _vR.z });
+        }
+
+        const MAX_SEAM_DIST = 0.030;
+        const MAX_SEAM_DIST2 = MAX_SEAM_DIST * MAX_SEAM_DIST;
+        for (let i = 0; i < pos1.count; i++) {
+          _vR.fromBufferAttribute(pos1, i).applyMatrix4(toRoot1);
+          if (_vR.y < 0.45 || _vR.y > 0.925 || Math.abs(_vR.x) > 0.175) continue;
+
+          // Only unify vertices whose weights belong strictly to Pelvis / Thigh / Calf (never hands/bowknots/skirts).
+          let coreSum = 0;
+          for (let k = 0; k < 4; k++) {
+            const w = sw1.getComponent(i, k);
+            if (w <= 1e-4) continue;
+            if (legCoreSet.has(si1.getComponent(i, k))) coreSum += w;
+          }
+          if (coreSum < 0.92) continue;
+
+          const gx = Math.floor(_vR.x / CELL);
+          const gy = Math.floor(_vR.y / CELL);
+          const gz = Math.floor(_vR.z / CELL);
+          let bestIdx = -1;
+          let bestD2 = MAX_SEAM_DIST2;
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let dy = -2; dy <= 2; dy++) {
+              for (let dz = -2; dz <= 2; dz++) {
+                const bucket = hash.get(keyOf(gx + dx, gy + dy, gz + dz));
+                if (!bucket) continue;
+                for (const c of bucket) {
+                  const ddx = c.x - _vR.x;
+                  const ddy = c.y - _vR.y;
+                  const ddz = c.z - _vR.z;
+                  const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                  if (d2 < bestD2) {
+                    bestD2 = d2;
+                    bestIdx = c.idx;
+                  }
+                }
+              }
+            }
+          }
+          if (bestIdx < 0) continue;
+
+          const dist = Math.sqrt(bestD2);
+          // Exact 100% weight match within 15mm of Body_2, tapering smoothly out to 30mm so shorts
+          // and boot cuffs flex continuously with the thighs with zero seam cracking.
+          const blend = 1 - THREE.MathUtils.smoothstep(dist, 0.015, MAX_SEAM_DIST);
+          if (blend <= 0.01) continue;
+
+          const acc = new Map<number, number>();
+          if (blend < 0.999) {
+            for (let k = 0; k < 4; k++) {
+              const w = sw1.getComponent(i, k);
+              if (w <= 1e-5) continue;
+              const j = si1.getComponent(i, k);
+              acc.set(j, (acc.get(j) ?? 0) + w * (1 - blend));
+            }
+          }
+          for (let k = 0; k < 4; k++) {
+            const w = sw2.getComponent(bestIdx, k);
+            if (w <= 1e-5) continue;
+            const j1 = map2To1[si2.getComponent(bestIdx, k)];
+            if (j1 < 0) continue;
+            acc.set(j1, (acc.get(j1) ?? 0) + w * blend);
+          }
+          const sorted = [...acc.entries()]
+            .filter(([, w]) => w > 1e-5)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 4);
+          const total = sorted.reduce((s, [, w]) => s + w, 0);
+          if (total > 1e-5) {
+            const nb = [0, 0, 0, 0];
+            const nw = [0, 0, 0, 0];
+            for (let k = 0; k < sorted.length; k++) {
+              nb[k] = sorted[k][0];
+              nw[k] = sorted[k][1] / total;
+            }
+            si1.setXYZW(i, nb[0], nb[1], nb[2], nb[3]);
+            sw1.setXYZW(i, nw[0], nw[1], nw[2], nw[3]);
+            mod1 = true;
+          }
+        }
+
+        // 4c. Rebind detached waist-bowknot shards mistakenly weighted to Bip001_L_Hand
+        // (~15cm below her left wrist at x in [-0.235, -0.17], y in [0.71, 0.77], z < -0.10).
+        const bowFallback = bowL2Idx >= 0 ? bowL2Idx : (bowL1Idx >= 0 ? bowL1Idx : pelvisIdx);
+        const idx1 = body1.geometry.index;
+        if (lHandIdx >= 0 && bowFallback >= 0 && idx1) {
+          const nV = pos1.count;
+          const uf = new Int32Array(nV);
+          for (let i = 0; i < nV; i++) uf[i] = i;
+          const find = (x: number): number => {
+            while (uf[x] !== x) {
+              uf[x] = uf[uf[x]];
+              x = uf[x];
+            }
+            return x;
+          };
+          for (let t = 0; t < idx1.count; t += 3) {
+            const a = find(idx1.getX(t));
+            uf[find(idx1.getX(t + 1))] = a;
+            uf[find(idx1.getX(t + 2))] = a;
+          }
+          const islands = new Map<number, number[]>();
+          for (let i = 0; i < nV; i++) {
+            const r = find(i);
+            let list = islands.get(r);
+            if (!list) {
+              list = [];
+              islands.set(r, list);
+            }
+            list.push(i);
+          }
+          for (const vs of islands.values()) {
+            if (vs.length > 80 || vs.length < 3) continue;
+            let cx = 0, cy = 0, cz = 0, handW = 0;
+            for (const vi of vs) {
+              _vR.fromBufferAttribute(pos1, vi).applyMatrix4(toRoot1);
+              cx += _vR.x; cy += _vR.y; cz += _vR.z;
+              for (let k = 0; k < 4; k++) {
+                if (si1.getComponent(vi, k) === lHandIdx) handW += sw1.getComponent(vi, k);
+              }
+            }
+            cx /= vs.length; cy /= vs.length; cz /= vs.length;
+            if (handW / vs.length > 0.6 && cx > -0.235 && cx < -0.175 && cy > 0.72 && cy < 0.775 && cz < -0.10) {
+              for (const vi of vs) {
+                si1.setXYZW(vi, bowFallback, 0, 0, 0);
+                sw1.setXYZW(vi, 1, 0, 0, 0);
+              }
+              mod1 = true;
+            }
+          }
+        }
+
+        if (mod1) {
+          si1.needsUpdate = true;
+          sw1.needsUpdate = true;
         }
       }
-      const valid = sectorTop.filter((x): x is NonNullable<typeof x> => Boolean(x));
-      if (valid.length < 8) continue;
-      const fallbackPt = valid[0];
-      const topFillY = 0.892;
-      const rows = 4;
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const scArr: number[] = [];
-      const siArr: number[] = [];
-      const swArr: number[] = [];
-      const indices: number[] = [];
-      const avgR = valid.reduce((a, b) => a + b.r, 0) / valid.length;
-      const avgU = valid.reduce((a, b) => a + b.u, 0) / valid.length;
-      const avgV = valid.reduce((a, b) => a + b.v, 0) / valid.length;
-      for (let r = 0; r < rows; r++) {
-        const t = r / (rows - 1);
-        const pW = t * 0.72;
-        const tW = 1 - pW;
-        for (let s = 0; s < sectors; s++) {
-          const ang = (s / sectors) * Math.PI * 2;
-          const pt = sectorTop[s] ?? fallbackPt;
-          const rad = pt === fallbackPt ? avgR : pt.r;
-          const baseX = cx + Math.cos(ang) * rad * (1 + t * 0.03);
-          const baseZ = cz + Math.sin(ang) * rad * (1 + t * 0.03);
-          const baseY = THREE.MathUtils.lerp(pt.y - 0.012, topFillY, t);
-          positions.push(baseX, baseY, baseZ);
-          uvs.push(pt === fallbackPt ? avgU : pt.u, pt === fallbackPt ? avgV : pt.v);
-          // Keep _stocking_coords.y strictly below HuangQuan's stocking hem (0.848) so the thigh bridge
-          // renders continuous hosiery/skin right up under her shorts with zero horizontal welt stripe.
-          scArr.push(baseX, Math.min(baseY, 0.844), baseZ, -1);
-          siArr.push(lThighIdx, pelvisIdx, 0, 0);
-          swArr.push(tW, pW, 0, 0);
+    }
+  }
+
+  // ── Pass 5: Leg & Ankle UV-Seam Normal Welding (ported from foot-study model.js weld()) ──
+  // Averages split vertex normals across coincident UV seam vertices on thighs, calves & ankles
+  // so cel/subsurface lighting flows seamlessly around the leg with zero dark vertical seam lines.
+  for (const sm of bodyMeshes) {
+    const geo = sm.geometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+    const nrm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+    if (!pos || !nrm) continue;
+    const sc = geo.attributes._stocking_coords as THREE.BufferAttribute | undefined;
+    const toRoot = mRootInv.clone().multiply(sm.matrixWorld);
+
+    const seamGroups = new Map<string, number[]>();
+    for (let i = 0; i < pos.count; i++) {
+      const isLegVert = sc ? Math.abs(Math.abs(sc.getW(i)) - 1) <= 0.15 : false;
+      _vR.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
+      if (!isLegVert && _vR.y > 0.92) continue;
+      // 0.5mm spatial quantization catches coincident UV split seams without merging distinct edges
+      const key = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+      let g = seamGroups.get(key);
+      if (!g) {
+        g = [];
+        seamGroups.set(key, g);
+      }
+      g.push(i);
+    }
+
+    let welded = false;
+    for (const group of seamGroups.values()) {
+      if (group.length < 2 || group.length > 8) continue;
+      let nx = 0, ny = 0, nz = 0;
+      for (const vi of group) {
+        nx += nrm.getX(vi);
+        ny += nrm.getY(vi);
+        nz += nrm.getZ(vi);
+      }
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-4) continue;
+      // Only weld smooth surface seams (skip sharp 90-degree crease hems where dot < 0.35)
+      nx /= len; ny /= len; nz /= len;
+      let smooth = true;
+      for (const vi of group) {
+        const d = nrm.getX(vi) * nx + nrm.getY(vi) * ny + nrm.getZ(vi) * nz;
+        if (d < 0.35) {
+          smooth = false;
+          break;
         }
       }
-      for (let r = 0; r < rows - 1; r++) {
-        for (let s = 0; s < sectors; s++) {
-          const a = r * sectors + s;
-          const b = r * sectors + ((s + 1) % sectors);
-          const c = (r + 1) * sectors + s;
-          const d = (r + 1) * sectors + ((s + 1) % sectors);
-          indices.push(a, c, b, b, c, d);
-        }
+      if (!smooth) continue;
+      for (const vi of group) {
+        nrm.setXYZ(vi, nx, ny, nz);
       }
-      const bGeo = new THREE.BufferGeometry();
-      bGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      bGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      bGeo.setAttribute('_stocking_coords', new THREE.Float32BufferAttribute(scArr, 4));
-      bGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(siArr, 4));
-      bGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(swArr, 4));
-      bGeo.setIndex(indices);
-      bGeo.computeVertexNormals();
-      const bridge = new THREE.SkinnedMesh(bGeo, sm.material);
-      bridge.name = 'body_thigh_bridge';
-      bridge.position.copy(sm.position);
-      bridge.quaternion.copy(sm.quaternion);
-      bridge.scale.copy(sm.scale);
-      bridge.bind(sm.skeleton, sm.bindMatrix);
-      bridge.frustumCulled = false;
-      sm.parent.add(bridge);
-      break;
+      welded = true;
+    }
+    if (welded) {
+      nrm.needsUpdate = true;
     }
   }
 }

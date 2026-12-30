@@ -345,6 +345,7 @@ export function createKittenRenderer(
   let turnHeading: number | undefined;
   let voiceOpen = 0;
   let isDragged = false;
+  let groundAltitude = 0;
   let isMoving = false;
   let stayStanding = false;
   let sitGraceUntil = 0;
@@ -463,6 +464,50 @@ export function createKittenRenderer(
 
   function currentFootAnchorY(): number {
     return projectedFloorAnchorY(estimatedTargetY, estimatedTargetZ, estimatedCamPitch, estimatedCamDist);
+  }
+
+  /**
+   * Draw a physically grounded soft ambient-occlusion contact shadow directly under the 3D cat's
+   * paws/belly on the transparent desktop canvas. Adapts dynamically to sit/stand/lie posture,
+   * yaw orientation, jump apex lift, and drag/falling altitude so the cat reads as genuinely
+   * resting on the desktop rather than floating over it.
+   */
+  function drawGroundContactShadow(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    anchorY: number,
+    action: { id: string; progress: number } | undefined,
+  ) {
+    const actFrame = actionCameraFraming(action?.id, action?.progress ?? 0);
+    const jumpLift = Math.max(0, Math.min(1, actFrame.panY / 0.18));
+    const dragLift = isDragged ? 0.85 : Math.max(0, Math.min(1, groundAltitude / 140));
+    const airFactor = Math.max(jumpLift, dragLift);
+    const contactAlpha = (1 - airFactor * 0.78) * (0.30 + 0.08 * estimatedLyingBlend - 0.04 * renderedStand);
+    if (contactAlpha <= 0.015) return;
+
+    const sideProj = Math.abs(Math.sin(estimatedBodyYaw));
+    const rxBase = w * (0.145 + 0.045 * renderedStand * sideProj + 0.040 * estimatedLyingBlend);
+    const ryBase = h * (0.042 + 0.012 * estimatedLyingBlend - 0.006 * renderedStand * sideProj);
+    const spread = 1 + airFactor * 0.24;
+    const rx = rxBase * spread;
+    const ry = ryBase * spread;
+    const cx = w * 0.5;
+    // Slight downward shift (+0.012*h) places the shadow cleanly under the paw pads on the floor.
+    const cy = h * Math.min(0.95, anchorY + 0.012);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / Math.max(1, rx));
+    const grad = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+    grad.addColorStop(0, `rgba(18, 13, 10, ${(contactAlpha * 0.95).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(18, 13, 10, ${(contactAlpha * 0.42).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(18, 13, 10, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   function applyCanvasTransform(pos: Point, anchorY = renderedAnchorY) {
@@ -918,7 +963,9 @@ export function createKittenRenderer(
           canvas.width = image.width;
           canvas.height = image.height;
         }
-        g.globalCompositeOperation = 'copy';
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        g.globalCompositeOperation = 'source-over';
+        drawGroundContactShadow(g, canvas.width, canvas.height, frameAnchorY, action);
         g.drawImage(image, 0, 0);
         if (framePos && !isDragged) {
           displayPos = framePos;
@@ -1204,6 +1251,7 @@ export function createKittenRenderer(
         voiceOpen?: number;
         target?: Point | null;
         pettingContact?: boolean;
+        groundAltitude?: number;
       };
       engineHeading = extraState.heading;
       engineTurning = Number.isFinite(extraState.turning) ? extraState.turning! : 0;
@@ -1212,6 +1260,7 @@ export function createKittenRenderer(
         : null;
       voiceOpen = Number.isFinite(extraState.voiceOpen) ? extraState.voiceOpen! : 0;
       isPettingContact = Boolean(extraState.pettingContact);
+      groundAltitude = Number.isFinite(extraState.groundAltitude) ? Math.max(0, extraState.groundAltitude!) : 0;
       activeToySnapshot = state.toy ? { kind: state.toy.kind, position: state.toy.position, held: (state.toy as { held?: boolean }).held } : null;
 
       if (!visualPos) {
@@ -1355,9 +1404,16 @@ export function createKittenRenderer(
         if (movingState && (engineMoved > 0.02 || gapDist > 2.0 || goalDist > 8)) {
           movingLatchUntil = now + 180;
         }
-        // Finish any walk gap cleanly without abandoning mid-stand!
+        // Finish any walk gap cleanly without abandoning mid-stand, but absorb tiny sub-8px
+        // post-arrival residuals directly so a stopped cat never pivots 180° in place for 4px!
         const wasMoving = isMoving;
-        const finishingWalk = !activePinned && !activeLying && !featherCloseMode && gapDist > 2.2;
+        if (!movingState && gapDist > 0 && gapDist <= 8) {
+          visualPos = { ...targetPos };
+          displayPos = { ...targetPos };
+          applyCanvasTransform(displayPos);
+        }
+        const remainingGap = Math.hypot(targetPos.x - visualPos.x, targetPos.y - visualPos.y);
+        const finishingWalk = !activePinned && !activeLying && !featherCloseMode && remainingGap > 8;
         isMoving = !activePinned && !activeLying && (now < movingLatchUntil || finishingWalk);
 
         // On a fresh walk start after idle/sleep, immediately align screenHeading to the true

@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "灵犀",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "identifier": "com.dushaobin.lingxi-desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node ../../scripts/prepare-kitten-pack-assets.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -48,6 +48,9 @@
       "entitlements": "entitlements.plist",
       "signingIdentity": null,
       "exceptionDomain": null
-    }
+    },
+    "resources": [
+      "kitten-v2"
+    ]
   }
 }

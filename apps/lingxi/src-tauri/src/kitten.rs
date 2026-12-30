@@ -53,13 +53,40 @@ fn query_for_model(model: &str) -> String {
     format!("?cat={model}{pose}&look=film&desktop=1&paused=1")
 }
 
-fn root(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let local = app.path().app_config_dir().ok()?.join(PACK);
-    if local.join("index.html").is_file() {
-        return Some(local);
+fn pack_compatible(dir: &Path) -> bool {
+    if !dir.join("index.html").is_file() || !dir.join("catb/assets/cat.bin").is_file() {
+        return false;
     }
-    let bundled = app.path().resource_dir().ok()?.join(PACK);
-    bundled.join("index.html").is_file().then_some(bundled)
+    let Ok(bytes) = fs::read(dir.join("catb/assets/cat.json")) else {
+        return false;
+    };
+    let signature = format!("{:x}", Sha256::digest(&bytes));
+    [INDEX, INDEX_LEGACY].iter().any(|text| {
+        serde_json::from_str::<BTreeMap<String, String>>(text)
+            .ok()
+            .and_then(|m| m.get("catb/assets/cat.json").cloned())
+            .is_some_and(|hash| hash == signature)
+    })
+}
+
+fn root(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let config_dir = app.path().app_config_dir().ok();
+    let resource_dir = app.path().resource_dir().ok();
+    let local = config_dir.map(|d| d.join(PACK));
+    let bundled = resource_dir.map(|d| d.join(PACK));
+    if let Some(dir) = &local {
+        if pack_compatible(dir) {
+            return Some(dir.clone());
+        }
+    }
+    if let Some(dir) = &bundled {
+        if pack_compatible(dir) {
+            return Some(dir.clone());
+        }
+    }
+    local
+        .filter(|d| d.join("index.html").is_file())
+        .or_else(|| bundled.filter(|d| d.join("index.html").is_file()))
 }
 
 pub fn has_model_e(app: &tauri::AppHandle) -> bool {

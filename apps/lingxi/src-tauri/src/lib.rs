@@ -36,6 +36,7 @@ mod auto_effects;
 mod voice;
 mod kitten;
 mod health_plan;
+mod bootstrap;
 
 /// Read-only trust check, never prompting. Mouse tracking needs no permission;
 /// the optional focused-input avoidance does. Its dedicated UI button is the only
@@ -194,6 +195,9 @@ const DEFAULT_KITTEN_MODEL: &str = "lingxi";
 const DEFAULT_KITTEN_COAT: &str = "lingxi";
 
 /// 伙伴形态："cat" 猫 / "human" 真人。对应前端 management.ts 的 CompanionForm。
+const KNOWN_SCENES: [&str; 6] = ["system", "atelier", "mist", "dusk", "night", "guofeng"];
+const DEFAULT_SCENE: &str = "system";
+
 const KNOWN_FORMS: [&str; 2] = ["cat", "human"];
 const DEFAULT_FORM: &str = "cat";
 /// 真人角色目录，与 apps/lingxi/src/data/human-catalogue.ts 保持一致。
@@ -222,12 +226,20 @@ fn canonical_toy(kind: &str) -> &str {
 /// owns the actual choreography.
 const KNOWN_PERFORMANCES: [&str; 6] = ["angry-claw", "kiss-rush", "zoomies", "pee-at-you", "poop-at-you", "little-toot"];
 
-/// Quick-access physical toys. Petting stays in the main window and agent skills.
+/// Quick-access physical toys (cat games). Petting stays in the main window and agent skills.
 const TRAY_TOYS: [(&str, &str); 3] = [
     ("yarn", "毛线球"),
     ("feather", "逗猫棒"),
     ("laser", "激光笔"),
 ];
+
+/// Quick-access desktop games tailored for humanoid companions (mirrored in tray "游戏" submenu).
+const TRAY_HUMAN_GAMES: [(&str, &str); 3] = [
+    ("butterfly", "追灵蝶"),
+    ("stargaze", "接流星"),
+    ("breeze", "拂清风"),
+];
+const KNOWN_HUMAN_GAMES: [&str; 5] = ["butterfly", "stargaze", "breeze", "rain", "touch"];
 
 /// "性格行为" behavior presets, per docs/18-main-interface-design.md §5.4: a packaged
 /// stand-in for avoidRadius (and, later, wander speed/rate) until per-trait tuning exists.
@@ -322,10 +334,17 @@ struct PersistedSettings {
     human_names: HashMap<String, String>,
     #[serde(default, alias = "humanLooks")]
     human_looks: HashMap<String, HashMap<String, String>>,
+    /// 每个真人角色自定义的互动页台词；空则回落到内置 skill 的默认文案。
+    #[serde(default, alias = "humanLines")]
+    human_lines: HashMap<String, Vec<String>>,
     #[serde(default = "default_input_avoidance")]
     input_avoidance: bool,
     #[serde(default)]
     auto_effects: bool,
+    #[serde(default = "default_scene")]
+    scene: String,
+    #[serde(default = "default_adaptive_health")]
+    adaptive_health: bool,
     /// Legacy one-time migration flag from when realistic became default.
     #[serde(default)]
     realistic_default_applied: bool,
@@ -387,6 +406,37 @@ fn default_human_model() -> String {
     DEFAULT_HUMAN_MODEL.to_string()
 }
 
+fn default_scene() -> String {
+    DEFAULT_SCENE.to_string()
+}
+
+fn default_adaptive_health() -> bool {
+    true
+}
+
+const HUMAN_LINE_MAX_CHARS: usize = 48;
+const HUMAN_LINE_MAX_COUNT: usize = 8;
+
+/// 过滤掉未知角色与空句，裁剪长度和数量；避免坏数据撑爆可选列表或持久化文件。
+fn sanitize_human_lines(raw: HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    for (model, lines) in raw {
+        if !KNOWN_HUMAN_MODELS.contains(&model.as_str()) {
+            continue;
+        }
+        let cleaned: Vec<String> = lines
+            .into_iter()
+            .map(|line| line.trim().chars().take(HUMAN_LINE_MAX_CHARS).collect::<String>())
+            .filter(|line| !line.is_empty())
+            .take(HUMAN_LINE_MAX_COUNT)
+            .collect();
+        if !cleaned.is_empty() {
+            out.insert(model, cleaned);
+        }
+    }
+    out
+}
+
 impl PersistedSettings {
     fn defaults() -> Self {
         Self {
@@ -409,8 +459,11 @@ impl PersistedSettings {
             human_model: default_human_model(),
             human_names: HashMap::new(),
             human_looks: HashMap::new(),
+            human_lines: HashMap::new(),
             input_avoidance: true,
             auto_effects: false,
+            scene: default_scene(),
+            adaptive_health: true,
             realistic_default_applied: true,
             stylized_default_applied: true,
             fluffy_default_applied: true,
@@ -474,6 +527,11 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
     } else {
         default_human_model()
     };
+    let scene = if KNOWN_SCENES.contains(&settings.scene.as_str()) {
+        settings.scene
+    } else {
+        default_scene()
+    };
     PersistedSettings {
         version: 1,
         scale: if known_scale { settings.scale } else { SCALE_LARGE },
@@ -494,8 +552,11 @@ fn sanitize_settings(settings: PersistedSettings) -> PersistedSettings {
         human_model,
         human_names: settings.human_names,
         human_looks: settings.human_looks,
+        human_lines: sanitize_human_lines(settings.human_lines),
         input_avoidance: settings.input_avoidance,
         auto_effects: settings.auto_effects,
+        scene,
+        adaptive_health: settings.adaptive_health,
         realistic_default_applied: true,
         stylized_default_applied: true,
         fluffy_default_applied: true,
@@ -542,10 +603,14 @@ struct TrayState {
     form: Mutex<String>,
     human_model: Mutex<String>,
     toy_submenu: Submenu<tauri::Wry>,
+    game_items: Vec<MenuItem<tauri::Wry>>,
     human_names: Mutex<HashMap<String, String>>,
     human_looks: Mutex<HashMap<String, HashMap<String, String>>>,
+    human_lines: Mutex<HashMap<String, Vec<String>>>,
     input_avoidance: AtomicBool,
     auto_effects: auto_effects::AutoEffects,
+    scene: Mutex<String>,
+    adaptive_health: AtomicBool,
     voice: Mutex<voice::VoiceSettings>,
     /// Where PersistedSettings is written; None only if the OS config dir is
     /// unavailable, in which case settings simply don't persist (app still works).
@@ -725,8 +790,14 @@ impl TrayState {
     /// 伙伴形态（猫 / 真人）：整个主界面、配色与互动页都跟着切。
     fn apply_form(&self, app: &tauri::AppHandle, form: &str) {
         let form = if KNOWN_FORMS.contains(&form) { form } else { DEFAULT_FORM };
-        *self.form.lock().unwrap() = form.to_string();
-        let _ = self.toy_submenu.set_enabled(form != "human");
+        {
+            *self.form.lock().unwrap() = form.to_string();
+        }
+        let _ = self.toy_submenu.set_enabled(true);
+        let labels = if form == "human" { &TRAY_HUMAN_GAMES } else { &TRAY_TOYS };
+        for (item, (_, title)) in self.game_items.iter().zip(labels.iter()) {
+            let _ = item.set_text(*title);
+        }
         if form != "human" {
             if let (Some(tray), Ok(image)) = (app.tray_by_id("main-tray"), tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))) {
                 let _ = tray.set_icon_with_as_template(Some(image), true);
@@ -787,8 +858,11 @@ impl TrayState {
             human_model: self.human_model.lock().unwrap().clone(),
             human_names: self.human_names.lock().unwrap().clone(),
             human_looks: self.human_looks.lock().unwrap().clone(),
+            human_lines: self.human_lines.lock().unwrap().clone(),
             input_avoidance: self.input_avoidance.load(Ordering::Relaxed),
             auto_effects: self.auto_effects.enabled(),
+            scene: self.scene.lock().unwrap().clone(),
+            adaptive_health: self.adaptive_health.load(Ordering::Relaxed),
             realistic_default_applied: true,
             stylized_default_applied: true,
             fluffy_default_applied: true,
@@ -1085,9 +1159,13 @@ fn get_status(app: tauri::AppHandle, state: State<TrayState>, power: State<Power
         "humanModel": *state.human_model.lock().unwrap(),
         "humanNames": *state.human_names.lock().unwrap(),
         "humanLooks": *state.human_looks.lock().unwrap(),
+        "humanLines": *state.human_lines.lock().unwrap(),
         "knownHumanModels": KNOWN_HUMAN_MODELS,
         "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
+        "scene": *state.scene.lock().unwrap(),
+        "knownScenes": KNOWN_SCENES,
+        "adaptiveHealth": state.adaptive_health.load(Ordering::Relaxed),
         "knownRenderStyles": KNOWN_RENDER_STYLES,
         "kittenAvailability": kitten::availability(&app),
         "kittenModelE": kitten::has_model_e(&app),
@@ -1246,6 +1324,7 @@ fn capabilities_snapshot(state: &CapabilitiesState, tray: &TrayState) -> serde_j
     }
     value["stale"] = serde_json::json!(stale);
     value["autoEffects"] = serde_json::to_value(tray.auto_effects.status(std::time::Instant::now())).unwrap();
+    value["humanLines"] = serde_json::to_value(tray.human_lines.lock().unwrap().clone()).unwrap();
     value
 }
 
@@ -1265,6 +1344,23 @@ fn set_auto_effects(app: tauri::AppHandle, state: State<TrayState>, enabled: boo
     state.auto_effects.set_enabled(enabled);
     state.persist();
     let _ = app.emit("auto-effects-enabled", enabled);
+}
+
+#[tauri::command]
+fn set_scene(app: tauri::AppHandle, state: State<TrayState>, scene: String) {
+    let normalized = if scene == "lake" { "mist".to_string() } else { scene };
+    if KNOWN_SCENES.contains(&normalized.as_str()) {
+        *state.scene.lock().unwrap() = normalized.clone();
+        let _ = app.emit("scene-changed", normalized);
+        state.persist();
+    }
+}
+
+#[tauri::command]
+fn set_adaptive_health(app: tauri::AppHandle, state: State<TrayState>, enabled: bool) {
+    state.adaptive_health.store(enabled, Ordering::Relaxed);
+    let _ = app.emit("health-plan-changed", enabled);
+    state.persist();
 }
 
 fn resolve_action_alias(raw: &str) -> &str {
@@ -3295,9 +3391,14 @@ const MAX_HOLD_MS: u64 = 10 * 60 * 1000;
 /// the whole point: the old code silently skipped unrecognised keys and then reported
 /// "empty command", so a caller who wrote `expresssion` was told they had sent nothing at all
 /// and would retry the same misspelling forever.
-const CONTROL_FIELDS: [&str; 21] = [
+const CONTROL_FIELDS: [&str; 39] = [
     "mode", "camera", "skin", "scale", "visible", "action", "expression", "holdMs", "perform", "performAutomatic",
-    "toy", "say", "sayMs", "resetPosition", "reloadAssets",
+    "toy", "humanGame", "say", "sayMs", "resetPosition", "reloadAssets",
+    // Full persistent companion & wardrobe settings exposed for agent customization:
+    "form", "humanModel", "humanLooks", "humanName", "humanLines",
+    "kittenModel", "kittenCoat", "accessory",
+    "catName", "catPersonality", "behaviorPreset", "personalityTraits",
+    "voice", "inputAvoidance", "scene", "autoEffects", "healthPlan",
     // Bring the main window forward at a page - see MANAGEMENT_PAGES.
     "openManagement",
     // Who is calling and how much the user needs to see it. Both optional - see decision 003.
@@ -3538,7 +3639,13 @@ const AGENT_PERMISSIONS: [&str; 3] = ["observer", "performer", "trusted"];
 /// Listed explicitly rather than derived: a new control field should have to be classified by
 /// whoever adds it, and an unclassified one defaulting to "performance" is the safe direction -
 /// it means a new knob is never accidentally granted to every caller as a persistent write.
-const SETTINGS_FIELDS: [&str; 4] = ["skin", "camera", "scale", "visible"];
+const SETTINGS_FIELDS: [&str; 21] = [
+    "skin", "camera", "scale", "visible",
+    "form", "humanModel", "humanLooks", "humanName", "humanLines",
+    "kittenModel", "kittenCoat", "accessory",
+    "catName", "catPersonality", "behaviorPreset", "personalityTraits",
+    "voice", "inputAvoidance", "scene", "autoEffects", "healthPlan",
+];
 
 /// One thing an agent asked for, and what happened to it.
 ///
@@ -4307,11 +4414,15 @@ fn apply_control_command(
                 continue;
             }
             let type_ok = match key.as_str() {
-                "camera" | "skin" | "action" | "expression" | "perform" | "toy" | "say" | "mode"
-                | "agent" | "priority" | "openManagement" => value.is_string(),
+                "camera" | "skin" | "scene" | "action" | "expression" | "perform" | "toy" | "humanGame"
+                | "say" | "mode" | "agent" | "priority" | "openManagement"
+                | "form" | "humanModel" | "humanName" | "kittenModel" | "kittenCoat"
+                | "accessory" | "catName" | "catPersonality" | "behaviorPreset" => value.is_string(),
                 "scale" => value.is_number(),
-                "visible" | "resetPosition" | "reloadAssets" | "performAutomatic" => value.is_boolean(),
+                "visible" | "resetPosition" | "reloadAssets" | "performAutomatic"
+                | "inputAvoidance" | "autoEffects" | "healthPlan" => value.is_boolean(),
                 "holdMs" | "sayMs" | "expiresInMs" => value.is_number(),
+                "humanLooks" | "humanLines" | "personalityTraits" | "voice" => value.is_object(),
                 _ => true,
             };
             if !type_ok {
@@ -4374,6 +4485,209 @@ fn apply_control_command(
     if let Some(visible) = command.get("visible").and_then(|v| v.as_bool()) {
         state.set_visible(app, visible);
         applied.push(format!("visible={visible}"));
+    }
+    if let Some(form) = command.get("form").and_then(|v| v.as_str()) {
+        if KNOWN_FORMS.contains(&form) {
+            state.apply_form(app, form);
+            applied.push(format!("form={form}"));
+        } else {
+            rejected.push(format!("form: expected one of {KNOWN_FORMS:?}, got \"{form}\""));
+        }
+    }
+    if let Some(model) = command.get("humanModel").and_then(|v| v.as_str()) {
+        if KNOWN_HUMAN_MODELS.contains(&model) {
+            state.apply_human_model(app, model);
+            applied.push(format!("humanModel={model}"));
+        } else {
+            rejected.push(format!("humanModel: expected one of {KNOWN_HUMAN_MODELS:?}, got \"{model}\""));
+        }
+    }
+    if let Some(looks_obj) = command.get("humanLooks").and_then(|v| v.as_object()) {
+        let model = state.human_model.lock().unwrap().clone();
+        let merged = {
+            let mut map = state.human_looks.lock().unwrap();
+            let entry = map.entry(model.clone()).or_default();
+            for (k, v) in looks_obj {
+                let key: String = k.trim().chars().take(48).collect();
+                if key.is_empty() { continue; }
+                let val = if let Some(s) = v.as_str() {
+                    s.chars().take(2048).collect()
+                } else if let Some(b) = v.as_bool() {
+                    if b { "on".to_string() } else { "off".to_string() }
+                } else if let Some(n) = v.as_f64() {
+                    if n.fract() == 0.0 { format!("{}", n as i64) } else { format!("{n}") }
+                } else {
+                    continue;
+                };
+                entry.insert(key, val);
+            }
+            entry.clone()
+        };
+        let _ = app.emit("set-human-looks", serde_json::json!({ "model": model, "looks": merged }));
+        state.persist();
+        applied.push(format!("humanLooks({model})"));
+    }
+    if let Some(human_name) = command.get("humanName").and_then(|v| v.as_str()) {
+        let model = state.human_model.lock().unwrap().clone();
+        let clean: String = human_name.trim().chars().take(24).collect();
+        {
+            let mut names = state.human_names.lock().unwrap();
+            if clean.is_empty() { names.remove(&model); } else { names.insert(model.clone(), clean.clone()); }
+        }
+        state.persist();
+        state.refresh_status(app);
+        applied.push(format!("humanName={clean}"));
+    }
+    if let Some(lines_obj) = command.get("humanLines").and_then(|v| v.as_object()) {
+        let mut updated_models: Vec<String> = Vec::new();
+        let mut map = state.human_lines.lock().unwrap();
+        for (model, value) in lines_obj {
+            if !KNOWN_HUMAN_MODELS.contains(&model.as_str()) {
+                rejected.push(format!(
+                    "humanLines: unknown character \"{model}\" (expected one of {KNOWN_HUMAN_MODELS:?})"
+                ));
+                continue;
+            }
+            if value.is_null() {
+                map.remove(model);
+                updated_models.push(model.clone());
+                continue;
+            }
+            let Some(items) = value.as_array() else {
+                rejected.push(format!("humanLines.{model}: expected an array of strings, got {}", json_type_name(value)));
+                continue;
+            };
+            if items.iter().any(|item| !item.is_string()) {
+                rejected.push(format!("humanLines.{model}: expected an array of strings"));
+                continue;
+            }
+            let mut cleaned: Vec<String> = items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|text| text.trim().chars().take(HUMAN_LINE_MAX_CHARS).collect::<String>())
+                .filter(|text| !text.is_empty())
+                .take(HUMAN_LINE_MAX_COUNT)
+                .collect();
+            if cleaned.is_empty() {
+                map.remove(model);
+            } else {
+                cleaned.shrink_to_fit();
+                map.insert(model.clone(), cleaned);
+            }
+            updated_models.push(model.clone());
+        }
+        let snapshot = if updated_models.is_empty() { None } else { Some(map.clone()) };
+        drop(map);
+        if let Some(snapshot) = snapshot {
+            let _ = app.emit("set-human-lines", &snapshot);
+            for model in updated_models {
+                applied.push(format!("humanLines({model})"));
+            }
+            state.persist();
+        }
+    }
+    if let Some(model) = command.get("kittenModel").and_then(|v| v.as_str()) {
+        if KNOWN_KITTEN_MODELS.contains(&model) {
+            state.apply_kitten_model(app, model);
+            applied.push(format!("kittenModel={model}"));
+        } else {
+            rejected.push(format!("kittenModel: expected one of {KNOWN_KITTEN_MODELS:?}, got \"{model}\""));
+        }
+    }
+    if let Some(coat) = command.get("kittenCoat").and_then(|v| v.as_str()) {
+        if is_valid_kitten_coat(coat) {
+            state.apply_kitten_coat(app, coat);
+            applied.push(format!("kittenCoat={coat}"));
+        } else {
+            rejected.push(format!("kittenCoat: unknown coat \"{coat}\" (expected lingxi, original, or 0..35)"));
+        }
+    }
+    if let Some(acc) = command.get("accessory").and_then(|v| v.as_str()) {
+        if KNOWN_ACCESSORIES.contains(&acc) {
+            state.apply_accessory(app, acc);
+            applied.push(format!("accessory={acc}"));
+        } else {
+            rejected.push(format!("accessory: expected one of {KNOWN_ACCESSORIES:?}, got \"{acc}\""));
+        }
+    }
+    if command.get("catName").is_some() || command.get("catPersonality").is_some() {
+        let cur_name = state.cat_name.lock().unwrap().clone();
+        let cur_pers = state.cat_personality.lock().unwrap().clone();
+        let next_name = command.get("catName").and_then(|v| v.as_str()).unwrap_or(&cur_name);
+        let next_pers = command.get("catPersonality").and_then(|v| v.as_str()).unwrap_or(&cur_pers);
+        state.apply_identity(app, next_name, next_pers);
+        applied.push("identity".to_string());
+    }
+    if let Some(preset) = command.get("behaviorPreset").and_then(|v| v.as_str()) {
+        if KNOWN_BEHAVIOR_PRESETS.contains(&preset) {
+            state.apply_behavior_preset(app, preset);
+            applied.push(format!("behaviorPreset={preset}"));
+        } else {
+            rejected.push(format!("behaviorPreset: expected one of {KNOWN_BEHAVIOR_PRESETS:?}, got \"{preset}\""));
+        }
+    }
+    if let Some(traits_obj) = command.get("personalityTraits").and_then(|v| v.as_object()) {
+        let mut next = state.personality_traits.lock().unwrap().clone();
+        if let Some(v) = traits_obj.get("independence").and_then(|v| v.as_f64()) { next.independence = v; }
+        if let Some(v) = traits_obj.get("curiosity").and_then(|v| v.as_f64()) { next.curiosity = v; }
+        if let Some(v) = traits_obj.get("gentleness").and_then(|v| v.as_f64()) { next.gentleness = v; }
+        if let Some(v) = traits_obj.get("playfulness").and_then(|v| v.as_f64()) { next.playfulness = v; }
+        if let Some(v) = traits_obj.get("sleepiness").and_then(|v| v.as_f64()) { next.sleepiness = v; }
+        state.apply_personality_traits(app, next);
+        applied.push("personalityTraits".to_string());
+    }
+    if let Some(voice_obj) = command.get("voice").and_then(|v| v.as_object()) {
+        let mut next = state.voice.lock().unwrap().clone();
+        if let Some(v) = voice_obj.get("enabled").and_then(|v| v.as_bool()) { next.enabled = v; }
+        if let Some(v) = voice_obj.get("sfx").and_then(|v| v.as_bool()) { next.sfx = v; }
+        if let Some(v) = voice_obj.get("volume").and_then(|v| v.as_f64()) { next.volume = v; }
+        if let Some(v) = voice_obj.get("voice").and_then(|v| v.as_str()) { next.voice = v.to_string(); }
+        state.apply_voice(app, next);
+        applied.push("voice".to_string());
+    }
+    if let Some(enabled) = command.get("inputAvoidance").and_then(|v| v.as_bool()) {
+        state.input_avoidance.store(enabled, Ordering::Relaxed);
+        let _ = app.emit("input-avoidance-enabled", enabled);
+        state.persist();
+        if !enabled {
+            *app.state::<FocusedInputState>().latest.lock().unwrap() = None;
+            let _ = app.emit_to("companion", "focused-input", Option::<focused_input::FocusedInput>::None);
+        }
+        applied.push(format!("inputAvoidance={enabled}"));
+    }
+    if let Some(raw_scene) = command.get("scene").and_then(|v| v.as_str()) {
+        let normalized = if raw_scene == "lake" { "mist" } else { raw_scene };
+        if KNOWN_SCENES.contains(&normalized) {
+            *state.scene.lock().unwrap() = normalized.to_string();
+            let _ = app.emit("scene-changed", normalized);
+            state.persist();
+            applied.push(format!("scene={normalized}"));
+        } else {
+            rejected.push(format!("scene: expected one of {KNOWN_SCENES:?}, got \"{raw_scene}\""));
+        }
+    }
+    if let Some(enabled) = command.get("autoEffects").and_then(|v| v.as_bool()) {
+        state.auto_effects.set_enabled(enabled);
+        let _ = app.emit("auto-effects-enabled", enabled);
+        state.persist();
+        applied.push(format!("autoEffects={enabled}"));
+    }
+    if let Some(enabled) = command.get("healthPlan").and_then(|v| v.as_bool()) {
+        state.adaptive_health.store(enabled, Ordering::Relaxed);
+        let _ = app.emit("health-plan-changed", enabled);
+        state.persist();
+        applied.push(format!("healthPlan={enabled}"));
+    }
+    if let Some(game) = command.get("humanGame").and_then(|v| v.as_str()) {
+        if game == "none" {
+            let _ = app.emit("set-human-game", serde_json::json!({ "kind": "none" }));
+            applied.push("humanGame=none".to_string());
+        } else if KNOWN_HUMAN_GAMES.contains(&game) {
+            let _ = app.emit("set-human-game", serde_json::json!({ "kind": game }));
+            applied.push(format!("humanGame={game}"));
+        } else {
+            rejected.push(format!("humanGame: expected one of {KNOWN_HUMAN_GAMES:?} or \"none\", got \"{game}\""));
+        }
     }
     // action / expression used to be forwarded to the webview unchecked and reported as
     // `applied`, so a typo'd clip id came back 200 "(forwarded)" and the model told the user it
@@ -4586,7 +4900,9 @@ fn looks_like_typo(field: &str, key: &str) -> bool {
 fn expected_type_name(field: &str) -> &'static str {
     match field {
         "scale" | "holdMs" | "sayMs" | "expiresInMs" => "a number",
-        "visible" | "resetPosition" | "reloadAssets" | "performAutomatic" => "a boolean",
+        "visible" | "resetPosition" | "reloadAssets" | "performAutomatic"
+        | "inputAvoidance" | "autoEffects" | "healthPlan" => "a boolean",
+        "humanLooks" | "humanLines" | "personalityTraits" | "voice" => "an object",
         _ => "a string",
     }
 }
@@ -4806,6 +5122,194 @@ fn next_due(previous_due: u64, every_minutes: u64, now: u64) -> u64 {
     previous_due.saturating_add(missed.saturating_mul(step))
 }
 
+/// Deliver one health reminder through the desktop companion's own health channel: expression,
+/// action, speech bubble with the 健康关怀 attribution and (when the companion is hidden) a
+/// system notification. Shared by the automatic adaptive ticker and the on-demand
+/// `POST /wellness/nudge` surface so an agent-driven reminder looks exactly like a native one.
+///
+/// Returns the text actually shown; records the nudge so the 25-minute cooldown is honoured
+/// across the auto loop and every connected agent.
+fn deliver_wellness_nudge(
+    app: &tauri::AppHandle,
+    rec: &health_plan::WellnessRecommendation,
+    text_override: Option<&str>,
+) -> String {
+    let now = now_millis();
+    app.state::<health_plan::WellnessTracker>()
+        .record_nudge(now, rec.kind);
+    let text = text_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(120).collect::<String>())
+        .unwrap_or_else(|| rec.suggested_say.to_string());
+    if cat_hidden(app) {
+        system_notify(app, "灵犀 · 健康关怀", &text);
+    }
+    let _ = app.emit(
+        "play-expression",
+        serde_json::json!({ "name": "温柔", "holdMs": 5000 }),
+    );
+    let _ = app.emit("play-action", serde_json::json!({ "id": rec.action }));
+    let _ = app.emit(
+        "say",
+        serde_json::json!({
+            "text": text,
+            "durationMs": 6800,
+            "source": {
+                "agent": "lingxi-health",
+                "name": "健康关怀",
+                "badge": "♥",
+                "logo": null,
+                "color": "#39A680",
+            },
+        }),
+    );
+    text
+}
+
+/// `/wellness` response body: the tracker snapshot plus whether the automatic adaptive loop is
+/// switched on, so a caller can see the actual app setting without a second request.
+fn wellness_json(app: &tauri::AppHandle, snap: &health_plan::WellnessSnapshot) -> serde_json::Value {
+    let mut value = serde_json::to_value(snap).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "adaptiveHealth".to_string(),
+            serde_json::json!(app.state::<TrayState>().adaptive_health.load(Ordering::Relaxed)),
+        );
+        object.insert(
+            "nudgeableKinds".to_string(),
+            serde_json::json!(health_plan::WELLNESS_KINDS),
+        );
+    }
+    value
+}
+
+/// `POST /wellness/nudge`: let an agent drive the built-in health reminder channel. The
+/// desktop companion then shows the 健康关怀 bubble/expression/action (or a system notification
+/// when hidden), exactly like the adaptive loop. `force` bypasses cooldown/away and requires a
+/// trusted caller; without it the endpoint respects the shared 25-minute cooldown so several
+/// connected agents cannot stack reminders on the user.
+fn wellness_nudge_response(
+    app: &tauri::AppHandle,
+    request: &tiny_http::Request,
+    body: &str,
+) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let caller = write_caller_id(request, parsed.as_ref());
+    let force = parsed
+        .as_ref()
+        .and_then(|v| v.get("force"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if force {
+        let registry = app.state::<AgentRegistry>();
+        if !registry.permission_of(&caller).may_write_settings() {
+            let reason = format!(
+                "「{caller}」的权限档位不能强制绕过健康提醒冷却；请改用不带 force 的提醒，或去 主界面 → Agent 接入 →「权限与日志」把它改成 trusted。"
+            );
+            registry.record(&caller, "/wellness/nudge", "write".to_string(), "denied", Some(reason.clone()));
+            return json_response(
+                403,
+                serde_json::json!({ "ok": false, "delivered": false, "reason": "permission", "rejected": [reason] }).to_string(),
+            );
+        }
+    }
+    let now = now_millis();
+    let tracker = app.state::<health_plan::WellnessTracker>();
+    let snap = tracker.snapshot(now);
+    let requested_kind = parsed
+        .as_ref()
+        .and_then(|v| v.get("kind"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    let rec = match requested_kind {
+        Some(kind) => match health_plan::wellness_template(kind) {
+            Some(rec) => rec,
+            None => {
+                return json_response(
+                    200,
+                    serde_json::json!({
+                        "ok": false,
+                        "delivered": false,
+                        "reason": "unknown_kind",
+                        "kinds": health_plan::WELLNESS_KINDS,
+                        "snapshot": wellness_json(app, &snap),
+                    })
+                    .to_string(),
+                );
+            }
+        },
+        None => match snap.primary_recommendation.clone() {
+            Some(rec) => rec,
+            None => {
+                return json_response(
+                    200,
+                    serde_json::json!({
+                        "ok": false,
+                        "delivered": false,
+                        "reason": "no_recommendation",
+                        "hint": "当前没有推断出的主要建议；如用户明确点名某项，可传 kind（calm_down / wind_down / walk_around / stand_stretch / hydrate / eye_rest）。",
+                        "kinds": health_plan::WELLNESS_KINDS,
+                        "snapshot": wellness_json(app, &snap),
+                    })
+                    .to_string(),
+                );
+            }
+        },
+    };
+    if !force && snap.cooldown_remaining_minutes > 0 {
+        return json_response(
+            200,
+            serde_json::json!({
+                "ok": false,
+                "delivered": false,
+                "reason": "cooldown",
+                "cooldownRemainingMinutes": snap.cooldown_remaining_minutes,
+                "hint": "还在冷却期。如果用户明确要求现在提醒，可带 force=true（需要 trusted 权限）。",
+                "snapshot": wellness_json(app, &snap),
+            })
+            .to_string(),
+        );
+    }
+    if !force && system_idle_secs().is_some_and(|idle| idle >= REMINDER_AWAY_SECS) {
+        return json_response(
+            200,
+            serde_json::json!({
+                "ok": false,
+                "delivered": false,
+                "reason": "away",
+                "hint": "用户当前不在屏幕前，提醒会等到他们回来；如确实要现在发系统通知，可带 force=true。",
+                "snapshot": wellness_json(app, &snap),
+            })
+            .to_string(),
+        );
+    }
+    let requested_text = parsed
+        .as_ref()
+        .and_then(|v| v.get("text"))
+        .and_then(|v| v.as_str());
+    let text = deliver_wellness_nudge(app, &rec, requested_text);
+    let after = tracker.snapshot(now_millis());
+    json_response(
+        200,
+        serde_json::json!({
+            "ok": true,
+            "delivered": true,
+            "kind": rec.kind,
+            "title": rec.title,
+            "text": text,
+            "agent": caller,
+            "explicitKind": requested_kind.is_some(),
+            "force": force,
+            "snapshot": wellness_json(app, &after),
+        })
+        .to_string(),
+    )
+}
+
 fn spawn_reminder_ticker(app: tauri::AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(30));
@@ -4835,7 +5339,23 @@ fn spawn_reminder_ticker(app: tauri::AppHandle) {
                 .min_by_key(|reminder| reminder.due)
                 .cloned()
         };
-        let Some(reminder) = next else { continue };
+        let Some(reminder) = next else {
+            // When adaptive health care is enabled and no scheduled reminder is firing right now,
+            // gently deliver a live frequency/duration-inferred wellness nudge (respecting cooldown & away state).
+            if app.state::<TrayState>().adaptive_health.load(Ordering::Relaxed)
+                && !system_idle_secs().is_some_and(|idle| idle >= REMINDER_AWAY_SECS)
+            {
+                let now = now_millis();
+                let tracker = app.state::<health_plan::WellnessTracker>();
+                let snap = tracker.snapshot(now);
+                if snap.should_nudge_now {
+                    if let Some(rec) = snap.primary_recommendation {
+                        deliver_wellness_nudge(&app, &rec, None);
+                    }
+                }
+            }
+            continue;
+        };
         // Said to an empty room is the same as not said: it used to be spoken once, for six
         // seconds, and marked done whether or not anyone was at the machine. Now it waits for
         // them - the first thing they see coming back is what they asked to be told.
@@ -4971,6 +5491,11 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                             .app_config_dir()
                             .ok()
                             .map(|d| d.join("bin").join("lingxi").display().to_string()),
+                        "mcp": app
+                            .path()
+                            .app_config_dir()
+                            .ok()
+                            .map(|d| d.join("bin").join("lingxi-mcp").display().to_string()),
                         "howTo": "Read the token file and send it as `Authorization: Bearer <token>` \
                                   or `X-Lingxi-Token: <token>`. Do NOT put the token in the URL: \
                                   headers stay out of shell history and access logs. The file is \
@@ -5083,6 +5608,13 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                             "activity": {
                                 "endpoint": "GET /activity",
                                 "note": "What each tool is doing right now, one row per provider, with the agent's registered logo folded in so the source can be rendered without a second request.",
+                            },
+                            "wellness": {
+                                "endpoint": "GET /wellness",
+                                "ackEndpoint": "POST /wellness/ack",
+                                "nudgeEndpoint": "POST /wellness/nudge",
+                                "nudgeFields": "optional kind (calm_down | wind_down | walk_around | stand_stretch | hydrate | eye_rest), text (custom line, <=120 chars), force (boolean; bypass cooldown/away and requires trusted permission).",
+                                "note": "Live AI usage duration, interaction frequency (15m/60m/day), frustration streak, cooldown and inferred healthy behavior recommendations (calm_down, hydrate, stand_stretch, walk_around, eye_rest, wind_down). Privacy-preserving: timestamps, states and moods only. POST /wellness/nudge 真正驱动桌面伙伴内置健康提醒（气泡/表情/动作/系统通知，来源：健康关怀），并按 25 分钟冷却闭环；adaptiveHealth 表示自动健康节律是否开启。",
                             },
                             "userOwned": {
                                 "fields": ["skin", "camera", "scale", "visible"],
@@ -5277,13 +5809,36 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                         "visible": state.visible.load(Ordering::SeqCst),
                         "mode": MODE_FREE,
                         "skin": *state.skin.lock().unwrap(),
+                        "accessory": *state.accessory.lock().unwrap(),
                         "camera": *state.camera.lock().unwrap(),
                         "catName": *state.cat_name.lock().unwrap(),
+                        "catPersonality": *state.cat_personality.lock().unwrap(),
                         "activeAgent": *state.active_agent.lock().unwrap(),
                         "behaviorPreset": preset,
+                        "personalityTraits": *state.personality_traits.lock().unwrap(),
+                        "kittenModel": *state.kitten_model.lock().unwrap(),
+                        "kittenCoat": *state.kitten_coat.lock().unwrap(),
                         "form": *state.form.lock().unwrap(),
                         "humanModel": *state.human_model.lock().unwrap(),
+                        "humanNames": *state.human_names.lock().unwrap(),
+                        "humanLooks": *state.human_looks.lock().unwrap(),
+                        "humanLines": *state.human_lines.lock().unwrap(),
+                        "voice": *state.voice.lock().unwrap(),
+                        "inputAvoidance": state.input_avoidance.load(Ordering::Relaxed),
                         "autoEffects": state.auto_effects.status(std::time::Instant::now()),
+                        "scene": *state.scene.lock().unwrap(),
+                        "healthPlan": state.adaptive_health.load(Ordering::Relaxed),
+                        "availableOptions": {
+                            "forms": KNOWN_FORMS,
+                            "humanModels": KNOWN_HUMAN_MODELS,
+                            "humanGames": KNOWN_HUMAN_GAMES,
+                            "scenes": KNOWN_SCENES,
+                            "kittenModels": KNOWN_KITTEN_MODELS,
+                            "accessories": KNOWN_ACCESSORIES,
+                            "cameras": KNOWN_CAMERAS,
+                            "behaviorPresets": KNOWN_BEHAVIOR_PRESETS,
+                            "scales": [SCALE_SMALL, SCALE_MEDIUM, SCALE_LARGE],
+                        },
                     });
                     json_response(200, body.to_string())
                 }
@@ -5295,8 +5850,24 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                 // an agent that typo'd a clip name should find out.
                 (tiny_http::Method::Post, "/control") => {
                     let body = read_body_capped(&mut request);
+                    let header_agent: Option<String> = request
+                        .headers()
+                        .iter()
+                        .find(|h| h.field.equiv("X-Lingxi-Agent"))
+                        .map(|h| h.value.as_str().trim().to_string())
+                        .filter(|id| !id.is_empty());
                     match serde_json::from_str::<serde_json::Value>(&body) {
-                        Ok(command) => {
+                        Ok(mut command) => {
+                            // `lingxi config '<raw json>'` posts the caller's object as-is; without
+                            // folding the identity header into the body it was filed as anonymous
+                            // and every settings write from a trusted agent was rejected.
+                            if let Some(object) = command.as_object_mut() {
+                                if !object.contains_key("agent") {
+                                    if let Some(ident) = header_agent {
+                                        object.insert("agent".into(), serde_json::json!(ident));
+                                    }
+                                }
+                            }
                             let (applied, rejected, detail) = apply_control_command(&app, &command);
                             let mut body = serde_json::json!({
                                 "ok": rejected.is_empty(),
@@ -5380,6 +5951,29 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                     let state = app.state::<MemoryState>();
                     let reminders = state.reminders.lock().unwrap();
                     json_response(200, serde_json::to_string(&*reminders).unwrap_or_else(|_| "[]".into()))
+                }
+                // --- wellness: live AI usage duration, interaction cadence & inferred health nudges ---
+                (tiny_http::Method::Get, "/wellness") => {
+                    let snap = app.state::<health_plan::WellnessTracker>().snapshot(now_millis());
+                    json_response(200, wellness_json(&app, &snap).to_string())
+                }
+                // On-demand built-in health reminder, callable by any connected agent (CLI/MCP).
+                // Without force it shares the automatic loop's cooldown; force requires trusted.
+                (tiny_http::Method::Post, "/wellness/nudge") => {
+                    let body = read_body_capped(&mut request);
+                    wellness_nudge_response(&app, &request, &body)
+                }
+                (tiny_http::Method::Post, "/wellness/ack") => {
+                    let body = read_body_capped(&mut request);
+                    let kind = serde_json::from_str::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+                        .unwrap_or_else(|| "general".to_string());
+                    let now = now_millis();
+                    let tracker = app.state::<health_plan::WellnessTracker>();
+                    tracker.record_nudge(now, &kind);
+                    let snap = tracker.snapshot(now);
+                    json_response(200, wellness_json(&app, &snap).to_string())
                 }
                 // Cancel one. A reminder an agent set on the user's behalf has to be removable
                 // when the plan changes, and nothing could remove one before - GET listed them and
@@ -6708,6 +7302,9 @@ fn state_is_busy(state: &str) -> bool {
 }
 
 fn react_to_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
+    if let Some(tracker) = app.try_state::<health_plan::WellnessTracker>() {
+        tracker.record_interaction_kind(now_millis(), &event.kind, &event.state, &event.mood);
+    }
     // A restatement of a wait already on screen neither updates the row (it would replace the
     // richer line - "想改 lib.rs" - with the host's generic one) nor speaks again.
     let repeat = {
@@ -7037,6 +7634,9 @@ fn set_power_tier(state: State<PowerState>, tier: String) {
 /// it owns while away - see main.ts's power governor.
 fn set_away(app: &tauri::AppHandle, reason: u8, on: bool) {
     if let Some(away) = app.state::<PowerState>().set_away(reason, on) {
+        if let Some(tracker) = app.try_state::<health_plan::WellnessTracker>() {
+            tracker.record_presence(away, now_millis());
+        }
         eprintln!("[lingxi-desktop] power: {}", if away { "nobody can see the screen; suspending" } else { "screen is back; resuming" });
         let _ = app.emit_to("companion", "system-presence", serde_json::json!({ "present": !away }));
     }
@@ -7205,18 +7805,18 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
     let status_summary = MenuItem::with_id(app, "status-summary", &initial_status, false, None::<&str>)?;
     // Clickable: "有 2 个任务需要留意" is only useful if it takes you to them.
     let attention_summary = MenuItem::with_id(app, "attention-summary", "目前没有未读提醒", true, None::<&str>)?;
-    // Toys remain in the tray; performances live on the Play page.
+    // Games remain in the tray (cat toys in cat form, interactive props in human form).
     let toy_items = TRAY_TOYS
         .iter()
         .map(|(kind, name)| MenuItem::with_id(app, format!("toy:{kind}"), *name, true, None::<&str>))
         .collect::<tauri::Result<Vec<_>>>()?;
-    let clear_toy = MenuItem::with_id(app, "clear-toy", "收起玩具", true, None::<&str>)?;
+    let clear_toy = MenuItem::with_id(app, "clear-toy", "结束游戏", true, None::<&str>)?;
     let toy_separator = PredefinedMenuItem::separator(app)?;
     let mut toy_entries: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
         toy_items.iter().map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
     toy_entries.push(&toy_separator);
     toy_entries.push(&clear_toy);
-    let toy_submenu = Submenu::with_items(app, "玩具", true, &toy_entries)?;
+    let toy_submenu = Submenu::with_items(app, "游戏", true, &toy_entries)?;
     let main_window = MenuItem::with_id(app, "main-window", "打开灵犀…", true, None::<&str>)?;
     let toggle_visibility = MenuItem::with_id(app, "toggle-visibility", "隐藏形象", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出灵犀", true, None::<&str>)?;
@@ -7258,10 +7858,19 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
                 "size-large" => state.apply_scale(app, SCALE_LARGE),
                 "main-window" => open_or_focus_management_window(app),
                 "attention-summary" => open_management_at(app, Some("home:journal".into())),
-                "clear-toy" => { let _ = app.emit("clear-toy", ()); }
+                "clear-toy" => {
+                    let _ = app.emit("clear-toy", ());
+                    let _ = app.emit("set-human-game", serde_json::json!({ "kind": "none" }));
+                }
                 id if id.starts_with("toy:") => {
                     let kind = &id["toy:".len()..];
-                    if KNOWN_TOYS.contains(&kind) {
+                    let is_human = *state.form.lock().unwrap() == "human";
+                    if is_human {
+                        if let Some(idx) = TRAY_TOYS.iter().position(|(k, _)| *k == kind) {
+                            let (game_kind, _) = TRAY_HUMAN_GAMES[idx];
+                            let _ = app.emit("set-human-game", serde_json::json!({ "kind": game_kind }));
+                        }
+                    } else if KNOWN_TOYS.contains(&kind) {
                         let _ = app.emit("set-toy", serde_json::json!({ "kind": kind }));
                     }
                 }
@@ -7295,10 +7904,14 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
         form: Mutex::new(DEFAULT_FORM.to_string()),
         human_model: Mutex::new(DEFAULT_HUMAN_MODEL.to_string()),
         toy_submenu,
+        game_items: toy_items,
         human_names: Mutex::new(HashMap::new()),
         human_looks: Mutex::new(HashMap::new()),
+        human_lines: Mutex::new(HashMap::new()),
         input_avoidance: AtomicBool::new(true),
         auto_effects: auto_effects::AutoEffects::default(),
+        scene: Mutex::new(default_scene()),
+        adaptive_health: AtomicBool::new(true),
         voice: Mutex::new(voice::VoiceSettings::default()),
         cat_name: Mutex::new(DEFAULT_CAT_NAME.to_string()),
         cat_personality: Mutex::new(String::new()),
@@ -7312,6 +7925,13 @@ fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::
 /// 特效: run one scripted set-piece. Fire-and-forget - the performance expires on its own
 /// (every one of them hands the cat back to its own autonomy), so there is no "stop" state to
 /// track here; `stop_performance` exists only for cancelling one early.
+#[tauri::command]
+fn set_human_game(app: tauri::AppHandle, kind: String) {
+    if kind == "none" || KNOWN_HUMAN_GAMES.contains(&kind.as_str()) {
+        let _ = app.emit("set-human-game", serde_json::json!({ "kind": kind }));
+    }
+}
+
 #[tauri::command]
 fn perform(app: tauri::AppHandle, id: String) {
     let _ = app.emit("perform", serde_json::json!({ "id": id, "automatic": false }));
@@ -7627,7 +8247,12 @@ pub fn run() {
             kitten::kitten_frame,
             kitten::stop_kitten,
             health_plan::set_health_plan,
+            health_plan::get_wellness_summary,
+            health_plan::ack_wellness_break,
+            bootstrap::get_bootstrap_status,
+            bootstrap::run_auto_bootstrap,
             set_human_name,
+            set_human_game,
             set_tray_avatar,
             get_reminders,
             delete_reminder,
@@ -7658,6 +8283,8 @@ pub fn run() {
             voice_warm,
             set_input_avoidance,
             set_auto_effects,
+            set_scene,
+            set_adaptive_health,
             claim_auto_effect,
             input_avoidance_status,
             request_input_avoidance_permission,
@@ -7794,6 +8421,8 @@ pub fn run() {
                 // Set this before apply_* writes any restored snapshot back to disk.
                 state.input_avoidance.store(saved.input_avoidance, Ordering::Relaxed);
                 state.auto_effects.set_enabled(saved.auto_effects);
+                *state.scene.lock().unwrap() = saved.scene.clone();
+                state.adaptive_health.store(saved.adaptive_health, Ordering::Relaxed);
                 *state.human_names.lock().unwrap() = saved.human_names.clone();
                 state.apply_scale(handle, saved.scale);
                 state.apply_identity(handle, &saved.cat_name, &saved.cat_personality);
@@ -7808,6 +8437,7 @@ pub fn run() {
                 state.apply_form(handle, &saved.form);
                 state.apply_human_model(handle, &saved.human_model);
                 *state.human_looks.lock().unwrap() = saved.human_looks.clone();
+                *state.human_lines.lock().unwrap() = saved.human_lines.clone();
                 state.apply_render_style(handle, DEFAULT_RENDER_STYLE);
                 state.apply_voice(handle, saved.voice.clone());
                 if !saved.visible {
@@ -7841,14 +8471,21 @@ pub fn run() {
             }
             app.manage(TaskProgressState::default());
             app.manage(BridgeBindState::default());
+            let wellness_path = app.path().app_config_dir().ok().map(|dir| dir.join("wellness-telemetry.json"));
+            app.manage(health_plan::WellnessTracker::load(wellness_path));
+            app.manage(bootstrap::BootstrapState::default());
             app.manage(BridgeToken::load_or_create(app.handle()));
             // The isolated kitten preview can run alongside the installed companion.
             // Do not compete for the agent port or migrate the user's hooks there.
             let kitten_preview = cfg!(debug_assertions)
                 && app.config().identifier == "com.dushaobin.lingxi-kitten-preview";
+            let mut installed_cli_path: Option<PathBuf> = None;
             if !kitten_preview {
                 match install_cli(app.handle()) {
-                    Some(path) => eprintln!("[lingxi-desktop] shell client written to {}", path.display()),
+                    Some(path) => {
+                        eprintln!("[lingxi-desktop] shell client written to {}", path.display());
+                        installed_cli_path = Some(path);
+                    }
                     None => eprintln!("[lingxi-desktop] could not write the shell client; the MCP path still works"),
                 }
                 let generation_file = app.path().app_config_dir().ok().map(|dir| dir.join("claude-hooks-generation"));
@@ -7873,6 +8510,7 @@ pub fn run() {
             app.manage(ClaudeHooksState { events: Mutex::new(Vec::new()), sequence: Mutex::new(0) });
             if !kitten_preview {
                 spawn_perception_server(app.handle().clone());
+                bootstrap::spawn_startup_bootstrap(app.handle().clone(), installed_cli_path);
             }
 
             Ok(())
@@ -9573,8 +10211,11 @@ command = "node"
             human_model: "furina".to_string(),
             human_names: HashMap::new(),
             human_looks: HashMap::new(),
+            human_lines: HashMap::new(),
             input_avoidance: false,
             auto_effects: true,
+            scene: "guofeng".to_string(),
+            adaptive_health: false,
             realistic_default_applied: true,
             stylized_default_applied: true,
             fluffy_default_applied: true,

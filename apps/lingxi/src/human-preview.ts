@@ -1,9 +1,12 @@
+import { HumanLoading } from './fx/human-loading.ts';
 import { HumanStageFx } from './fx/human-stage.ts';
 import { HumanBodyRain3D } from './fx/human-body-rain.ts';
 import { HumanUltimateFx3D } from './fx/human-ultimate-fx.ts';
+import { fxMusic } from './fx/fx-music.ts';
 import { toggleHoseHem } from './silk/cuff.ts';
 import { cuffTop } from './silk/tear-profile.ts';
-import { FabricPullSpring, InteractionEscalator, pickHumanZone, reactionForZone, silkSfx } from './human-interactions.ts';
+import { FabricPullSpring, InteractionEscalator, getHumanFuryLine, pickHumanZone, reactionForZone, silkSfx } from './human-interactions.ts';
+import { CLOTH_FURY_ON_PULL, playClothFury } from './fx/cloth-fury-fx.ts';
 import { WardrobeGesture, coveredAt } from './wardrobe-gesture.ts';
 import { RainOverlay, rainEnabled, rainParamsFromLooks } from './human-rain.ts';
 import { GroundContact, type LookTarget } from './human-contact.ts';
@@ -37,6 +40,8 @@ export interface HumanPreviewOptions {
   onDamage?: (tears:string)=>void;
   onPick?: (target: LookTarget) => void;
   onStatus?: (status: HumanPreviewStatus, model: HumanModelId) => void;
+  /** Fired when a cloth pull snaps: deliver the angry one-liner. */
+  onFury?: (line: string) => void;
 }
 
 export const HUMAN_MODEL_URL: Record<HumanModelId, string> = {
@@ -92,6 +97,8 @@ export class HumanPreview {
   private lastPointer = { x: 0, y: 0 };
   private gesture: WardrobeGesture | null = null;
   private readonly gripHint = document.createElement('span');
+  private readonly morph: HumanLoading | null = null;
+  private readonly loader = document.createElement('div');
   private readonly onBlur=()=>this.cancelGesture();
   private cancelGesture() {
     this.gesture?.finish(true);
@@ -128,6 +135,11 @@ export class HumanPreview {
       return el;
     });
     container.appendChild(this.stage);
+    this.loader.className = 'cat-live-loader stage-loader';
+    this.loader.setAttribute('aria-hidden', 'true');
+    this.loader.innerHTML = '<span></span>';
+    this.loader.hidden = true;
+    container.appendChild(this.loader);
 
     try {
       const renderer = new THREE.WebGLRenderer({
@@ -149,7 +161,14 @@ export class HumanPreview {
       scene.add(this.pivot);
       this.bodyRain3D = new HumanBodyRain3D(scene);
       this.ultimateFx3D = new HumanUltimateFx3D(scene);
+      this.ultimateFx3D.setScreenAnchorProvider(() => {
+        const rect = renderer.domElement.getBoundingClientRect();
+        return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.46 };
+      });
       this.scene = scene;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.morph = new HumanLoading(scene, -0.815);
+      }
 
       const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 40);
       camera.position.set(0, 0, 4.8);
@@ -170,10 +189,10 @@ export class HumanPreview {
   }
 
   /** Load (or keep) the given character and apply its current look options. */
-  show(model: HumanModelId, looks?: HumanLookState): void {
+  show(model: HumanModelId, looks?: HumanLookState, force = false): void {
     if (this.disposed || !this.renderer) return;
     if (looks) this.currentLooks = { ...looks };
-    if (this.currentId === model && (this.status === 'ready' || this.status === 'loading')) {
+    if (!force && this.currentId === model && (this.status === 'ready' || this.status === 'loading')) {
       if (this.currentBundle && looks) this.currentBundle.applyLook(this.currentLooks);
       return;
     }
@@ -182,7 +201,9 @@ export class HumanPreview {
     this.currentId = model;
     const token = ++this.token;
     this.setStatus('loading');
-    this.container.classList.add('is-swapping');
+    this.stageFx.clear();
+    this.morph?.begin(model, this.currentBundle);
+    if (!this.morph) this.container.classList.add('is-swapping');
 
     loader.load(
       HUMAN_MODEL_URL[model],
@@ -196,6 +217,11 @@ export class HumanPreview {
           }
           bundle.applyLook(this.currentLooks);
           this.attachBundle(bundle);
+          if (this.morph) {
+            this.pivot.rotation.y = 0;
+            this.contact?.alignAndMeasure(this.pivot, bundle.root, -this.modelSize.y * .505);
+            this.morph.attach(bundle);
+          }
           this.container.classList.remove('is-swapping');
           this.setStatus('ready');
         } catch (err) {
@@ -205,7 +231,9 @@ export class HumanPreview {
           this.setStatus('error');
         }
       },
-      undefined,
+      event => {
+        if (!this.disposed && token === this.token) this.morph?.progress(event);
+      },
       (error) => {
         if (this.disposed || token !== this.token) return;
         console.warn('[lingxi-human-preview] model load failed', model, error);
@@ -237,8 +265,23 @@ export class HumanPreview {
     }
   }
 
+  private triggerClothFury(): void {
+    if (!this.currentId) return;
+    // Animator only: the full-screen FX module owns the matching soundtrack cue.
+    this.currentAnimator?.playAction('cloth-fury');
+    const rect = this.container.getBoundingClientRect();
+    if (rect.width > 10 && rect.height > 10) {
+      playClothFury({ x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.38 }, { durationMs: 2350 });
+    } else {
+      playClothFury(undefined, { durationMs: 2350 });
+    }
+    this.options.onFury?.(getHumanFuryLine(this.currentId));
+  }
+
   playAction(id: string): boolean {
-    return this.currentAnimator?.playAction(id) ?? false;
+    const ok = this.currentAnimator?.playAction(id) ?? false;
+    if (ok) fxMusic.playForAction(id);
+    return ok;
   }
 
   playExpression(name: string, holdMs?: number): boolean {
@@ -297,12 +340,14 @@ export class HumanPreview {
     this.bodyRain3D = null;
     this.ultimateFx3D?.dispose();
     this.ultimateFx3D = null;
+    this.morph?.dispose();
     this.currentBundle?.dispose();
     this.currentBundle = null;
     this.currentAnimator = null;
     this.renderer?.dispose();
     this.stageFx.dispose();
     this.stage.remove();
+    this.loader.remove();
   }
 
   private setStatus(status: HumanPreviewStatus): void {
@@ -310,6 +355,11 @@ export class HumanPreview {
     this.container.dataset.previewStatus = status;
     this.container.classList.toggle('is-ready', status === 'ready');
     this.container.classList.toggle('is-error', status === 'error');
+    this.loader.hidden = status !== 'loading' || !!this.morph;
+    if (status === 'error') {
+      this.morph?.cancel();
+      this.renderer?.clear();
+    }
     if (this.currentId) this.options.onStatus?.(status, this.currentId);
   }
 
@@ -485,7 +535,10 @@ export class HumanPreview {
       if(moved){
         if(result?.shoes)this.options.onPick?.('shoes');
         if(result?.cuffHeights)this.options.onCuff?.(result.cuffHeights);
-        if(result?.snapped)this.playAction('fabric-react');
+        if(result?.snapped){
+          if (CLOTH_FURY_ON_PULL) this.triggerClothFury();
+          else this.playAction('fabric-react');
+        }
         if(result?.tears)this.options.onDamage?.(result.tears);
         return;
       }
@@ -560,7 +613,7 @@ export class HumanPreview {
   private readonly tick = (now: number): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.tick);
-    if (!this.renderer || !this.scene || !this.camera || !this.currentBundle) return;
+    if (!this.renderer || !this.scene || !this.camera || (!this.currentBundle && !this.morph?.active)) return;
     if (!this.isVisible()) {
       this.lastFrame = now;
       return;
@@ -568,6 +621,11 @@ export class HumanPreview {
     const elapsed=Math.min(.25,Math.max(0,(now-this.lastFrame)/1000))||0;
     const dt=Math.min(.05,elapsed);
     this.lastFrame = now;
+    this.morph?.update(elapsed);
+    if (!this.currentBundle?.root.visible) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     if (!this.paused) this.time += dt;
     const prevYaw = this.yaw;
     const k = Math.min(1, dt * 10);

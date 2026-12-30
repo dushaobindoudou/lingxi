@@ -319,6 +319,8 @@ export function createLifeEngine(config = {}) {
   const baseSpeed = cfg.speed; // see setPace
   let sprintSpeed = null; // see setSprintPace
   let naturalWander = false; // the realistic renderer opts in; voxel keeps its original arrival easing
+  let groundMode = config.groundMode === true;
+  let fallVelocityY = 0;
   let wanderWalkUntil = null;
   let wanderPauseUntil = null;
   // Injectable so behaviour can be replayed exactly. Every choice the cat makes runs through
@@ -601,8 +603,29 @@ export function createLifeEngine(config = {}) {
       const roamValue = next?.roam?.[edge];
       if (typeof roamValue === 'number' && Number.isFinite(roamValue)) roamMargins[edge] = roamValue;
     }
-    // Keep the cat inside whatever the new margins allow.
-    position = { x: clamp(position.x, minX(), maxX()), y: clamp(position.y, minY(), maxY()) };
+    // Keep the cat inside whatever the new margins allow (and snapped to floor when grounded).
+    position = {
+      x: clamp(position.x, minX(), maxX()),
+      y: groundMode && state !== 'dragged' ? roamMaxY() : clamp(position.y, minY(), maxY()),
+    };
+  }
+
+  function setGroundMode(enabled) {
+    const next = enabled === true;
+    if (groundMode === next) return;
+    groundMode = next;
+    fallVelocityY = 0;
+    if (groundMode && state !== 'dragged') {
+      position = {
+        x: clamp(position.x, roamMinX(), roamMaxX()),
+        y: roamMaxY(),
+      };
+      if (target) {
+        target = { x: clamp(target.x, roamMinX(), roamMaxX()), y: roamMaxY() };
+      }
+      tripRoute = [];
+      tripLeg = null;
+    }
   }
   // Which way round the pointer the cat committed to walking: -1, +1, or 0 for "not detouring".
   // Sticky on purpose - see detourAround.
@@ -701,6 +724,27 @@ export function createLifeEngine(config = {}) {
     // The roam box, so "on the border" means the border of the area the cat keeps itself
     // visible in - not the hard limit, which would park it half off the screen for hours.
     const [left, right, top, bottom] = [roamMinX(), roamMaxX(), roamMinY(), roamMaxY()];
+    if (groundMode) {
+      // Grounded on the desktop floor: walk left and right along the bottom surface,
+      // preferring spots away from the cursor horizontally so it stays out of the way.
+      const spanX = Math.max(1, right - left);
+      const padX = spanX * 0.06;
+      const lo = left + padX;
+      const hi = Math.max(lo, right - padX);
+      let x = rand(lo, hi);
+      if (cursor && Number.isFinite(cursor.x)) {
+        const leftSpace = cursor.x - lo;
+        const rightSpace = hi - cursor.x;
+        if (Math.abs(x - cursor.x) < cfg.cursorKeepOut) {
+          if (rightSpace >= leftSpace && rightSpace > 60) {
+            x = rand(Math.min(hi, cursor.x + cfg.cursorKeepOut * 0.7), hi);
+          } else if (leftSpace > 60) {
+            x = rand(lo, Math.max(lo, cursor.x - cfg.cursorKeepOut * 0.7));
+          }
+        }
+      }
+      return { x: clamp(x, left, right), y: bottom };
+    }
     const reference = cursor ?? position;
     // Distance from the reference point to each edge, in pixels, normalised by ONE scale for
     // both axes.
@@ -784,6 +828,12 @@ export function createLifeEngine(config = {}) {
   /** Pick a rest spot (pickEdgeRestTarget) and the way round the border to it; returns the first leg. */
   function startEdgeTrip(cursor) {
     const goal = pickEdgeRestTarget(cursor);
+    if (groundMode) {
+      const groundedGoal = { x: clamp(goal.x, roamMinX(), roamMaxX()), y: roamMaxY() };
+      tripRoute = [];
+      tripLeg = groundedGoal;
+      return groundedGoal;
+    }
     tripRoute = edgeRoute(position, goal, cursor);
     tripLeg = tripRoute.shift() ?? goal;
     return tripLeg;
@@ -1065,18 +1115,28 @@ export function createLifeEngine(config = {}) {
     // 'yarn': free physics - roll, slow down, bounce off the edges of the desktop.
     const decay = Math.exp(-deltaSeconds * cfg.toyFriction);
     toy.velocity = { x: toy.velocity.x * decay, y: toy.velocity.y * decay };
+    if (groundMode) {
+      // Gentle desktop gravity brings thrown yarn balls down to the floor where the cat walks.
+      toy.velocity.y += 1200 * deltaSeconds;
+    }
     let nx = toy.position.x + toy.velocity.x * deltaSeconds;
     let ny = toy.position.y + toy.velocity.y * deltaSeconds;
+    const floorY = groundMode ? roamMaxY() : hiY;
     if (nx < loX || nx > hiX) {
       nx = clamp(nx, loX, hiX);
       toy.velocity.x *= -cfg.toyBounceLoss;
     }
-    if (ny < loY || ny > hiY) {
-      ny = clamp(ny, loY, hiY);
+    if (ny < loY || ny > floorY) {
+      ny = clamp(ny, loY, floorY);
       toy.velocity.y *= -cfg.toyBounceLoss;
+      if (groundMode && ny >= floorY - 0.5 && Math.abs(toy.velocity.y) < 45) {
+        toy.velocity.y = 0;
+      }
     }
     toy.position = { x: nx, y: ny };
-    if (Math.hypot(toy.velocity.x, toy.velocity.y) < cfg.toyRestSpeed) toy.velocity = { x: 0, y: 0 };
+    if (Math.hypot(toy.velocity.x, toy.velocity.y) < cfg.toyRestSpeed && (!groundMode || ny >= floorY - 1)) {
+      toy.velocity = { x: 0, y: 0 };
+    }
   }
 
   /** The cat's half of the game: run the toy down, and swat it when in reach. */
@@ -1103,7 +1163,8 @@ export function createLifeEngine(config = {}) {
       petPosition: { ...position }, previousPetPosition,
     });
     let contact = interaction();
-    target = isFinitePoint(contact?.target) ? { ...contact.target } : { ...toy.position };
+    const rawTarget = isFinitePoint(contact?.target) ? { ...contact.target } : { ...toy.position };
+    target = groundMode ? { x: clamp(rawTarget.x, roamMinX(), roamMaxX()), y: roamMaxY() } : rawTarget;
     let gap = distance(position, target);
     const touching = () => toyInteraction ? contact?.touching === true : gap <= cfg.toyReach;
     if (!touching()) {
@@ -1217,7 +1278,9 @@ export function createLifeEngine(config = {}) {
    * detour exactly the way it walks anything else.
    */
   function detourAround(bearing, avoid) {
-    if (!avoid) {
+    // On a 1D desktop floor, steering vertically into the sky/floor traps the cat against
+    // the floor clamp and makes it spin in place. Floor avoidance instead retargets horizontally.
+    if (!avoid || groundMode) {
       detourSide = 0;
       return bearing;
     }
@@ -1268,26 +1331,43 @@ export function createLifeEngine(config = {}) {
    * directly instead of differentiating position, which removes the noise path entirely.
    */
   function moveToward(dest, deltaSeconds, requestedSpeed = cfg.speed, avoid = null, taperArrival = true) {
-    const safeDestination = safePoint(dest, protectedRegions, {
+    const rawDest = groundMode
+      ? { x: clamp(dest.x, minX(), maxX()), y: roamMaxY() }
+      : dest;
+    const safeDestination = safePoint(rawDest, protectedRegions, {
       left: minX(), right: maxX(), top: minY(), bottom: maxY(),
     });
     if (!safeDestination) return true;
-    dest = safeDestination;
-    const waypoint = inputWaypoint(position, dest, protectedRegions, {
+    dest = groundMode
+      ? { x: clamp(safeDestination.x, minX(), maxX()), y: roamMaxY() }
+      : safeDestination;
+    const rawWaypoint = inputWaypoint(position, dest, protectedRegions, {
       left: minX(), right: maxX(), top: minY(), bottom: maxY(),
     });
-    if (!waypoint) return true; // wait on this side rather than cross an input field
+    if (!rawWaypoint) return true; // wait on this side rather than cross an input field
+    const waypoint = groundMode
+      ? { x: clamp(rawWaypoint.x, minX(), maxX()), y: roamMaxY() }
+      : rawWaypoint;
     // Bounded by what the body can actually steer at - see maxTurnRadius.
     const speed = Math.min(requestedSpeed, cfg.maxTurnRate * cfg.maxTurnRadius);
-    const d = distance(position, dest);
+    const d = groundMode ? Math.abs(dest.x - position.x) : distance(position, dest);
     if (d <= cfg.arriveThreshold && (isProtected(position, protectedRegions) || !pathProtected(position, dest, protectedRegions))) {
       if (taperArrival) position = { ...dest };
       return true; // arrived
     }
 
     turnTarget = null; // walking sets its own heading; a pending stand-still turn is moot
-    const bearing = detourAround(Math.atan2(waypoint.y - position.y, waypoint.x - position.x), avoid);
-    const error = shortestAngle(bearing - heading);
+    const rawBearing = groundMode
+      ? (waypoint.x >= position.x ? 0 : Math.PI)
+      : Math.atan2(waypoint.y - position.y, waypoint.x - position.x);
+    const bearing = detourAround(rawBearing, avoid);
+    let error = shortestAngle(bearing - heading);
+    // On a grounded floor, prefer swinging a near-180 left <-> right reversal through the
+    // front (+PI/2) so the cat turns its face toward the viewer instead of oscillating or
+    // stepping upward off the floor plane.
+    if (groundMode && Math.abs(Math.abs(error) - Math.PI) < 0.35) {
+      error = Math.cos(heading) >= 0 ? Math.abs(error) : -Math.abs(error);
+    }
     // Arrival taper first, because the speed it produces is what the turn rate is derived from.
     const brakeDistance = Math.min(cfg.slowingRadius, speed * cfg.brakeSeconds);
     // The small realistic cat already rests between wander trips. Let it finish each trip at
@@ -1310,20 +1390,34 @@ export function createLifeEngine(config = {}) {
     // destination is directly behind it.
     const alignment = Math.max(0, Math.cos(shortestAngle(bearing - heading)));
     const pace = (cfg.minTurnSpeedFactor + (1 - cfg.minTurnSpeedFactor) * alignment) * arrival;
-    const step = Math.min(d, distance(position, waypoint), speed * pace * deltaSeconds);
+    const wpDist = groundMode ? Math.abs(waypoint.x - position.x) : distance(position, waypoint);
+    const step = Math.min(d, wpDist, speed * pace * deltaSeconds);
     // Clamped, like every other position-setting path. Travelling along a heading rather than
     // straight at a (already clamped) destination means the arc of a turn can now swing wide of
     // the target, and without this that arc could carry the cat off the edge of the desktop.
-    const next = {
-      x: clamp(position.x + Math.cos(heading) * step, minX(), maxX()),
-      y: clamp(position.y + Math.sin(heading) * step, minY(), maxY()),
-    };
+    // When grounded on the desktop floor, lock y to roamMaxY() and only translate horizontally
+    // once heading faces the destination side so turning arcs never walk backwards away from
+    // the target and trigger renderer heading flip-flops / spinning in place!
+    const desiredSignX = Math.sign(waypoint.x - position.x);
+    const cosH = Math.cos(heading);
+    const groundedStepX = desiredSignX !== 0 && cosH * desiredSignX > 0.08
+      ? Math.sign(cosH) * Math.min(Math.abs(waypoint.x - position.x), Math.abs(cosH) * step)
+      : 0;
+    const next = groundMode
+      ? {
+          x: clamp(position.x + groundedStepX, minX(), maxX()),
+          y: roamMaxY(),
+        }
+      : {
+          x: clamp(position.x + cosH * step, minX(), maxX()),
+          y: clamp(position.y + Math.sin(heading) * step, minY(), maxY()),
+        };
     // Turning arcs and large frame steps must obey the same keep-out as the planned route.
     if (isProtected(position, protectedRegions) || !pathProtected(position, next, protectedRegions)) position = next;
-    facing = Math.cos(heading) >= 0 ? 1 : -1;
+    facing = cosH >= 0 ? 1 : -1;
     // the step above can itself cover the remaining distance (large speed or delta),
     // so check again rather than always waiting one more tick to notice arrival
-    return distance(position, dest) <= cfg.arriveThreshold;
+    return (groundMode ? Math.abs(dest.x - position.x) : distance(position, dest)) <= cfg.arriveThreshold;
   }
 
   /**
@@ -1343,7 +1437,7 @@ export function createLifeEngine(config = {}) {
     bounds = next;
     position = {
       x: clamp(position.x, minX(), maxX()),
-      y: clamp(position.y, minY(), maxY()),
+      y: groundMode && state !== 'dragged' ? roamMaxY() : clamp(position.y, minY(), maxY()),
     };
     if (toy?.kind === 'feather') {
       toy.hand = { x: clamp(toy.hand.x, 0, bounds.width), y: clamp(toy.hand.y, 0, bounds.height) };
@@ -1393,6 +1487,7 @@ export function createLifeEngine(config = {}) {
     state = 'idle';
     idleUntil = now + idleWindow();
     dragStuckSinceMs = null;
+    fallVelocityY = 0;
   }
 
   /**
@@ -1421,7 +1516,7 @@ export function createLifeEngine(config = {}) {
     aiIntent = {
       target: {
         x: clamp(targetPoint.x, minX(), maxX()),
-        y: clamp(targetPoint.y, minY(), maxY()),
+        y: groundMode ? roamMaxY() : clamp(targetPoint.y, minY(), maxY()),
       },
       until: now + holdFor,
       speed: cfg.speed * (Number.isFinite(speedMultiplier) && speedMultiplier > 0 ? speedMultiplier : 1),
@@ -1563,7 +1658,10 @@ export function createLifeEngine(config = {}) {
    * menu click is an explicit override, not something that should be silently dropped.
    */
   function resetPosition() {
-    position = { x: bounds.width / 2, y: bounds.height / 2 };
+    position = groundMode
+      ? { x: clamp(bounds.width * 0.72, roamMinX(), roamMaxX()), y: roamMaxY() }
+      : { x: bounds.width / 2, y: bounds.height / 2 };
+    fallVelocityY = 0;
     state = 'idle';
     idleUntil = null;
     target = null;
@@ -1695,6 +1793,7 @@ export function createLifeEngine(config = {}) {
 
     avoidingInput = state !== 'dragged' && isProtected(position, protectedRegions);
     if (state === 'dragged') {
+      fallVelocityY = 0;
       // Safety net for a lost mouseup: a real drag calls updateDrag() every frame (the
       // host polls the cursor at 60Hz - see main.ts). If that stream goes quiet for too
       // long while we're still nominally "dragged", the release event almost certainly
@@ -1714,6 +1813,31 @@ export function createLifeEngine(config = {}) {
         }
       }
       return snapshot();
+    }
+
+    // Grounded desktop gravity: when dropped above the desktop floor, fall smoothly and land!
+    if (groundMode) {
+      const floorY = roamMaxY();
+      if (position.y < floorY - 2.0) {
+        fallVelocityY = Math.min(1400, fallVelocityY + 1800 * deltaSeconds);
+        const nextY = Math.min(floorY, position.y + fallVelocityY * deltaSeconds);
+        position = { x: clamp(position.x, roamMinX(), roamMaxX()), y: nextY };
+        if (nextY >= floorY - 0.5) {
+          position = { x: position.x, y: floorY };
+          fallVelocityY = 0;
+          state = 'idle';
+          target = null;
+          idleUntil = Math.max(idleUntil ?? 0, now + 900);
+        } else {
+          state = 'idle';
+          target = null;
+        }
+        return snapshot();
+      }
+      if (position.y > floorY + 0.5) {
+        position = { x: position.x, y: floorY };
+      }
+      fallVelocityY = 0;
     }
 
     // Input takes priority over sleep, affection, performances and toys. A drag is an
@@ -2004,6 +2128,9 @@ export function createLifeEngine(config = {}) {
       },
       /** The traits in force, so a reader can tell a sleepy cat from a sleepy hour. */
       personality: { ...personality },
+      /** Whether the cat is currently resting on the desktop floor (and altitude above it in px). */
+      grounded: !groundMode || Math.abs(position.y - roamMaxY()) <= 1.5,
+      groundAltitude: groundMode ? Math.max(0, roamMaxY() - position.y) : 0,
     };
   }
 
@@ -2015,6 +2142,7 @@ export function createLifeEngine(config = {}) {
     get personality() { return { ...personality }; },
     get vitals() { return { energy, sleepiness, asleep: state === 'sleep' }; },
     setBounds,
+    setGroundMode,
     beginDrag,
     updateDrag,
     endDrag,

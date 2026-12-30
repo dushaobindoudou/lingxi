@@ -30,7 +30,7 @@ MCP 服务器；仅支持在本地电脑使用）：
 | 环境变量 | （留空） | 桥 token 由 MCP 服务器自己从 `~/Library/Application Support/com.dushaobin.lingxi-desktop/bridge-token` 读取，无需配置 |
 
 保存后，在「新工作任务」对话框里输入 `/` 或 `@` 搜索 lingxi，或直接描述需求让系统匹配；
-模型即可通过 MCP 工具调用猫（`lingxi_capabilities` / 表情 / 动作 / 提醒等，13 个工具）。
+模型即可通过 MCP 工具调用猫（`lingxi_capabilities` / 表情 / 动作 / 提醒等，18 个工具）。
 
 **它给接入带来什么**：此前豆包侧只有 skill（SKILL.md 教模型怎么调 CLI），是"模型主动那一半"。
 自定义插件给了**确定性的工具调用面**——模型从豆包工作里直接拿到带 schema 的 MCP 工具，

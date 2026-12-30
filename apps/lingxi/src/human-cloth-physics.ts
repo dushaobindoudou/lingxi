@@ -12,6 +12,7 @@
 //   - Dynamic root-space leg/torso/arm capsule collision preventing thigh/arm clipping during motion.
 //   - Pure TypeScript, zero WASM fetch dependency, synchronous from frame 0, safe in Node unit tests.
 import * as THREE from 'three';
+import { ImplicitRodStrand } from './human-biomechanics.ts';
 
 export interface ClothBones {
   hips?: THREE.Object3D;
@@ -96,6 +97,7 @@ interface RibbonStrip {
   vel: THREE.Vector3[];
   guide: THREE.Vector3[];
   target: THREE.Vector3[];
+  rodSolver: ImplicitRodStrand;
 }
 
 interface ChainProfile {
@@ -486,15 +488,15 @@ export class HumanClothPhysics {
     const med = (arr: number[], fallback: number, lo: number, hi: number) => {
       if (arr.length < 12) return fallback;
       arr.sort((a, b) => a - b);
-      // 45th percentile excludes stray skirt/flare vertices attached to leg bones
-      return clamp(arr[Math.floor(arr.length * 0.45)], lo, hi);
+      // 62nd percentile hugs the true outer skin contour so thighs/calves don't poke through skirts
+      return clamp(arr[Math.floor(arr.length * 0.62)], lo, hi);
     };
-    out.thigh = med(samples.thigh, 0.062, 0.048, 0.070);
-    out.calf = med(samples.calf, 0.044, 0.032, 0.052);
-    out.foot = clamp(out.calf * 0.72, 0.024, 0.038);
-    out.hips = med(samples.hips, 0.102, 0.088, 0.114);
-    out.torso = clamp(out.hips * 0.88, 0.080, 0.102);
-    out.arm = med(samples.arm, 0.044, 0.034, 0.052);
+    out.thigh = med(samples.thigh, 0.068, 0.056, 0.080);
+    out.calf = med(samples.calf, 0.048, 0.036, 0.058);
+    out.foot = clamp(out.calf * 0.74, 0.026, 0.042);
+    out.hips = med(samples.hips, 0.106, 0.092, 0.118);
+    out.torso = clamp(out.hips * 0.90, 0.084, 0.106);
+    out.arm = med(samples.arm, 0.046, 0.036, 0.054);
     return out;
   }
 
@@ -610,6 +612,7 @@ export class HumanClothPhysics {
         vel: pos.map(() => new THREE.Vector3()),
         guide: pos.map((p) => p.clone()),
         target: pos.map((p) => p.clone()),
+        rodSolver: new ImplicitRodStrand(bones.length),
       });
     }
   }
@@ -830,24 +833,26 @@ export class HumanClothPhysics {
       sn.bone.getWorldPosition(_vA).applyMatrix4(_mRootInv);
       if (sn.row > 0) {
         const hFrac = sn.row / Math.max(1, rows - 1);
-        const h2 = hFrac * hFrac;
+        // Cubic waist attenuation keeps row 1 (upper hip yoke) 100% locked to Keqing's waist
+        // with zero sideways shear/dislocation under wind while letting the lower hem flow freely!
+        const h2 = hFrac * hFrac * Math.pow(hFrac, 0.7);
         const along = sn.radialX * wind.dirX + sn.radialZ * wind.dirZ;
         const leeward = clamp(0.5 + 0.5 * along, 0, 1);
         const waveT = input.time - 0.18 * (along + 1);
         const ripple = Math.sin(6.2 * waveT + sn.col * ((4 * Math.PI) / cols));
         const f = wind.strength * (1 + 0.22 * ripple) * h2;
         const flareScale = smoothstep(0.32, 0.95, wind.strength);
-        let dx = (wind.dirX * 0.062 + sn.radialX * 0.026 * leeward * flareScale) * f;
-        let dz = (wind.dirZ * 0.062 + sn.radialZ * 0.026 * leeward * flareScale) * f;
+        let dx = (wind.dirX * 0.046 + sn.radialX * 0.022 * leeward * flareScale) * f;
+        let dz = (wind.dirZ * 0.046 + sn.radialZ * 0.022 * leeward * flareScale) * f;
 
         // Motion airflow + spin flare
-        dz -= input.forwardAirflow * 0.085 * h2;
-        const spinFlare = Math.abs(input.spinBoost + input.turnVelocity * 0.28) * 0.016 * h2;
+        dz -= input.forwardAirflow * 0.075 * h2;
+        const spinFlare = Math.abs(input.spinBoost + input.turnVelocity * 0.28) * 0.014 * h2;
         dx += sn.radialX * spinFlare;
         dz += sn.radialZ * spinFlare;
 
         // Only lift skirt hem when wind is genuinely strong (>0.48) or spinning fast — ZERO floating at rest!
-        const dy = Math.max(0, wind.strength - 0.48) * (0.028 * leeward + 0.008 * Math.max(0, ripple)) * h2;
+        const dy = Math.max(0, wind.strength - 0.48) * (0.026 * leeward + 0.008 * Math.max(0, ripple)) * h2;
         _vA.x += dx;
         _vA.y += dy;
         _vA.z += dz;
@@ -884,9 +889,12 @@ export class HumanClothPhysics {
     const hipCap = this.bones.hips ? this.bodyCapsules[this.legCapsules.length] : undefined;
     const thighs = this.legCapsules.filter(c=>c.thigh);
     const contact = (p: THREE.Vector3, i: number) => {
-      if (hipCap) projectCapsule(p, hipCap, 0.002);
+      const row = this.skirtNodes[i].row;
+      // Row 1 is the authored hip yoke right below the waist seam: keep it centered on waist (no lateral hipCap kick)
+      if (hipCap && row >= 2) projectCapsule(p, hipCap, 0.004);
       for (const c of thighs) this.clearThigh(p, this.skirtNodes[i], c);
-      for (const c of this.legCapsules) projectCapsule(p, c, 0.004);
+      const legPad = row >= 2 ? 0.010 : 0.003;
+      for (const c of this.legCapsules) projectCapsule(p, c, legPad);
       p.y = Math.max(p.y, 0.02);
     };
     while (this.skirtClock + 1e-10 >= h) {
@@ -905,10 +913,14 @@ export class HumanClothPhysics {
         const vz = clamp((p.z - prev.z) * damp, -0.8, 0.8);
         prev.copy(p);
         const t = this.skirtTarget[i];
-        const hem = this.skirtNodes[i].row / (rows - 1);
-        const guideK = (pull?.zone === 'skirt' ? 148 : 54) * THREE.MathUtils.lerp(1.2, .72, hem);
+        const row = this.skirtNodes[i].row;
+        const hem = row / (rows - 1);
+        const baseK = pull?.zone === 'skirt' ? 148 : 54;
+        // Firm waist/yoke spring on row 1 prevents any Keqing waist shear/offset
+        const guideK = row === 1 ? baseK * 3.6 : baseK * THREE.MathUtils.lerp(1.35, 0.72, hem);
+        const grav = row === 1 ? 0.25 : 1.65 + 1.45 * hem;
         p.x += vx + (t.x - p.x) * guideK * h * h;
-        p.y += vy + ((t.y - p.y) * guideK - 1.65 - 1.45 * hem) * h * h;
+        p.y += vy + ((t.y - p.y) * guideK - grav) * h * h;
         p.z += vz + (t.z - p.z) * guideK * h * h;
       }
 
@@ -1070,6 +1082,14 @@ export class HumanClothPhysics {
           strip.vel[i].subVectors(p, old).divideScalar(h);
           if (strip.vel[i].length() > 2.4) strip.vel[i].setLength(2.4);
         }
+
+        // O(m) pentadiagonal LDL^T implicit elastic beam smoothing + inextensible projection
+        // (ported from human-in-motion.ai `Eo` solver for unconditionally stable silky ribbon waves)
+        strip.rodSolver.solveBendingAndLengths(strip.pos, strip.target, strip.lengths, h, 0.00127);
+        for (let i = 1; i < m; i++) {
+          for (const c of this.bodyCapsules) projectCapsule(strip.pos[i], c, 0.002);
+          if (strip.pos[i].y < 0.025) strip.pos[i].y = 0.025;
+        }
       }
 
       // Write solved world segment orientations back to ribbon bones
@@ -1224,32 +1244,66 @@ export class HumanClothPhysics {
       _vB.normalize();
       _vC.normalize();
 
-      // Proactive thigh-lift clearance for front skirt/coat flaps (ZERO static flare at rest!)
-      let thighAdvanceBlend = 0;
+      // Proactive thigh-lift & full-circumference clearance for front, side & back kimono/skirt panels
+      // (Fixes Raiden Shogun +HemF/+SkirtS/+HemB/+SleeveB thigh & hip clipping during walk/run!)
+      const isLeft = (ch.bindTipRoot.x >= 0) === (input.armLeftSign > 0);
+      const ipsi = isLeft ? input.thighLPitch : input.thighRPitch;
+      const contra = isLeft ? input.thighRPitch : input.thighLPitch;
+      const maxFwdLift = Math.max(0, -ipsi - 0.04, (-contra - 0.14) * 0.55);
+      const maxBackKick = Math.max(0, ipsi - 0.04, (contra - 0.12) * 0.55);
+      const activeMotion = Math.max(legMotion, input.squat);
+
+      let collideBlend = 0;
       if (ch.isFrontSkirtFlap) {
-        const isLeft = (ch.bindTipRoot.x >= 0) === (input.armLeftSign > 0);
-        const ipsi = isLeft ? input.thighLPitch : input.thighRPitch;
-        const fwdLift = Math.max(0, -ipsi - 0.10);
-        thighAdvanceBlend = Math.max(smoothstep(0.0, 0.38, fwdLift), smoothstep(0.05, 0.35, input.squat));
-        const active = Math.max(legMotion, input.squat);
-        if (thighAdvanceBlend > 0.005 && active > 0.02) {
-          const liftAngle = Math.min(0.95, fwdLift * 1.1 + input.squat * 0.65) * thighAdvanceBlend * active;
+        collideBlend = Math.max(
+          smoothstep(0.0, 0.30, maxFwdLift),
+          smoothstep(0.04, 0.30, input.squat),
+          activeMotion * 0.55,
+        );
+        if (collideBlend > 0.01 && activeMotion > 0.02) {
+          const liftAngle = Math.min(1.08, maxFwdLift * 1.45 + input.squat * 0.72 + activeMotion * 0.12) * collideBlend;
           _qLift.setFromAxisAngle(WORLD_X, -liftAngle);
           _vD.copy(_vB).applyQuaternion(_qLift).normalize();
-          _vC.lerp(_vD, 0.86 * thighAdvanceBlend).normalize();
+          _vC.lerp(_vD, 0.90 * collideBlend).normalize();
         }
+      } else if (p.group === 5 || p.group === 6) {
+        // Side skirts (+SkirtS) and back kimono trains (+HemB/+SkirtB) actively clear back-kicking legs
+        collideBlend = Math.max(
+          smoothstep(0.0, 0.28, maxBackKick),
+          smoothstep(0.04, 0.32, maxFwdLift) * 0.65,
+          activeMotion * 0.65,
+        );
+        if (p.group === 6 && maxBackKick > 0.03 && activeMotion > 0.02) {
+          // Gently push rear kimono hem backward (+X rotation tilts hanging panel away from back-kicking calf)
+          const backPush = Math.min(0.68, maxBackKick * 0.95 + activeMotion * 0.10) * collideBlend;
+          _qLift.setFromAxisAngle(WORLD_X, backPush);
+          _vD.copy(_vB).applyQuaternion(_qLift).normalize();
+          _vC.lerp(_vD, 0.72 * collideBlend).normalize();
+        }
+      } else if (p.group === 7 || p.group === 8 || p.group === 1) {
+        // Hanging kimono sleeves (+SleeveB/+SleeveS) and long hair braids (+HairB) clear hips/torso/arms
+        collideBlend = Math.max(0.45, activeMotion * 0.88);
       }
 
-      // Rest-side capsule separation (skirt/coat vs legs; hanging sleeves & long hair vs torso/hips/arms)
-      if (!ch.isBowknot && (p.group === 5 || p.group === 6 || p.group === 8 || p.group === 1)) {
-        const capLimit = p.group === 5 || p.group === 6 ? legCapCount : this.bodyCapsules.length;
-        const pad = ch.isFrontSkirtFlap ? 0.010 * thighAdvanceBlend : 0.001;
-        const fracs = ch.isFrontSkirtFlap && thighAdvanceBlend > 0.12 ? [0.55, 0.95, 1.15] : [0.7, 1.0];
-        for (let pass = 0; pass < 2; pass++) {
+      // Rest-side capsule separation (skirt/coat vs legs+hips; hanging sleeves & long hair vs full body)
+      if (!ch.isBowknot && (p.group === 5 || p.group === 6 || p.group === 7 || p.group === 8 || p.group === 1)) {
+        // Include hips capsule (legCapCount + 1) for skirts so kimono hems never clip pelvis/upper thigh
+        const capLimit = (p.group === 5 || p.group === 6)
+          ? Math.min(this.bodyCapsules.length, legCapCount + 1)
+          : this.bodyCapsules.length;
+        const pad = ch.isFrontSkirtFlap
+          ? 0.018 * collideBlend + 0.004
+          : (p.group === 5 || p.group === 6)
+            ? 0.016 * collideBlend + 0.003
+            : 0.012 * collideBlend + 0.002;
+        const fracs = (p.group === 5 || p.group === 6) && collideBlend > 0.10
+          ? [0.45, 0.80, 1.12]
+          : [0.65, 1.0];
+        for (let pass = 0; pass < 3; pass++) {
           let changed = false;
           for (const frac of fracs) {
             _vSample.copy(_vBoneRoot).addScaledVector(_vC, ch.tipLen * frac);
-            if (this.separatePointRestSide(_vSample, ch.bindTipRoot, capLimit, pad, thighAdvanceBlend)) {
+            if (this.separatePointRestSide(_vSample, ch.bindTipRoot, capLimit, pad, collideBlend)) {
               const deflected = _vSample.sub(_vBoneRoot);
               if (deflected.lengthSq() > 1e-7) {
                 _vC.copy(deflected.normalize());
@@ -1261,14 +1315,14 @@ export class HumanClothPhysics {
         }
       }
 
-      // Clamp to per-group cone cap (attenuated across multi-link chains so cumulative bend stays natural)
-      // while preserving full root deflection when a front skirt flap clears an advancing thigh.
-      const chainConeCap =
+      // Clamp to per-group cone cap while granting extra deflection headroom when clearing moving legs
+      const baseCone =
         (p.group === 5 || p.group === 6) && !ch.isFrontSkirtFlap
-          ? Math.min(p.maxCone, 0.52 / Math.pow(Math.max(1, ch.maxDepth), 0.65))
-          : ch.isFrontSkirtFlap && thighAdvanceBlend < 0.05
-            ? Math.min(p.maxCone, 0.42)
+          ? Math.min(p.maxCone, 0.60 / Math.pow(Math.max(1, ch.maxDepth), 0.45))
+          : ch.isFrontSkirtFlap && collideBlend < 0.05
+            ? Math.min(p.maxCone, 0.45)
             : p.maxCone;
+      const chainConeCap = Math.min(1.15, Math.max(baseCone, collideBlend * (ch.isFrontSkirtFlap ? 1.05 : 0.72)));
       _qDelta.setFromUnitVectors(_vB, _vC);
       const ang = 2 * Math.acos(clamp(Math.abs(_qDelta.w), 0, 1));
       if (ang > chainConeCap) _qDelta.slerp(_qId, 1 - chainConeCap / ang);

@@ -4,6 +4,15 @@
 
 这个文件从立起来的这一天开始记。更早的变化在 git 历史里，不在这里补写。
 
+## [2.2.0] - 2026-12-30
+
+- 本机 Agent 工具适配补全：新增 Hermes Agent 原生插件（18 工具 + 生命周期 hooks）、DSH 本地 18 工具 profile 插件和 Antigravity 安装器；Codex / Cursor / WorkBuddy / 豆包安装器补全技能清单并修复多行 TOML notify、托管技能目录替换问题。`lingxi connect` 覆盖 8 个宿主。
+- 首次启动 bootstrap 内置 Hermes / DSH 插件文件与各宿主技能，自动完成安装、配置与 CLI 包装；已有配置修改前自动备份。
+- 健康能力可被 Agent 真正驱动：新增 `POST /wellness/nudge`，CLI `lingxi wellness --nudge` 与 MCP / 宿主插件 `lingxi_wellness` 可直接触发气泡、表情、动作、系统通知和 25 分钟冷却；`lingxi-health` 技能新增模式零，`lingxi_configure` 支持 `humanLines` 与 `healthPlan`。
+- 新增独立舞蹈模块与 `lingxi-lines` 角色台词库，台词支持个性化配置；互动页特效改为文字配图并补齐全屏、角色切换 loading 与高光特效。
+- 打包内置经 SHA256 校验的 `kitten-v2` 奶猫模型包到应用 `Contents/Resources`，新装即可稳定加载 3D 伙伴，离线可用；用户目录中的损坏/不兼容旧包会自动回退到内置包。
+- 发布脚本与构建流程增加模型资源准备与完整性校验，清理实验页面和临时素材。
+
 ## [2.1.0] - 2026-12-30
 
 - 新增健康计划和可选的健康助手。支持五个日常休息时段，保留用户自定义提醒。

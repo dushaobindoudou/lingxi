@@ -187,6 +187,8 @@ $(codesign --verify --deep --strict --verbose=4 "$app" 2>&1)"
   entitlements="$(codesign -d --entitlements - "$app" 2>/dev/null || true)"
   case "$details" in *"flags="*runtime*) ;; *) die "$where: not signed with the hardened runtime" ;; esac
   case "$entitlements" in *com.apple.security.cs.allow-jit*) ;; *) die "$where: entitlements.plist was not applied - the webview will not start" ;; esac
+  [ -f "$app/Contents/Resources/kitten-v2/index.html" ] || die "$where: bundled kitten-v2 model pack is missing"
+  [ -f "$app/Contents/Resources/kitten-v2/catb/assets/cat.json" ] || die "$where: bundled kitten-v2 model weights are missing"
   if [ "$ARCH_MODE" = universal ]; then
     local archs; archs="$(lipo -archs "$bin")"
     case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) die "$where: expected a universal binary, got: $archs" ;; esac

@@ -10,9 +10,11 @@ Cordis 工具以及桌面应用的安装与升级引导。
 
 ## 身份与调用入口
 
-- 动态插件注册与 MCP 相同的 13 个工具：`lingxi_capabilities`、`lingxi_state`、`lingxi_say`、
-  `lingxi_express`、`lingxi_perform`、`lingxi_play`、`lingxi_remember`、`lingxi_recall`、
-  `lingxi_remind`、`lingxi_look`、`lingxi_register`、`lingxi_task`、`lingxi_reload_assets`。
+- 本地 profile 插件包（`dsh-lingxi` 0.4.0）与动态 Cordis 插件均注册与 MCP 相同的 18 个工具：`lingxi_capabilities`、`lingxi_state`、`lingxi_say`、
+  `lingxi_act`、`lingxi_express`、`lingxi_perform`、`lingxi_play`、`lingxi_remember`、`lingxi_recall`、
+  `lingxi_remind`、`lingxi_reminders`、`lingxi_cancel_reminder`、`lingxi_wellness`（含 `nudge` 驱动内置健康关怀）、
+  `lingxi_look`、`lingxi_configure`（含 `healthPlan` / `humanLines`）、`lingxi_register`、`lingxi_task`、`lingxi_reload_assets`。
+  本仓库的 `integrations/hosts/dsh/plugin` 已以 `link:` 接入本机所有 DSH profile（安装细节见仓库 README）。
   旧名 `lingxi_react` 已改为 `lingxi_express`。工具未出现时，先确认 Cordis 包已经加载并激活，
   不把“没有工具”判断成“没有安装桌面应用”。
 - 插件固定以 `dsh` 身份调用。CLI 备用入口每条命令带 `LINGXI_AGENT=dsh`。

@@ -39,12 +39,23 @@ install_into() {
 }
 
 echo "Installing 灵犀 skills ($MODE):"
+mkdir -p "$HOME/.agents/skills"
+install_into "$HOME/.agents/skills"  "Global (~/.agents/skills)"
 install_into "$HOME/.claude/skills"  "Claude Code (user)" claude
 install_into "$HOME/.codex/skills"   "Codex (user)" codex
 # WorkBuddy reads the same `<dir>/<skill-name>/SKILL.md` layout. Its MCP half is a separate step
 # (the host gates it behind a config-hash approval) - see integrations/hosts/workbuddy/install.sh.
 install_into "$HOME/.workbuddy/skills" "WorkBuddy (user)" workbuddy
 install_into "$HOME/.cursor/skills" "Cursor (user)" cursor
+if [ -d "$HOME/.gemini" ]; then
+  install_into "$HOME/.gemini/skills" "Antigravity / Gemini (user)"
+  if [ -d "$REPO/integrations/hosts/agy/plugin/skills/lingxi-agy" ]; then
+    rm -rf "$HOME/.gemini/skills/lingxi-agy"
+    if [ "$MODE" = "copy" ]; then cp -R "$REPO/integrations/hosts/agy/plugin/skills/lingxi-agy" "$HOME/.gemini/skills/lingxi-agy"
+    else ln -s "$REPO/integrations/hosts/agy/plugin/skills/lingxi-agy" "$HOME/.gemini/skills/lingxi-agy"; fi
+    echo "  ✓ Antigravity / Gemini (user): lingxi-agy"
+  fi
+fi
 [ "$PROJECT" = 1 ] && install_into "$REPO/.claude/skills" "this repo"
 
 # The CLI has to be on PATH for the skills to be usable as written.

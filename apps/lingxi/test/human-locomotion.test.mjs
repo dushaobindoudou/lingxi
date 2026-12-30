@@ -172,3 +172,34 @@ test('a quick restart cancels the previous braking pulse and does not glide',()=
   assert.notEqual(r.last.gait,'stopping');
   assert.ok(r.last.moveBlend>.5);
 });
+
+test('vertical walking stays yaw-stable without 180-degree flipping and keeps composed rhythm', () => {
+  const engine = new HumanLocomotionEngine();
+  const walkSpeed = HumanLocomotionEngine.walkPaceForHeight(360);
+  // Walk straight up with tiny +-0.5px horizontal noise
+  let x = 400;
+  let y = 600;
+  let prevYaw = null;
+  let maxYawJump = 0;
+  let maxSway = 0;
+  for (let i = 0; i < 90; i++) {
+    x += (i % 2 === 0 ? 0.4 : -0.4);
+    y -= walkSpeed * (1 / 60);
+    const pose = engine.step({
+      dt: 1 / 60,
+      position: { x, y },
+      engineState: 'wander',
+      facing: 1,
+      characterHeightPx: 360,
+      cursor: null,
+    });
+    if (i > 25 && prevYaw !== null) {
+      const diff = Math.abs(Math.atan2(Math.sin(pose.bodyYaw - prevYaw), Math.cos(pose.bodyYaw - prevYaw)));
+      maxYawJump = Math.max(maxYawJump, diff);
+      maxSway = Math.max(maxSway, Math.abs(pose.hipsSwayX));
+    }
+    prevYaw = pose.bodyYaw;
+  }
+  assert.ok(maxYawJump < 0.12, `vertical walk yaw snapped too sharply: ${maxYawJump}`);
+  assert.ok(maxSway < 0.022, `vertical walk hip sway should stay composed, got ${maxSway}`);
+});

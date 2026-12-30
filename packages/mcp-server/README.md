@@ -35,7 +35,7 @@ env = { LINGXI_AGENT = "codex" }
 记录信任，`env` 里多一个键就会让已授权的 server 失效，所以那里不要写 `env`，身份写进
 `~/.lingxi/agent.json`（`{"id":"workbuddy","name":"WorkBuddy"}`）。
 
-13 个工具：报告任务（`lingxi_task`，含 `mood`）、看能力和状态、说话、表情/动作、全屏特效、放玩具、
+18 个工具：报告任务（`lingxi_task`，含 `mood`）、看能力和状态、说话、表情/动作、全屏特效、放玩具、
 记住一件事、读回记忆、设提醒、换视角主题、重载自定义资源、注册身份。
 
 `lingxi_task` 的可选 `session` 可以填写当前宿主的真实会话／线程 id，让主动报告与生命周期

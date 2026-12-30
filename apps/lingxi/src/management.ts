@@ -55,7 +55,8 @@ import {
   type HosieryPreset,
 } from './data/hosiery-presets.ts';
 import { HumanPreview } from './human-preview.ts';
-import { HUMAN_ACTIONS, HUMAN_EXPRESSIONS } from './human-rig-animator.ts';
+import { HUMAN_ACTIONS } from './human-rig-animator.ts';
+import { HUMAN_ULTIMATES } from './fx/human-ultimate-fx.ts';
 import {
   ABSTRACT_ACTIONS,
   resolveCompanionAction,
@@ -64,6 +65,8 @@ import {
 import './studio.css';
 import type { LookTarget } from './human-contact.ts';
 import { setSheet, setupStudio, notify } from './ui/studio.ts';
+import { sceneKey } from './ui/studio-scene.ts';
+import { fxMusic } from './fx/fx-music.ts';
 import { setupCatPreview, type CatPreviewController } from './ui/cat-preview.ts';
 import healthPlan from '../../../integrations/skills/lingxi-health/assets/plan.json';
 import homeCatUrl from '../../site/public/cats/lingxi.webp';
@@ -84,8 +87,10 @@ let activeKittenCoatGroup = '全部';
 let kittenAvailability = 'missing-pack';
 let hasModelE = true;
 let companionForm: CompanionForm = 'cat';
+let humanReloadPending = false;
 let companionName = '灵犀';
 let humanNames: Record<string, string> = {};
+let humanLines: Record<string, string[]> = {};
 let activeHumanModel: HumanModelId = DEFAULT_HUMAN_MODEL;
 let activeHumanConfigCategory: HumanConfigCategory = 'wardrobe';
 let activeHumanLooks: Record<string, Record<string, string>> = loadHumanLooks();
@@ -113,6 +118,12 @@ function saveHumanLooks(): void {
 
 function currentHuman(): HumanModelSpec {
   return findHumanModel(activeHumanModel);
+}
+
+/** 当前角色生效的台词：优先用 Agent/用户写入的 humanLines 设置，否则回落到 skill 里的默认文案。 */
+function currentHumanLines(human: HumanModelSpec = currentHuman()): readonly string[] {
+  const custom = humanLines[human.id];
+  return Array.isArray(custom) && custom.length > 0 ? custom : human.lines;
 }
 
 function resolvedPreset(human: HumanModelSpec): HosieryPreset {
@@ -208,7 +219,9 @@ const THEME_VARIABLES = [
 ];
 
 function setCompanionForm(value: string | null | undefined): void {
-  companionForm = import.meta.env.LINGXI_PRIVATE_MODELS && value === 'human' ? 'human' : 'cat';
+  const next: CompanionForm = import.meta.env.LINGXI_PRIVATE_MODELS && value === 'human' ? 'human' : 'cat';
+  if (companionForm !== 'human' && next === 'human') humanReloadPending = true;
+  companionForm = next;
 }
 
 function setHumanModel(value: string | null | undefined): void {
@@ -257,6 +270,7 @@ interface Status {
   form?: string;
   humanModel?: string;
   humanNames?: Record<string, string>;
+  humanLines?: Record<string, string[]>;
   humanLooks?: Record<string, Record<string, string>>;
   autoEffects?: { enabled: boolean };
 }
@@ -702,6 +716,7 @@ function renderKittenModelOptions(activeModel: string) {
 
 function selectCompanionForm(form: CompanionForm): boolean {
   if (companionForm === form) return false;
+  if (companionForm !== 'human' && form === 'human') humanReloadPending = true;
   companionForm = form;
   void invoke('set_form', { form }).catch(() => {});
   renderCompanionForm();
@@ -1061,7 +1076,8 @@ function renderPlayPage() {
   document.getElementById('play-human-greet')?.addEventListener('click', () => sayAsHuman(currentHuman().greeting));
   document.getElementById('play-human-line')?.addEventListener('click', () => {
     const human = currentHuman();
-    const line = human.lines[Math.floor(Math.random() * human.lines.length)] ?? human.greeting;
+    const pool = currentHumanLines(human);
+    const line = pool[Math.floor(Math.random() * pool.length)] ?? human.greeting;
     sayAsHuman(line);
   });
 }
@@ -1089,7 +1105,9 @@ function openHeroLightbox(mode: 'human' | 'cat') {
     if (humanStage) humanStage.hidden = true;
     if (controls) controls.hidden = true;
     if (petStage) petStage.hidden = false;
-    if (petImg) { petImg.src = homeCatUrl; petImg.hidden = !document.getElementById('cat-live-large')!.hidden; }
+    if (petImg) petImg.src = homeCatUrl;
+    const liveHandled = catPreview?.openLightbox() ?? false;
+    if (petImg) petImg.hidden = liveHandled;
     if (badge) badge.textContent = '猫咪';
     if (nameEl) nameEl.textContent = companionName || '灵犀';
     if (enEl) enEl.textContent = 'LINGXI CAT';
@@ -1114,6 +1132,7 @@ function closeHeroLightbox() {
   const modal = document.getElementById('hero-lightbox');
   if (modal && !modal.hidden) {
     modal.hidden = true;
+    catPreview?.closeLightbox();
     document.querySelector<HTMLElement>('.studio')!.inert = false;
     document.getElementById(companionForm === 'human' ? 'stage-open-lightbox' : 'pet-expand-preview')?.focus();
   }
@@ -1189,15 +1208,6 @@ function setupAppearanceTabs() {
       const act = btn.dataset.stageAction as AbstractActionId | undefined;
       if (act) triggerStageAbstractAction(act, 'home-portrait-stage');
     });
-  });
-  const pauseBtn = document.getElementById('stage-toggle-pause');
-  pauseBtn?.addEventListener('click', () => {
-    const stage = humanPreviews.get('home-portrait-stage');
-    if (!stage) return;
-    const next = !stage.isPaused;
-    stage.setPaused(next);
-    pauseBtn.textContent = next ? '继续' : '暂停';
-    pauseBtn.classList.toggle('active', next);
   });
   document.getElementById('human-config-reset')?.addEventListener('click', () => {
     const human = currentHuman();
@@ -1480,6 +1490,9 @@ function syncHumanPreviews() {
         onPick: pickOutfit,
         onDamage: applyDamage,
         onCuff: applyCuff,
+        onFury(line) {
+          void invoke('say', { text: line }).catch(() => {});
+        },
         onStatus(status) {
           if (status === 'error') notify('模型加载失败，请检查本地资源');
           if (slot.id !== 'home-portrait-stage' || status !== 'loading') return;
@@ -1489,8 +1502,9 @@ function syncHumanPreviews() {
       });
       humanPreviews.set(slot.id, preview);
     }
-    preview.show(activeHumanModel, looks);
+    preview.show(activeHumanModel, looks, humanReloadPending);
   }
+  humanReloadPending = false;
 }
 
 function renderHumanPanel() {
@@ -1518,20 +1532,42 @@ function renderHumanActionGrid() {
 
   const result = document.getElementById('play-human-result');
 
+  // 1. 舞蹈模块（独立成栏，不与普通互动动作混排）
+  const danceGrid = document.getElementById('human-dance-grid');
+  if (danceGrid) {
+    danceGrid.replaceChildren(
+      ...HUMAN_ACTIONS.filter((a) => a.id.startsWith('dance-')).map((action) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'action-chip';
+        chip.dataset.stageAction = action.id;
+        chip.textContent = action.label;
+        chip.title = `${action.label} · ${(action.durationMs / 1000).toFixed(1)} 秒`;
+        chip.addEventListener('click', () => {
+          humanPreviews.get('home-portrait-stage')?.playAction(action.id);
+          void invoke('play_action', { id: action.id }).catch(() => {});
+          if (result) result.textContent = `${human.name} · ${chip.title}`;
+        });
+        return chip;
+      }),
+    );
+  }
+
+  // 2. 互动动作模块（登场 + 抽象互动动作，不含舞蹈与特效）
   const motionGrid = document.getElementById('human-motion-grid');
   if (motionGrid) {
     motionGrid.replaceChildren(
-      ...HUMAN_ACTIONS.filter(a=>a.id==='entrance'||a.id==='squat'||a.id.startsWith('dance-')||a.id.startsWith('ult-')).map(action=>{
-        const chip=document.createElement('button');
-        chip.type='button';
-        chip.className=action.id.startsWith('ult-')?'action-chip action-chip-ult':'action-chip';
-        chip.dataset.stageAction=action.id;
-        chip.textContent=action.label;
-        chip.title=action.label+' · '+(action.durationMs/1000).toFixed(1)+' 秒';
-        chip.addEventListener('click',()=>{
+      ...HUMAN_ACTIONS.filter((a) => a.id === 'entrance').map((action) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'action-chip';
+        chip.dataset.stageAction = action.id;
+        chip.textContent = action.label;
+        chip.title = `${action.label} · ${(action.durationMs / 1000).toFixed(1)} 秒`;
+        chip.addEventListener('click', () => {
           humanPreviews.get('home-portrait-stage')?.playAction(action.id);
-          void invoke('play_action',{id:action.id}).catch(()=>{});
-          if(result)result.textContent=human.name+' · '+chip.title;
+          void invoke('play_action', { id: action.id }).catch(() => {});
+          if (result) result.textContent = `${human.name} · ${chip.title}`;
         });
         return chip;
       }),
@@ -1553,28 +1589,90 @@ function renderHumanActionGrid() {
     );
   }
 
-  const exprGrid = document.getElementById('human-expression-grid');
-  if (exprGrid) {
-    exprGrid.replaceChildren(
-      ...HUMAN_EXPRESSIONS.map((expr) => {
+  // 3. 特效模块（角色终极演出特效）
+  const fxPanel = document.getElementById('human-fx-panel');
+  const fxGrid = document.getElementById('human-fx-grid');
+  if (fxPanel) fxPanel.hidden = HUMAN_ULTIMATES.length === 0;
+  if (fxGrid) {
+    fxGrid.replaceChildren(
+      ...HUMAN_ULTIMATES.map((action) => {
         const chip = document.createElement('button');
         chip.type = 'button';
-        chip.className = 'action-chip';
-        chip.textContent = expr;
+        chip.className = 'action-chip action-chip-ult fx-card';
+        chip.dataset.stageAction = action.id;
+        chip.title = `${action.label} · ${action.subtitle} · ${(action.durationMs / 1000).toFixed(1)} 秒`;
+        const thumb = document.createElement('span');
+        thumb.className = 'fx-card-thumb';
+        thumb.style.backgroundImage = `url("${action.thumb}")`;
+        thumb.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.className = 'fx-card-text';
+        const name = document.createElement('span');
+        name.className = 'fx-card-name';
+        name.textContent = action.label;
+        const sub = document.createElement('span');
+        sub.className = 'fx-card-sub';
+        sub.textContent = action.subtitle;
+        text.append(name, sub);
+        chip.append(thumb, text);
         chip.addEventListener('click', () => {
-          void invoke('play_expression', { name: expr, holdMs: 3600 }).catch(() => {});
-          humanPreviews.get('home-portrait-stage')?.playExpression(expr, 3600);
-          if (result) result.textContent = `${human.name}换上了「${expr}」表情`;
+          humanPreviews.get('home-portrait-stage')?.playAction(action.id);
+          void invoke('play_action', { id: action.id }).catch(() => {});
+          if (result) result.textContent = `${human.name} · ${chip.title}`;
         });
         return chip;
       }),
     );
   }
 
+  // 4. 桌面游戏模块（与托盘「游戏」菜单一致：追灵蝶 / 接流星 / 拂清风 / 听烟雨）
+  const gameGrid = document.getElementById('human-game-grid');
+  if (gameGrid) {
+    const games = [
+      { id: 'butterfly', title: '追灵蝶', desc: '灵蝶绕光标飞舞，角色随行追逐' },
+      { id: 'stargaze', title: '接流星', desc: '收集飘落星愿，角色奔跑接星' },
+      { id: 'breeze', title: '拂清风', desc: '光标生风，轻拂发丝与裙摆' },
+      { id: 'rain', title: '听烟雨', desc: '细雨微光与衣袂水滴效果' },
+    ];
+    gameGrid.replaceChildren(
+      ...games.map((g) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.humanGame = g.id;
+        const b = document.createElement('b');
+        b.textContent = g.title;
+        const span = document.createElement('span');
+        span.textContent = g.desc;
+        btn.append(b, span);
+        btn.addEventListener('click', () => {
+          const isActive = btn.classList.contains('active');
+          gameGrid.querySelectorAll('button').forEach((el) => el.classList.remove('active'));
+          if (isActive) {
+            void invoke('set_human_game', { kind: 'none' }).catch(() => {});
+            if (result) result.textContent = '已结束当前桌面游戏';
+          } else {
+            btn.classList.add('active');
+            void invoke('set_human_game', { kind: g.id }).catch(() => {});
+            if (result) result.textContent = `已开启桌面游戏：${g.title}`;
+          }
+        });
+        return btn;
+      }),
+    );
+    const clearBtn = document.getElementById('clear-human-game');
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        gameGrid.querySelectorAll('button').forEach((el) => el.classList.remove('active'));
+        void invoke('set_human_game', { kind: 'none' }).catch(() => {});
+        if (result) result.textContent = '已结束桌面游戏';
+      };
+    }
+  }
+
   const grid = document.getElementById('human-action-grid');
   if (!grid) return;
   grid.replaceChildren(
-    ...human.lines.map((line) => {
+    ...currentHumanLines(human).map((line) => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'action-chip';
@@ -1781,6 +1879,127 @@ interface BridgeInfo {
  * unavailable the cards keep their "检查中…" placeholder, which is honest, rather than blanking
  * or claiming a state nothing confirmed.
  */
+interface BootstrapHostReport {
+  id: string;
+  name: string;
+  detected: boolean;
+  skillsInstalled: boolean;
+  skillsInstalledNow: string[];
+  mcpConfigured: boolean;
+  mcpConfiguredNow: boolean;
+  detail: string;
+}
+
+interface BootstrapReport {
+  checkedAt: number;
+  globalSkillsDir: string;
+  globalSkillsInstalled: string[];
+  cliPath: string | null;
+  mcpScriptPath: string | null;
+  mcpLauncherPath: string | null;
+  nodePath: string | null;
+  mcpReady: boolean;
+  mcpBridgeVerified: boolean;
+  mcpToolCount: number;
+  mcpError: string | null;
+  hosts: BootstrapHostReport[];
+  detectedHostCount: number;
+  configuredHostCount: number;
+  atLeastOneAgentReady: boolean;
+  warnings: string[];
+}
+
+function renderBootstrapReport(report: BootstrapReport): void {
+  const skillsBadge = document.getElementById('bootstrap-skills-badge');
+  const mcpBadge = document.getElementById('bootstrap-mcp-badge');
+  const agentBadge = document.getElementById('bootstrap-agent-badge');
+  const summary = document.getElementById('bootstrap-summary');
+  const warnings = document.getElementById('bootstrap-warnings');
+  const codexSnippet = document.getElementById('codex-mcp-snippet');
+
+  if (!report.checkedAt) return;
+
+  if (skillsBadge) {
+    const installedCount = report.globalSkillsInstalled.length;
+    skillsBadge.textContent = installedCount ? `已安装 (${installedCount})` : '已就绪';
+    skillsBadge.classList.toggle('badge-muted', false);
+  }
+  if (mcpBadge) {
+    mcpBadge.textContent = report.mcpReady
+      ? report.mcpBridgeVerified
+        ? `已就绪 · ${report.mcpToolCount} 工具`
+        : `握手通过 · ${report.mcpToolCount} 工具`
+      : '需检查 Node';
+    mcpBadge.classList.toggle('badge-muted', !report.mcpReady);
+  }
+  if (agentBadge) {
+    agentBadge.textContent = report.atLeastOneAgentReady
+      ? `${report.configuredHostCount}/${report.detectedHostCount} 已配置`
+      : '未检测到宿主';
+    agentBadge.classList.toggle('badge-muted', !report.atLeastOneAgentReady);
+  }
+  if (summary) {
+    const configuredNames = report.hosts
+      .filter((h) => h.detected && (h.mcpConfigured || h.skillsInstalled))
+      .map((h) => h.name);
+    const parts: string[] = [];
+    parts.push(`全局技能目录：${report.globalSkillsDir}`);
+    if (report.mcpLauncherPath) {
+      parts.push(`内置 MCP：${report.mcpLauncherPath}`);
+    }
+    if (configuredNames.length) {
+      parts.push(`已自动覆盖：${configuredNames.join('、')}（新开会话即生效）`);
+    } else {
+      parts.push('未检测到已安装的 AI 宿主；已生成 ~/.lingxi/mcp-config.json 供任意 MCP 客户端接入');
+    }
+    summary.textContent = parts.join(' · ');
+  }
+  if (warnings) {
+    const msgs = [
+      ...(report.mcpError ? [report.mcpError] : []),
+      ...report.warnings,
+    ];
+    warnings.hidden = msgs.length === 0;
+    warnings.textContent = msgs.join('；');
+  }
+  if (codexSnippet && report.mcpLauncherPath) {
+    codexSnippet.textContent = `[mcp_servers.lingxi]\ncommand = "${report.mcpLauncherPath}"\nargs = []\n\n[mcp_servers.lingxi.env]\nLINGXI_AGENT = "codex"\nLINGXI_AGENT_NAME = "Codex"`;
+  }
+}
+
+async function initAutoBootstrap(): Promise<void> {
+  const rerunBtn = document.getElementById('bootstrap-rerun') as HTMLButtonElement | null;
+  const refresh = async () => {
+    try {
+      const report = await invoke<BootstrapReport>('get_bootstrap_status');
+      renderBootstrapReport(report);
+    } catch (error) {
+      console.error('[lingxi-management] get_bootstrap_status failed', error);
+    }
+  };
+  if (rerunBtn) {
+    rerunBtn.addEventListener('click', async () => {
+      rerunBtn.disabled = true;
+      try {
+        const report = await invoke<BootstrapReport>('run_auto_bootstrap');
+        renderBootstrapReport(report);
+      } catch (error) {
+        const warnings = document.getElementById('bootstrap-warnings');
+        if (warnings) {
+          warnings.hidden = false;
+          warnings.textContent = String(error);
+        }
+      } finally {
+        rerunBtn.disabled = false;
+      }
+    });
+  }
+  void listen<BootstrapReport>('bootstrap-status', (event) => {
+    renderBootstrapReport(event.payload);
+  }).catch(() => {});
+  await refresh();
+}
+
 async function renderBridgeInfo(): Promise<void> {
   // The tool table does not depend on the app being reachable - it is a fact about the repo -
   // so it is rendered first and unconditionally.
@@ -2263,30 +2482,126 @@ async function initHomeReminders(): Promise<void> {
   const health = document.getElementById('health')!;
   const plans = document.getElementById('health-list')!;
   const summary = document.getElementById('health-state')!;
-  const entries = healthPlan.map(({time,text,en}) => {
-    const li = document.createElement('li');
-    const clock = document.createElement('time');
-    clock.textContent = time;
-    li.append(clock, language==='en'?en:text);
-    plans.append(li);
-    return {li, time};
-  });
+  const metricsBox = document.getElementById('health-metrics');
+  type DynamicPlanEntry = {
+    kind: string;
+    title: string;
+    timingLabel: string;
+    predictedClock?: string;
+    dueInMinutes: number;
+    reason: string;
+    priority: string;
+  };
+  type WellnessSummary = {
+    continuousActiveMinutes: number;
+    todayActiveMinutes: number;
+    interactionsLast15m: number;
+    interactionsLast60m: number;
+    interactionsToday: number;
+    recentFailuresLast20m: number;
+    avgTurnIntervalMinutes?: number | null;
+    dominantWorkKind?: string | null;
+    workloadScore?: number;
+    cadence: string;
+    rhythmSummary: string;
+    dynamicPlan: DynamicPlanEntry[];
+  };
+  let adaptiveEnabled = true;
   let changing = false;
   let request = 0;
+  const renderDynamicHealth = (w: WellnessSummary | null) => {
+    if (metricsBox) {
+      metricsBox.replaceChildren();
+      if (w) {
+        const cadenceMap: Record<string, string> = {
+          idle: '节律空闲',
+          steady: '节奏平稳',
+          intense: '节奏偏紧',
+          overheated: '高频过热',
+        };
+        const chips: Array<{ text: string; cls?: string }> = [
+          { text: `连续 ${w.continuousActiveMinutes} 分` },
+          { text: `近15分 ${w.interactionsLast15m} 次` },
+          ...(w.dominantWorkKind ? [{ text: w.dominantWorkKind }] : []),
+          ...(typeof w.workloadScore === 'number' && w.workloadScore > 0 ? [{ text: `负荷 ${w.workloadScore}` }] : []),
+          {
+            text: cadenceMap[w.cadence] ?? '节奏平稳',
+            cls: w.cadence === 'overheated' ? 'is-overheated' : w.cadence === 'intense' ? 'is-intense' : undefined,
+          },
+        ];
+        for (const c of chips) {
+          const span = document.createElement('span');
+          span.className = `health-metric-chip${c.cls ? ` ${c.cls}` : ''}`;
+          span.textContent = c.text;
+          metricsBox.append(span);
+        }
+      }
+    }
+    summary.textContent = !adaptiveEnabled
+      ? uiText('已暂停动态健康关怀，开启后按专注时长与交互频率提醒休息。')
+      : w?.rhythmSummary || uiText('根据专注时长与交互频率动态推算休息时机。');
+    plans.replaceChildren();
+    const items = w?.dynamicPlan ?? [];
+    if (items.length) {
+      for (const item of items) {
+        const li = document.createElement('li');
+        const top = document.createElement('div');
+        top.className = 'health-item-top';
+        const title = document.createElement('span');
+        title.className = 'health-item-title';
+        title.textContent = item.title;
+        const clock = document.createElement('time');
+        clock.textContent = item.dueInMinutes > 0 && item.predictedClock
+          ? `${item.timingLabel} · ${item.predictedClock}`
+          : item.timingLabel;
+        top.append(title, clock);
+        const reason = document.createElement('span');
+        reason.className = 'health-item-reason';
+        reason.textContent = item.reason;
+        li.append(top, reason);
+        plans.append(li);
+      }
+    } else {
+      for (const { time, text, en } of healthPlan) {
+        const li = document.createElement('li');
+        const top = document.createElement('div');
+        top.className = 'health-item-top';
+        const title = document.createElement('span');
+        title.className = 'health-item-title';
+        title.textContent = language === 'en' ? en : text;
+        const clock = document.createElement('time');
+        clock.textContent = time;
+        top.append(title, clock);
+        li.append(top);
+        plans.append(li);
+      }
+    }
+  };
+
+  const restedBtn = document.getElementById('health-rested') as HTMLButtonElement | null;
+  if (restedBtn) {
+    restedBtn.onclick = async () => {
+      restedBtn.disabled = true;
+      try {
+        const updated = await invoke<WellnessSummary>('ack_wellness_break');
+        renderDynamicHealth(updated);
+        notify('已记录本次休息，专注计时与节律已重置');
+      } catch (err) {
+        notify(String(err));
+      } finally {
+        restedBtn.disabled = false;
+      }
+    };
+  }
+
   toggle.onchange = async () => {
     const enabled = toggle.checked;
     changing = toggle.disabled = true;
     request++;
     try {
-      const times = enabled ? entries.map(({time}) => {
-        const [h,m] = time.split(':').map(Number);
-        const due = new Date();
-        due.setHours(h, m, 0, 0);
-        if (due.getTime() <= Date.now() + 1000) due.setDate(due.getDate()+1);
-        return due.getTime();
-      }) : null;
-      await invoke('set_health_plan', {times, language});
-      notify(enabled ? '每日健康计划已开启' : '已关闭健康计划，其他日程保留');
+      await invoke('set_adaptive_health', { enabled });
+      adaptiveEnabled = enabled;
+      notify(enabled ? '智能健康节律已开启' : '已关闭动态健康提醒，其他日程保留');
     } catch (err) {
       toggle.checked = !enabled;
       notify(String(err));
@@ -2297,27 +2612,60 @@ async function initHomeReminders(): Promise<void> {
     }
   };
 
+  health.addEventListener('click', () => {
+    void refresh();
+  });
+  void listen<boolean>('health-plan-changed', (event) => {
+    adaptiveEnabled = event.payload;
+    void refresh();
+  });
+  void listen<string>('scene-changed', (event) => {
+    try { localStorage.setItem(sceneKey, event.payload); } catch { /* ignore */ }
+    window.dispatchEvent(new Event('lingxi:scene-changed'));
+  });
+  void listen<{ sfx?: boolean; volume?: number }>('voice-settings', (event) => {
+    if (typeof event.payload?.sfx === 'boolean') fxMusic.enabled = event.payload.sfx;
+    if (typeof event.payload?.volume === 'number') fxMusic.volume = event.payload.volume;
+    if (!fxMusic.enabled) fxMusic.stop();
+  });
+  window.setInterval(() => {
+    const panel = document.getElementById('health-panel');
+    if (panel && !panel.hidden) void refresh();
+  }, 30_000);
+
   async function refresh() {
     if (changing) return;
     const ticket = ++request;
     let reminders: Reminder[];
+    let wellness: WellnessSummary | null = null;
     try {
-      reminders = await invoke<Reminder[]>('get_reminders');
+      const [remList, statusObj, wellObj] = await Promise.all([
+        invoke<Reminder[]>('get_reminders'),
+        invoke<{ adaptiveHealth?: boolean; scene?: string; voice?: { sfx?: boolean; volume?: number } }>('get_status').catch(() => null),
+        invoke<WellnessSummary>('get_wellness_summary').catch(() => null),
+      ]);
+      reminders = remList;
+      wellness = wellObj;
+      if (typeof statusObj?.adaptiveHealth === 'boolean') adaptiveEnabled = statusObj.adaptiveHealth;
+      if (typeof statusObj?.scene === 'string' && statusObj.scene) {
+        let prevScene: string | null = null;
+        try { prevScene = localStorage.getItem(sceneKey); } catch { /* ignore */ }
+        if (prevScene !== statusObj.scene) {
+          try { localStorage.setItem(sceneKey, statusObj.scene); } catch { /* ignore */ }
+          window.dispatchEvent(new Event('lingxi:scene-changed'));
+        }
+      }
+      if (typeof statusObj?.voice?.sfx === 'boolean') fxMusic.enabled = statusObj.voice.sfx;
+      if (typeof statusObj?.voice?.volume === 'number') fxMusic.volume = statusObj.voice.volume;
     } catch (error) {
       console.error('[lingxi-management] get_reminders failed', error);
       return;
     }
     if (ticket !== request) return;
-    const scheduled = reminders.filter(r => r.id.startsWith('health:'));
-    toggle.checked = scheduled.length > 0;
+    toggle.checked = adaptiveEnabled;
     toggle.disabled = false;
-    health.classList.toggle('is-on', toggle.checked);
-    summary.textContent = scheduled.length
-      ? language==='en' ? 'Next break · '+new Date(scheduled[0].due).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) : '下次提醒 · ' + reminderWhen(scheduled[0].due)
-      : uiText('开启后每天由桌面伙伴提醒你休息。');
-    for (const {li, time} of entries) {
-      li.hidden = toggle.checked && !scheduled.some(r => r.id === 'health:' + time);
-    }
+    health.classList.toggle('is-on', adaptiveEnabled);
+    renderDynamicHealth(wellness);
     list!.replaceChildren();
     if (!reminders.length) {
       const empty = document.createElement('p');
@@ -2601,6 +2949,10 @@ async function main() {
     e.preventDefault();
     undoDamage();
   });
+  void listen<Record<string,string[]>>('set-human-lines',({payload})=>{
+    humanLines = payload && typeof payload === 'object' ? payload : {};
+    renderHumanActionGrid();
+  }).catch(()=>{});
   void listen<{model:string;looks:Record<string,string>}>('set-human-looks',({payload:{model,looks}})=>{
     if(model===currentHuman().id && Object.entries(looks).every(([k,v])=>currentHumanLookMap()[k]===v)) return;
     activeHumanLooks[model]={...activeHumanLooks[model],...looks};
@@ -2649,6 +3001,7 @@ async function main() {
   setCompanionForm(status.form);
   setHumanModel(status.humanModel);
   humanNames = status.humanNames ?? {};
+  humanLines = status.humanLines ?? {};
   if (status.humanLooks && typeof status.humanLooks === 'object') {
     activeHumanLooks = { ...activeHumanLooks, ...status.humanLooks };
     saveHumanLooks();
@@ -2887,6 +3240,7 @@ async function main() {
   void initCodexAdapter();
   void initAgentPermissions();
   void initHomeReminders();
+  void initAutoBootstrap();
   void renderBridgeInfo();
 }
 

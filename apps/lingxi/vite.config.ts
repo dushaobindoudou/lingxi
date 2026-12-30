@@ -35,13 +35,13 @@ async function copyHumanModels(dist: string): Promise<void> {
       fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
     }
   }
-  for (const sub of ["avatars", "hosiery", "sfx"]) {
+  for (const sub of ["avatars", "hosiery", "sfx", "clouds"]) {
     const subSrc = `${source}/${sub}`;
     const subDst = `${destination}/${sub}`;
     if (fs.existsSync(subSrc)) {
       fs.mkdirSync(subDst, { recursive: true });
       for (const name of fs.readdirSync(subSrc)) {
-        if (name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".wav") || name.endsWith(".ogg") || name.endsWith(".mp3")) {
+        if (sub === "clouds" ? name.endsWith(".pcloud") : name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".wav") || name.endsWith(".ogg") || name.endsWith(".mp3")) {
           fs.copyFileSync(`${subSrc}/${name}`, `${subDst}/${name}`);
         }
       }

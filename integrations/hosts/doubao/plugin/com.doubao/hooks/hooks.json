@@ -1,0 +1,51 @@
+{
+  "description": "灵犀：本轮开始/结束与提问时把生命周期报给本机桌面猫（只连 127.0.0.1）",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/com.doubao/hooks/scripts/lingxi-hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(interaction\\.ask|interaction_ask|AskUserQuestion|ask_user|ask_user_question)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/com.doubao/hooks/scripts/lingxi-hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(interaction\\.ask|interaction_ask|AskUserQuestion|ask_user|ask_user_question)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/com.doubao/hooks/scripts/lingxi-hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/com.doubao/hooks/scripts/lingxi-hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

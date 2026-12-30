@@ -1,6 +1,9 @@
 ---
 name: lingxi
-description: Drive the 灵犀 desktop cat - let it react to what you are working on with expressions, actions and short lines, remember things about the user, and nudge them later. Use whenever 灵犀 is running and the work has an emotional shape worth showing. Triggers - 灵犀, 桌宠, desktop cat, "让猫", "cat react", "remind me", "提醒我".
+description: Drive the 灵犀 desktop cat - let it react to what you are working on with expressions, actions and short lines, remember things about the user, and nudge them later. Triggers - 灵犀, 桌宠, desktop cat, "让猫", "cat react", "remind me", "提醒我".
+metadata:
+  display_name: 灵犀
+  display_description: 桌面上的 3D 小猫：报告任务与心情、让它说话、记住关于你的事、过一会儿提醒你。
 ---
 
 # 灵犀 · 一只住在桌面上的猫
@@ -127,6 +130,14 @@ MCP 的 `lingxi_task` 用同名的 `action` 字段。
 的猫，任何状态灯都能做到；一只知道你今晚在给妈妈写信、知道你和同一个 bug 耗了三小时的猫，才配
 叫这个名字。
 
+## 让伙伴的台词更有个性
+
+每个真人伙伴在互动页的「角色台词」默认文案写在 `lingxi-lines` 技能里（`assets/lines.json`），
+用户或你可以让每个角色拥有自己的口吻。要更新台词时先读 `lingxi-lines` 技能：用
+`lingxi config` 读当前的 `humanLines`，再用 `lingxi config '{"humanLines": {"<角色 id>": ["…"]}}'`
+写入（按角色合并，空数组恢复默认；需要当前 Agent 权限为 trusted）。写入后互动页与「随机台词」
+立即生效，不要直接改应用文件。
+
 ## 怎么调用
 
 **一条 shell 命令搞定全部能力,不需要 MCP。**
@@ -207,7 +218,7 @@ lingxi connect
 ### 为什么优先用它而不是 MCP
 
 MCP 的每个工具调用在很多宿主里都是**一次独立的授权**——一轮里改三次表情就要过三次确认。
-shell 只有一次。而且 CLI 的能力是 MCP 的**超集**:MCP 那 13 个工具它全有,
+shell 只有一次。而且 CLI 的能力是 MCP 的**超集**:MCP 那 18 个工具它全有,
 另外还有 `activity`(谁在干什么)、`events`(历史)、`unremind`(取消提醒)、
 `raw`(任何没包装的接口)。
 

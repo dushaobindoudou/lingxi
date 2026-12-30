@@ -7,7 +7,7 @@
 
 | 能力 | 连接器 | 技能（另一条路） |
 |---|---|---|
-| 13 个带类型的 MCP 工具 | 有 | 没有（只能调 shell 客户端） |
+| 18 个带类型的 MCP 工具 | 有 | 没有（只能调 shell 客户端） |
 | 工具级授权、参数校验 | 有 | 没有 |
 | 每轮自动反应（hooks） | 没有（连接器不带 hooks） | 没有 |
 | 装完即可用 | 要用户自己装灵犀应用 | 同 |
@@ -24,7 +24,7 @@ package/
 ├── connector-meta.json       # 名称、描述、示例、source、版本
 ├── mcp.json                  # 唯一的 MCP Server
 ├── icon.png                  # 256×256，透明底，来自 assets/brand/lingxi-icon-v3.png
-└── skills/lingxi/SKILL.md    # 教模型怎么用这 13 个工具
+└── skills/lingxi/SKILL.md    # 教模型怎么用这 18 个工具
 ```
 
 `mcp.json` 里这几件事是刻意的，改之前先读完：
@@ -61,7 +61,7 @@ node smoke.mjs --call  # 按 mcp.json 真启动一次，握手 + 列工具 + 调
 LINGXI_PORT=47899 LINGXI_APP_PATH=/nonexistent/lingxi.app node smoke.mjs --call
 ```
 
-期望：握手正常、13 个工具列得出来、`lingxi_state` 返回一句人话 + Releases 链接。
+期望：握手正常、18 个工具列得出来、`lingxi_state` 返回一句人话 + Releases 链接。
 **工具全报错是正常的**——审核员机器上没有那只猫，这里要验的是"报错可读、无副作用"。
 
 ## 三、打包
@@ -93,7 +93,7 @@ LINGXI_PORT=47899 LINGXI_APP_PATH=/nonexistent/lingxi.app node smoke.mjs --call
 
 **详细介绍**：
 
-> 灵犀是一只住在 macOS 桌面上的 3D 小猫。这个连接器给它 13 个带类型的工具：
+> 灵犀是一只住在 macOS 桌面上的 3D 小猫。这个连接器给它 18 个带类型的工具：
 > 上报任务开始与结果、设置表情和动作、让猫说一句话、设置提醒、记录关于你的观察。
 >
 > 和通知的区别在于「心情」：模型可以判断这件事是得意、温柔、挫败、担心还是疲惫，
@@ -111,7 +111,7 @@ LINGXI_PORT=47899 LINGXI_APP_PATH=/nonexistent/lingxi.app node smoke.mjs --call
 
 - 连接器更新审核通过后 **10～15 分钟**同步生效。
 - 驳回风险集中在两条：
-  1. **沙箱里功能不可用**。审核机没有灵犀应用，13 个工具全返回错误。
+  1. **沙箱里功能不可用**。审核机没有灵犀应用，18 个工具全返回错误。
      对策：错误信息可读（已改）、零副作用（`LINGXI_AUTOINSTALL=0` + 不写日志）、
      描述和 skill 都说清"需要另装应用"。**不要**为了"能演示"而让连接器自己去装。
   2. **描述与实际不符**。别写"每轮自动反应""自动安装"。

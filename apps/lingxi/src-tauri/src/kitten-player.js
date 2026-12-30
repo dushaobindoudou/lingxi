@@ -631,6 +631,7 @@ export function drive(cat) {
   let turnBend = 0;
   // World-space body rotation (0 = facing viewer/+Z, +PI/2 = screen right/+X, -PI/2 = screen left/-X).
   let bodyYaw = -0.38;
+  let spinOriginYaw = null;
   let yawVel = 0;
   let dragged = 0;
   let swatSide = 0;
@@ -2146,18 +2147,23 @@ export function drive(cat) {
     const prevBodyYaw = bodyYaw;
     let targetBodyYaw;
     if (isSpinning) {
-      targetBodyYaw = wrap(bodyYaw + safeDt * 6.0);
+      if (spinOriginYaw === null) spinOriginYaw = bodyYaw;
+      targetBodyYaw = wrap(spinOriginYaw + smooth(actU) * Math.PI * 2);
       gaitCycles += safeDt * 1.45;
     } else if (isLyingAct && !input.dragged) {
+      spinOriginYaw = null;
       targetBodyYaw = bodyYaw;
     } else if (Number.isFinite(input.heading) && (wantWalk > 0.04 || (input.stand && !Number.isFinite(input.turnHeading)))) {
+      spinOriginYaw = null;
       // Walking & brief mid-walk pauses lock body orientation to exact travel direction (full 360 deg).
       targetBodyYaw = wrap(Math.PI / 2 - input.heading);
       if (Math.abs(Math.sin(targetBodyYaw)) > 0.16) rearSide = Math.sin(targetBodyYaw) >= 0 ? 1 : -1;
     } else if (Number.isFinite(input.turnHeading)) {
+      spinOriginYaw = null;
       targetBodyYaw = wrap(Math.PI / 2 - input.turnHeading);
       if (Math.abs(Math.sin(targetBodyYaw)) > 0.18) rearSide = Math.sin(targetBodyYaw) >= 0 ? 1 : -1;
     } else {
+      spinOriginYaw = null;
       // Cozy 3/4 front-facing idle angle on whichever side the cat was already facing.
       const idleSide = Math.abs(bodyYaw) > 0.08 && Math.abs(bodyYaw) < Math.PI - 0.08
         ? (bodyYaw < 0 ? -1 : 1)

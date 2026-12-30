@@ -2,9 +2,10 @@ import atelier from '../assets/scenes/atelier.jpg';
 import mist from '../assets/scenes/mist.jpg';
 import dusk from '../assets/scenes/dusk.jpg';
 import night from '../assets/scenes/night.jpg';
+import guofeng from '../assets/scenes/guofeng.jpg';
 import { cover, lensMap, refract, type LensKind } from './glass-optics.ts';
 
-const backgrounds:Record<string,string>={atelier,mist,dusk,night};
+const backgrounds:Record<string,string>={atelier,mist,dusk,night,guofeng};
 
 export interface LiquidGlassController {
   sync(): void;

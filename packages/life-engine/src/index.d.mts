@@ -44,6 +44,8 @@ export interface LifeEngineConfig {
   }) => { target: Vec2; touching: boolean; contactPosition?: Vec2; petContactPosition?: Vec2 } | null;
   bounds?: { width: number; height: number };
   position?: Vec2;
+  /** Keep the character grounded along the bottom desktop floor with gravity landing after drags. */
+  groundMode?: boolean;
   protectedRegions?: { x: number; y: number; width: number; height: number }[];
   speed?: number;
   idleDurationMsRange?: [number, number];
@@ -123,12 +125,18 @@ export interface LifeEngineSnapshot {
   batted: boolean;
   vitals: Vitals;
   personality: Personality;
+  /** True when resting on the desktop floor (or when groundMode is disabled). */
+  grounded?: boolean;
+  /** Logical pixels above the desktop floor while lifted or falling. */
+  groundAltitude?: number;
 }
 export interface LifeEngine {
   readonly state: BehaviorState;
   readonly position: Vec2;
   readonly mode: InteractionMode;
   setBounds(bounds: { width: number; height: number }): void;
+  /** Pin autonomous movement to the bottom desktop floor with gravity landing after drag-and-drop. */
+  setGroundMode(enabled: boolean): void;
   /** Scale movement to the renderer's stride at the current size. */
   setPace(multiplier: number): void;
   /** Adjust autonomous rest duration range between trips (ms), e.g. from behavior presets. */

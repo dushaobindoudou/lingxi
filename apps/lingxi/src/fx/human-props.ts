@@ -36,6 +36,16 @@ interface WindStreak {
   phase: number;
 }
 
+interface WishStar {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hue: string;
+  twinkle: number;
+}
+
 export interface HumanPropsLayer {
   mount(stage: HTMLElement): void;
   resize(width: number, height: number): void;
@@ -74,6 +84,8 @@ export function createHumanPropsLayer(): HumanPropsLayer {
   const sparkles: Sparkle[] = [];
   const rains: RaindropStreak[] = [];
   const winds: WindStreak[] = [];
+  const wishStars: WishStar[] = [];
+  let starSpawnAcc = 0;
   let windSpawnAcc = 0;
 
   function applySize() {
@@ -149,6 +161,7 @@ export function createHumanPropsLayer(): HumanPropsLayer {
       }
       if (next !== 'rain') rains.length = 0;
       if (next !== 'breeze') winds.length = 0;
+      if (next !== 'stargaze') wishStars.length = 0;
     },
     get mode() {
       return mode;
@@ -229,6 +242,77 @@ export function createHumanPropsLayer(): HumanPropsLayer {
         ctx.ellipse(0, 1, 1.4, 5.2, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+      }
+
+      // 1b. Wish-Star Catching Mini-Game ("接流星")
+      if (mode === 'stargaze') {
+        starSpawnAcc += step;
+        if (wishStars.length < 5 && (wishStars.length === 0 || starSpawnAcc >= 1.35)) {
+          starSpawnAcc = 0;
+          const hues = ['#ffe8a6', '#ffd2f4', '#b8e2ff', '#d4b8ff'];
+          const spawnX = Math.max(80, Math.min(w - 80, companionPos.x + (Math.random() - 0.5) * 460));
+          wishStars.push({
+            x: spawnX,
+            y: Math.max(24, companionPos.y - 340 - Math.random() * 140),
+            vx: (Math.random() - 0.5) * 34,
+            vy: 48 + Math.random() * 34,
+            radius: 6 + Math.random() * 3.5,
+            hue: hues[Math.floor(Math.random() * hues.length)],
+            twinkle: Math.random() * Math.PI * 2,
+          });
+        }
+        let nearestDist = Infinity;
+        let nearestStar: { x: number; y: number } | null = null;
+        for (let i = wishStars.length - 1; i >= 0; i--) {
+          const st = wishStars[i];
+          st.twinkle += step * 6.5;
+          // Cursor gently guides nearby falling stars toward the companion or catches them directly
+          if (cursor) {
+            const cdx = cursor.x - st.x;
+            const cdy = cursor.y - st.y;
+            const cdist = Math.hypot(cdx, cdy);
+            if (cdist < 34) {
+              burst(st.x, st.y, 'heart');
+              wishStars.splice(i, 1);
+              continue;
+            } else if (cdist < 150) {
+              st.vx += (companionPos.x - st.x) * step * 1.6;
+            }
+          }
+          st.x += st.vx * step;
+          st.y += st.vy * step;
+          st.vx *= Math.exp(-step * 1.2);
+          // Companion catches star when within reach!
+          const distToCompanion = Math.hypot(st.x - companionPos.x, st.y - (companionPos.y - 110));
+          if (distToCompanion < 72) {
+            burst(st.x, st.y, 'sparkle');
+            burst(st.x, st.y - 8, 'heart');
+            wishStars.splice(i, 1);
+            continue;
+          }
+          if (st.y > h + 30 || st.x < -40 || st.x > w + 40) {
+            wishStars.splice(i, 1);
+            continue;
+          }
+          if (distToCompanion < nearestDist) {
+            nearestDist = distToCompanion;
+            nearestStar = { x: st.x, y: st.y };
+          }
+          // Render luminous wish-star with soft halo & trail
+          const pulse = 0.82 + 0.28 * Math.sin(st.twinkle);
+          ctx.save();
+          const halo = ctx.createRadialGradient(st.x, st.y, 1, st.x, st.y, st.radius * 3.1);
+          halo.addColorStop(0, 'rgba(255, 246, 210, 0.72)');
+          halo.addColorStop(0.55, 'rgba(216, 196, 255, 0.26)');
+          halo.addColorStop(1, 'rgba(180, 210, 255, 0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(st.x, st.y, st.radius * 3.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          drawStar(st.x, st.y, st.radius * pulse, st.hue, 0.96);
+        }
+        if (nearestStar) butterflyPos = nearestStar;
       }
 
       // 2. Silk Breeze Mode

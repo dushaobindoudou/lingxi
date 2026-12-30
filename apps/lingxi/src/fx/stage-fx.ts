@@ -167,7 +167,7 @@ export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
   background: '#ffffff',
   text: '#111720',
   accentText: '#111720',
-  border: '#ffffff8f',
+  border: '#ffffffa8',
   borderWidth: 1,
   radius: 23,
   fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
@@ -180,9 +180,9 @@ export const DEFAULT_BUBBLE_STYLE: BubbleStyle = {
   personaId: undefined,
   personaLabel: undefined,
   glassGradient: 'linear-gradient(155deg, #ffffffec, #ffffffd4 62%, #ffffffe3)',
-  glassRimTop: '#fffffff2',
-  glassRimBottom: '#ffffff6b',
-  glassOuterBorder: '#171d2a1c',
+  glassRimTop: '#fffffff5',
+  glassRimBottom: '#ffffff75',
+  glassOuterBorder: '#1419261a',
   glassGlow: '#9b6b4f15',
   glassAccent: '#9b6b4f',
   glassBlur: '0px',
@@ -494,6 +494,8 @@ const CSS = `
 .lingxi-fx-bubble.variant-liquid-glass {
   --enter: lx-moon;
   --pace: 480ms;
+  --bubble-rim-left: #ffffff66;
+  --bubble-rim-right: #ffffff38;
   /* The desktop projection already provides a pixel-aligned left edge. */
   transform: translateY(var(--bubble-y));
   padding: 9px 17px;
@@ -502,18 +504,22 @@ const CSS = `
   line-height: 1.54;
   letter-spacing: .01em;
   background: var(--bubble-glass-bg, var(--bubble-bg));
-  border: var(--bubble-border-width) solid var(--bubble-border);
+  border: var(--bubble-border-width, 1px) solid var(--bubble-border, #ffffffa8);
   outline: none;
-  -webkit-backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
-  backdrop-filter: saturate(125%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  -webkit-backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
   box-shadow:
     inset 0 1px 0 var(--bubble-rim-top, transparent),
-    inset 1px 0 1px #ffffff54, inset -1px 0 1px #ffffff2b,
-    inset 0 -1px var(--bubble-rim-bottom, transparent),
+    inset 1px 0 1px var(--bubble-rim-left), inset -1px 0 1px var(--bubble-rim-right),
+    inset 0 -1px 0 var(--bubble-rim-bottom, transparent),
     0 0 0 .5px var(--bubble-outer-border, transparent),
     var(--bubble-shadow);
   text-shadow: var(--bubble-text-shadow, none);
   animation: var(--enter) var(--pace) cubic-bezier(.2,.75,.22,1) backwards;
+}
+.lingxi-fx-bubble.variant-liquid-glass.appearance-dark {
+  --bubble-rim-left: #ffffff30;
+  --bubble-rim-right: #ffffff1a;
 }
 .lingxi-fx-bubble.variant-liquid-glass::before {
   content: "";
@@ -1211,9 +1217,45 @@ export function createStageFx(options: {
       if (next.variant !== bubbleStyle.variant || next.personaId !== bubbleStyle.personaId) {
         // A carried-over line must not appear to come from the next companion.
         if (bubble) this.hush();
-
       }
       bubbleStyle = next;
+      if (bubble) {
+        const isGlass = bubbleStyle.variant === 'liquid-glass';
+        const isDarkGlass = isGlass && bubbleStyle.appearance === 'dark';
+        bubble.classList.toggle('appearance-dark', isDarkGlass);
+        bubble.classList.toggle('appearance-light', !isDarkGlass);
+        bubble.style.setProperty('--bubble-bg', bubbleStyle.background);
+        bubble.style.setProperty('--bubble-text', bubbleStyle.text);
+        bubble.style.setProperty('--bubble-accent-text', bubbleStyle.accentText);
+        bubble.style.setProperty('--bubble-border', bubbleStyle.border);
+        bubble.style.setProperty('--bubble-border-width', `${bubbleStyle.borderWidth}px`);
+        bubble.style.setProperty('--bubble-radius', bubbleStyle.shape === 'rect' ? '2px' : `${bubbleStyle.radius}px`);
+        bubble.style.setProperty('--bubble-font', bubbleStyle.fontFamily);
+        bubble.style.setProperty('--bubble-size', `${bubbleStyle.fontSize}px`);
+        bubble.style.setProperty('--bubble-weight', String(bubbleStyle.fontWeight));
+        if (isGlass) {
+          if (bubbleStyle.glassGradient) bubble.style.setProperty('--bubble-glass-bg', bubbleStyle.glassGradient);
+          if (bubbleStyle.glassRimTop) bubble.style.setProperty('--bubble-rim-top', bubbleStyle.glassRimTop);
+          if (bubbleStyle.glassRimBottom) bubble.style.setProperty('--bubble-rim-bottom', bubbleStyle.glassRimBottom);
+          if (bubbleStyle.glassOuterBorder) bubble.style.setProperty('--bubble-outer-border', bubbleStyle.glassOuterBorder);
+          if (bubbleStyle.glassGlow) bubble.style.setProperty('--bubble-glass-glow', bubbleStyle.glassGlow);
+          if (bubbleStyle.glassAccent) bubble.style.setProperty('--bubble-glass-accent', bubbleStyle.glassAccent);
+          if (bubbleStyle.glassBlur) bubble.style.setProperty('--bubble-glass-blur', bubbleStyle.glassBlur);
+          if (bubbleStyle.textShadow) bubble.style.setProperty('--bubble-text-shadow', bubbleStyle.textShadow);
+        }
+        bubble.style.setProperty(
+          '--bubble-shadow',
+          !bubbleStyle.shadow
+            ? '0 0 transparent'
+            : bubbleStyle.shape === 'spiky'
+              ? '0 6px 0 rgba(47, 42, 51, 0.18), 0 10px 22px rgba(0, 0, 0, 0.28)'
+              : isGlass
+                ? isDarkGlass
+                  ? '0 6px 16px rgba(13, 8, 36, .21), 0 2px 4px rgba(13, 8, 36, .12)'
+                  : '0 1px 2px #191d281c, 0 5px 15px #161a2919'
+                : '0 2px 6px rgba(47, 42, 51, 0.07), 0 14px 32px rgba(47, 42, 51, 0.13)',
+        );
+      }
     },
 
     anchorEffects(x, y) {

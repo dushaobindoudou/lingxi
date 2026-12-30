@@ -85,7 +85,7 @@ try {
 
   const list = await request('tools/list', {});
   const tools = list.result?.tools ?? [];
-  check(tools.length === 13, 'tools/list 返回 13 个工具', `${tools.length} 个`);
+  check(tools.length === 18, 'tools/list 返回 18 个工具', `${tools.length} 个`);
   check(tools.every((t) => t.description && t.inputSchema), '每个工具都有 description 和 inputSchema');
 
   const ping = await request('ping', {});

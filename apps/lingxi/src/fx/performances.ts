@@ -14,6 +14,7 @@
 //     click-through hit region is untouched.
 //   - Restore what you changed. A performance that borrows the camera angle puts it back.
 import { PERFORMANCE_DUBBING } from './performance-dubbing.ts';
+import { fxMusic } from './fx-music.ts';
 import type { SoundName } from '../voice.ts';
 import type { Renderer } from '../../../../packages/desktop-host-contract/index.d.ts';
 import type { StageFx } from './stage-fx.ts';
@@ -714,6 +715,7 @@ export function createPerformanceRunner(context: PerformanceContext): Performanc
       this.stop();
       active = performance.id;
       lastPoopGround = null;
+      fxMusic.playForPerformance(performance.id);
       logPerfBeat(context, performance.id, 0, { event: 'start', durationMs: performance.durationMs });
       for (const beat of performance.beats) {
         timers.push(setTimeout(() => {
@@ -741,6 +743,7 @@ export function createPerformanceRunner(context: PerformanceContext): Performanc
       if (!active) return;
       cancelTimers();
       active = null;
+      fxMusic.stop();
       context.fx.clear();
       context.engine.clearIntent();
       // Put back everything a performance borrows. The zoom especially: leaving it scaled would

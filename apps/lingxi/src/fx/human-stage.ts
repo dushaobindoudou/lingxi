@@ -3,7 +3,7 @@ import type { HumanModelId } from '../data/human-catalogue.ts';
 import type { HumanRigAnimator } from '../human-rig-animator.ts';
 import type { HumanLocomotionPose } from '../human-locomotion.ts';
 
-const themes={
+export const humanStageThemes={
   furina:   ['#66dfff','#e1fcff','bubble'],
   keqing:   ['#ae88ff','#fff1be','star'],
   jinliu:   ['#84dbff','#efffff','snow'],
@@ -11,7 +11,7 @@ const themes={
   yaemiko:  ['#ff84b1','#ffddd4','petal'],
   raiden:   ['#a57bff','#e6dfff','bolt'],
 } as const;
-type Theme=typeof themes[HumanModelId];
+type Theme=typeof humanStageThemes[HumanModelId];
 type Point={x:number;y:number};
 type Trail=Point&{t:number};
 const tau=Math.PI*2;
@@ -108,7 +108,7 @@ export class HumanStageFx {
       const v=rig.anchor(part,this.p).project(camera);
       return {x:(v.x+1)*w*.5,y:(1-v.y)*h*.5};
     };
-    const theme=themes[model];
+    const theme=humanStageThemes[model];
     const l=project('footL'),r=project('footR'),hip=project('hips');
     const y=Math.max(l.y,r.y);
     const size=Math.min(h*1.16,Math.max(h*.46,(y-hip.y)*2));

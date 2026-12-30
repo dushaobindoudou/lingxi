@@ -10,7 +10,7 @@ description: Cursor-only rules for the 灵犀 desktop cat - the identity to spea
 
 ## 一、身份和入口
 
-- **MCP**（`lingxi_task` 等 13 个工具）：配置里已带 `LINGXI_AGENT=cursor`，直接用。Cursor 第一次拉起
+- **MCP**（`lingxi_task` 等 18 个工具）：配置里已带 `LINGXI_AGENT=cursor`，直接用。Cursor 第一次拉起
   这个 MCP 时会问是否信任，用户允许之后工具才会出现——没看到工具不是坏了，是还没被信任。
 - **CLI**：终端里没有替你固定身份的东西，每条命令都带 `LINGXI_AGENT=cursor`，否则会顶着
   `~/.lingxi/agent.json` 里别的宿主说话。

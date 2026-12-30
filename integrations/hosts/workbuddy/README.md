@@ -173,7 +173,7 @@ emit 那条命令的后半段——后者以 `exec` 结尾，同一条 shell 里
 > 连接器管理页右上角 → 自定义连接器 → 找到 `lingxi` → 点「信任」
 
 没点之前：**skill 那条路照常能用**（CLI 自己读 token，不过宿主的闸门），
-只是模型没有那 13 个带类型的工具。这正好是"插件是下限，skill 是上限"反过来的一次演示——
+只是模型没有那 18 个带类型的工具。这正好是"插件是下限，skill 是上限"反过来的一次演示——
 这里是**skill 是下限**。
 
 ## ⚠️ 第二件事：`env` 会让这道闸门重新关上
@@ -243,7 +243,7 @@ WorkBuddy 换一版 node，路径就变了，而改路径就是改哈希就是�
 ```sh
 cd <repo> && ./integrations/hosts/workbuddy/install.sh
 
-# 1. 闸门本身（哈希对账 + 身份文件 + 13 个工具 + 归属 + mood，端到端）
+# 1. 闸门本身（哈希对账 + 身份文件 + 18 个工具 + 归属 + mood，端到端）
 node --experimental-strip-types .workbuddy/probes/verify-workbuddy-mcp.mjs
 
 # 2. 让猫真的反应一次
@@ -271,7 +271,7 @@ lingxi agents     # workbuddy 应带 🐧 徽章和 #0AC89F，claims 递增，�
 2. **`node` 没被解析到。** 宿主给子进程的 PATH 里没有 node（GUI 启动的 macOS 应用继承的是
    launchd 的 PATH，只有 `/usr/bin:/bin:/usr/sbin:/sbin`）。确认方式：看
    `~/.workbuddy/mcp-tool-list.json`——**它的键是 server 的配置哈希，不是名字**，
-   要找的是 13 个 **`lingxi_` 开头**的工具名（`lingxi_capabilities`、`lingxi_task`…），
+   要找的是 18 个 **`lingxi_` 开头**的工具名（`lingxi_capabilities`、`lingxi_task`…），
    文件里**不带** `mcp__lingxi__` 前缀，按前缀搜会一无所获。
    修法是把 `"command": "node"` 换成绝对路径——**但改 `command` 就是改哈希**，
    所以换完要重新点一次信任。见上文。

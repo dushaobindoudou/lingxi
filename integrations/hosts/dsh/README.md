@@ -2,7 +2,7 @@
 
 DSH 没有进程外插件机制——宿主能力以**动态 Cordis 插件**注册。本目录存的是插件源码
 （`lingxi-dsh-plugin.js`，即 `cordis_define` 的 `code.host` 函数体），把它注册为与 MCP 相同的
-13 个 model Tools，DSH 会话里的模型从此可以直呼其名地驱动桌上的猫。
+18 个 model Tools，DSH 会话里的模型从此可以直呼其名地驱动桌上的猫。
 
 ## 能力
 
@@ -13,13 +13,18 @@ DSH 没有进程外插件机制——宿主能力以**动态 Cordis 插件**注�
 | `lingxi_capabilities` | 列出动作、表情、主题、玩具和特效 | `GET /capabilities` |
 | `lingxi_state` | 读猫现在在做什么 | `GET /status`、`GET /perception` |
 | `lingxi_say` | 让猫说一句话 | `POST /control {say}` |
+| `lingxi_act` | 一步组合动作、表情、说话、屏幕移动 | `POST /control`、`POST /intent` |
 | `lingxi_express` | 直接做一个表情或动作 | `POST /control` |
 | `lingxi_perform` | 播放全屏特效；自动播放服从设置和冷却 | `POST /control {perform}` |
 | `lingxi_play` | 放下或收走玩具 | `POST /control {toy}` |
 | `lingxi_remember` | 持久记住一条关于用户的事实 | `POST /memory` |
 | `lingxi_recall` | 读回记住的事 | `GET /memory` |
 | `lingxi_remind` | 设一条稍后提醒 | `POST /reminders` |
+| `lingxi_reminders` | 列出待触发提醒与健康计划项 | `GET /reminders` |
+| `lingxi_cancel_reminder` | 按 id 取消一条提醒 | `DELETE /reminders/:id` |
+| `lingxi_wellness` | 读取健康负荷/冷却与建议；`nudge: true` 真正驱动内置健康关怀（气泡+表情+动作+通知，写入 25 分钟冷却） | `GET /wellness`、`POST /wellness/nudge`、`POST /wellness/ack` |
 | `lingxi_look` | 改视角或主题（仅当用户明确要求） | `POST /control` |
+| `lingxi_configure` | 读取或修改全部设置，含 `healthPlan` 自动健康节律与 `humanLines` 角色台词 | `GET /status`、`POST /control` |
 | `lingxi_register` | 更新 DSH 的名字、徽标或 logo；id 固定 `dsh` | `POST /agents` |
 | `lingxi_task` | 报任务流程和心情 | `POST /task-event` |
 | `lingxi_reload_assets` | 重新加载用户自定义资源 | `POST /control {reloadAssets}` |
@@ -28,6 +33,14 @@ DSH 没有进程外插件机制——宿主能力以**动态 Cordis 插件**注�
 `completed` / `failed` / `cancelled` 报结果，并在 `summary` 写清具体任务。完成气泡会把
 这个摘要和 DSH 标识一起展示。当前 DSH 接入通过工具描述直接提供这些行为规则；只有 DSH
 宿主会加载独立 agent skill 时，额外安装 skill 才会增加触发准确度。
+
+## 安装（profile 插件包）
+
+```sh
+bash integrations/hosts/dsh/install.sh            # 所有 profile；--profile web 只装一个；--dry-run 预览
+```
+
+安装器把 `integrations/hosts/dsh/plugin`（版本 0.4.0，18 个 `lingxi_*` 工具）以 `link:` 写入 `~/.dsh/profiles/*/package.json`，确保 `dsh.profile.bundles` 含 `dsh-lingxi`，并把 `node_modules/dsh-lingxi` 软链到本仓库；旧 npm 版会把备份挪到 `node_modules/.dsh-lingxi.bak-lingxi-*`。
 
 ## 安装与升级引导（skill）
 
@@ -74,7 +87,7 @@ DSH skill 会区分应用缺失、未启动和桥接故障。未安装且自动�
 0. 在宿主支持的 skill/profile 中加载上述系统层和 `lingxi-dsh`；一次性接入也可以直接读取两份 SKILL.md。
 1. `cordis_define`：`code.host` = 本文件内容（去掉首尾注释也可，整段贴进去即可）；
 2. `cordis_run`：激活返回的 packageId（Host-only 包，无需浏览器批准）；
-3. 下一步起上述 13 个 `lingxi_*` 工具即可被模型调用。旧会话里的 `lingxi_react` 要重新定义并激活插件后才会变成 `lingxi_express`。
+3. 下一步起上述 18 个 `lingxi_*` 工具即可被模型调用。旧会话里的 `lingxi_react` 要重新定义并激活插件后才会变成 `lingxi_express`。
 
 如果 DSH 采用 profile/preset 管理动态插件，建议把 `cordis_define` 与 `cordis_run` 收进该 preset，
 避免每次新会话手工重贴；插件生命周期仍由宿主管理，更新源码后要重新定义并激活，旧会话里的

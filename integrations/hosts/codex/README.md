@@ -49,7 +49,7 @@ lingxi events        # 应看到 provider=codex 的 queued / running / completed
 | 装出的东西 | 位置 | 作用 |
 |---|---|---|
 | notify fanout 脚本 | `~/.codex/notify-fanout.sh` | 回合结束自动报给猫；**你原有的通知器保留在前** |
-| MCP 服务段 | `~/.codex/config.toml` `[mcp_servers.lingxi]` | 13 个带 schema 的工具；`LINGXI_AGENT=codex` 署名 |
+| MCP 服务段 | `~/.codex/config.toml` `[mcp_servers.lingxi]` | 18 个带 schema 的工具；`LINGXI_AGENT=codex` 署名 |
 | skill | `~/.codex/skills/{lingxi,lingxi-authoring,lingxi-codex}`（符号链接） | 系统层 `lingxi` 教模型什么时候通知、报什么、报 `mood`；宿主层 `lingxi-codex` 写 Codex 才成立的事（`LINGXI_AGENT=codex`、notify 报了什么、CLI 优先） |
 
 `notify` 只代表 Codex 一轮回复结束，不证明用户任务已经完成；主界面会把这类事件标成“本轮回复结束”。真正的任务完成、失败和具体任务名应由 `lingxi_task` 报告。

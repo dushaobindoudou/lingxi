@@ -50,7 +50,7 @@ codex plugin add lingxi@lingxi
 #（身份用包装器钉住 doubao，不改机器级 agent.json）：
 <repo>/integrations/hosts/doubao/install.sh
 
-# 任何 MCP 宿主：npm 包 lingxi-mcp（13 个工具 + lingxi CLI，应用没装时同样从 GitHub 装）
+# 任何 MCP 宿主：npm 包 lingxi-mcp（18 个工具 + lingxi CLI，应用没装时同样从 GitHub 装）
 npx -y lingxi-mcp
 # 只认 skill 的宿主
 npx skills add https://github.com/dushaobindoudou/lingxi/tree/main/integrations/skills
@@ -140,7 +140,7 @@ MCP 的每个工具调用都是一次**授权面**——不少宿主会逐个工
 
 ## 二、MCP server
 
-宿主想要带类型的 schema、想逐工具控制权限时更合适。13 个工具。
+宿主想要带类型的 schema、想逐工具控制权限时更合适。18 个工具。
 
 **Claude Code / 任何 JSON 配置的客户端：**
 

@@ -16,6 +16,7 @@ const COPIES = {
   'integrations/shared/lib.sh': [
     'integrations/hosts/claude/scripts/lib.sh',
     'integrations/hosts/codex/plugin/scripts/lib.sh',
+    'integrations/hosts/doubao/plugin/scripts/lib.sh',
     'integrations/hosts/workbuddy/plugin/scripts/lib.sh',
     'packages/mcp-server/scripts/lib.sh',
     'integrations/hosts/workbuddy/marketplace/lingxi-desktop-cat/scripts/lib.sh',
@@ -23,12 +24,14 @@ const COPIES = {
   'integrations/shared/install-app.sh': [
     'integrations/hosts/claude/scripts/install-app.sh',
     'integrations/hosts/codex/plugin/scripts/install-app.sh',
+    'integrations/hosts/doubao/plugin/scripts/install-app.sh',
     'integrations/hosts/workbuddy/plugin/scripts/install-app.sh',
     'packages/mcp-server/scripts/install-app.sh',
     'integrations/hosts/workbuddy/marketplace/lingxi-desktop-cat/scripts/install-app.sh',
   ],
   'integrations/shared/ensure-app.sh': [
     'integrations/hosts/codex/plugin/scripts/ensure-app.sh',
+    'integrations/hosts/doubao/plugin/scripts/ensure-app.sh',
     'integrations/hosts/workbuddy/plugin/scripts/ensure-app.sh',
   ],
   'integrations/cli/lingxi': [
@@ -43,6 +46,21 @@ const COPIES = {
   'integrations/skills/lingxi/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi/SKILL.md'],
   'integrations/skills/lingxi-authoring/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi-authoring/SKILL.md'],
   'integrations/hosts/codex/skills/lingxi-codex/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi-codex/SKILL.md'],
+  'integrations/skills/lingxi-health/SKILL.md': [
+    'integrations/hosts/claude/skills/lingxi-health/SKILL.md',
+    'integrations/hosts/codex/plugin/skills/lingxi-health/SKILL.md',
+    'integrations/hosts/workbuddy/plugin/skills/lingxi-health/SKILL.md',
+  ],
+  'integrations/skills/lingxi-dance/SKILL.md': [
+    'integrations/hosts/claude/skills/lingxi-dance/SKILL.md',
+    'integrations/hosts/codex/plugin/skills/lingxi-dance/SKILL.md',
+    'integrations/hosts/workbuddy/plugin/skills/lingxi-dance/SKILL.md',
+  ],
+  'integrations/skills/lingxi-lines/SKILL.md': [
+    'integrations/hosts/claude/skills/lingxi-lines/SKILL.md',
+    'integrations/hosts/codex/plugin/skills/lingxi-lines/SKILL.md',
+    'integrations/hosts/workbuddy/plugin/skills/lingxi-lines/SKILL.md',
+  ],
 };
 
 test('every copy of a shared script is byte-identical to its source', () => {

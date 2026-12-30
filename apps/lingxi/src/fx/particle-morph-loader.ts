@@ -1,0 +1,771 @@
+// True GPU Particle-State Avatar Loader & Surface-to-Surface Morph Engine
+// Replaces static loading spinners with a living 3D particle state:
+//   1. SCATTER       : Samples the outgoing model's real posed vertices + colors into 20k glowing particles
+//   2. LOADING       : Keeps the 20k particles alive as a breathing curl-noise / double-helix nebula synced to load %
+//   3. COALESCE      : Flies every particle along a vortex path directly onto the loaded target model's surface
+//   4. SOLIDIFY      : Crossfades from converged particle shell into the shaded target mesh
+// Also includes Dynamic Floor Contact Imprint (ported from foot-study studio.js contactMap).
+import * as THREE from 'three';
+
+export type ParticleMorphPhase = 'idle' | 'scatter' | 'loading' | 'coalesce';
+
+export interface SampledSurfaceCloud {
+  positions: Float32Array;
+  colors: Float32Array;
+  count: number;
+  height: number;
+}
+
+const prebakedCloudCache = new Map<string, Promise<SampledSurfaceCloud | null>>();
+
+// Share both the in-flight fetch and the decoded cloud between previews.
+export function loadPrebakedParticleCloud(
+  id: string,
+  url: string,
+  targetCount = PARTICLE_COUNT,
+): Promise<SampledSurfaceCloud | null> {
+  const key = JSON.stringify([id, url, targetCount]);
+  const cached = prebakedCloudCache.get(key);
+  if (cached) return cached;
+  const pending = fetchCloud(url, targetCount).then(cloud => {
+    if (!cloud) prebakedCloudCache.delete(key);
+    return cloud;
+  });
+  prebakedCloudCache.set(key, pending);
+  return pending;
+}
+
+async function fetchCloud(url: string, targetCount: number): Promise<SampledSurfaceCloud | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength < 16) return null;
+    const dv = new DataView(ab);
+    const magic =
+      String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+    if (magic !== 'LXPC') return null;
+
+    const srcCount = dv.getUint32(4, true);
+    const height = dv.getFloat32(8, true);
+    const quant = dv.getFloat32(12, true);
+    if (!srcCount || 16 + srcCount * 9 > ab.byteLength ||
+        !Number.isFinite(height) || height <= 0 || !Number.isFinite(quant) || quant <= 0) return null;
+    const invQ = 1 / quant;
+
+    const positions = new Float32Array(targetCount * 3);
+    const colors = new Float32Array(targetCount * 3);
+    const bytes = new Uint8Array(ab);
+
+    for (let i = 0; i < targetCount; i++) {
+      const si = i % srcCount;
+      const off = 16 + si * 9;
+      const isEcho = i >= srcCount;
+      const j = isEcho ? 0.0055 : 0;
+      const px = dv.getInt16(off, true) * invQ + (isEcho ? (Math.random() - 0.5) * j : 0);
+      const py = dv.getInt16(off + 2, true) * invQ + (isEcho ? (Math.random() - 0.5) * j : 0);
+      const pz = dv.getInt16(off + 4, true) * invQ + (isEcho ? (Math.random() - 0.5) * j : 0);
+      positions[i * 3] = px;
+      positions[i * 3 + 1] = py;
+      positions[i * 3 + 2] = pz;
+
+      const bright = isEcho ? 1.08 : 1.0;
+      colors[i * 3] = Math.min(1, (bytes[off + 6] / 255) * bright);
+      colors[i * 3 + 1] = Math.min(1, (bytes[off + 7] / 255) * bright);
+      colors[i * 3 + 2] = Math.min(1, (bytes[off + 8] / 255) * bright);
+    }
+
+    return { positions, colors, count: targetCount, height };
+  } catch {
+    return null;
+  }
+}
+
+const PARTICLE_COUNT = 20000;
+
+const _vPos = new THREE.Vector3();
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vAB = new THREE.Vector3();
+const _vAC = new THREE.Vector3();
+const _vCross = new THREE.Vector3();
+const _cTmp = new THREE.Color();
+
+interface MeshSampleBucket {
+  mesh: THREE.Mesh;
+  skinned: THREE.SkinnedMesh | null;
+  stride: number;
+  cdf: Float32Array;
+  totalArea: number;
+  tint: THREE.Color;
+  worldMatrix: THREE.Matrix4;
+}
+
+function guessMeshTint(mesh: THREE.Mesh, fallbackA: THREE.Color, fallbackB: THREE.Color): THREE.Color {
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const col = new THREE.Color();
+  if (mat && 'color' in mat && (mat as THREE.MeshStandardMaterial).color instanceof THREE.Color) {
+    col.copy((mat as THREE.MeshStandardMaterial).color);
+  } else if (mat instanceof THREE.ShaderMaterial && mat.uniforms?.uBaseColor?.value) {
+    const u = mat.uniforms.uBaseColor.value;
+    if (u instanceof THREE.Color) col.copy(u);
+    else if (typeof u.x === 'number') col.setRGB(u.x, u.y, u.z);
+    else col.copy(fallbackA);
+  } else {
+    col.copy(fallbackA);
+  }
+  const n = (mesh.name + ' ' + (mat?.name ?? '')).toLowerCase();
+  if (/hair|bang|ponytail|tail/.test(n)) {
+    col.lerp(fallbackA, 0.52);
+  } else if (/face|head|skin|foot|body/.test(n)) {
+    col.lerp(new THREE.Color('#ffd8c6'), 0.45);
+  } else {
+    col.lerp(fallbackB, 0.32);
+  }
+  // Keep particles luminous so dark outfits remain readable as glowing starlight dust
+  const hsl = { h: 0, s: 0, l: 0 };
+  col.getHSL(hsl);
+  col.setHSL(hsl.h, Math.min(0.95, Math.max(0.35, hsl.s)), Math.max(0.56, Math.min(0.88, hsl.l)));
+  return col;
+}
+
+/**
+ * Area-weighted random surface sampling across an entire 3D character hierarchy,
+ * supporting both static Meshes and live posed SkinnedMeshes (via getVertexPosition).
+ */
+export function sampleObjectSurfaceCloud(
+  root: THREE.Object3D,
+  fallbackHexA: string,
+  fallbackHexB: string,
+  count = PARTICLE_COUNT,
+  positions: Float32Array = new Float32Array(count * 3),
+  colors: Float32Array = new Float32Array(count * 3),
+): SampledSurfaceCloud {
+  root.updateWorldMatrix(true, true);
+  const cA = new THREE.Color(fallbackHexA);
+  const cB = new THREE.Color(fallbackHexB);
+  const buckets: MeshSampleBucket[] = [];
+  let grandTotalArea = 0;
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+    if (/outline|shadow|floor|imprint|stowed_shoe_shadow/i.test(mesh.name)) return;
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (mat && mat.side === THREE.BackSide && /outline/i.test(mat.name || '')) return;
+
+    const geo = mesh.geometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+    if (!pos || pos.count < 3) return;
+    const idx = geo.index;
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    if (triCount <= 0) return;
+
+    // Bound area estimation work even for very dense meshes.
+    const stride = Math.max(1, Math.ceil(triCount / count));
+    const sampledTris = Math.ceil(triCount / stride);
+    const cdf = new Float32Array(sampledTris);
+    let areaSum = 0;
+    const matWorld = mesh.matrixWorld;
+    const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null;
+
+    for (let s = 0; s < sampledTris; s++) {
+      const t = s * stride;
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      _vA.fromBufferAttribute(pos, i0).applyMatrix4(matWorld);
+      _vB.fromBufferAttribute(pos, i1).applyMatrix4(matWorld);
+      _vC.fromBufferAttribute(pos, i2).applyMatrix4(matWorld);
+      _vAB.subVectors(_vB, _vA);
+      _vAC.subVectors(_vC, _vA);
+      _vCross.crossVectors(_vAB, _vAC);
+      const area = Math.max(1e-7, 0.5 * _vCross.length());
+      areaSum += area;
+      cdf[s] = areaSum;
+    }
+
+    if (areaSum <= 1e-6) return;
+    grandTotalArea += areaSum;
+    buckets.push({
+      mesh,
+      skinned,
+      stride,
+      cdf,
+      totalArea: areaSum,
+      tint: guessMeshTint(mesh, cA, cB),
+      worldMatrix: matWorld,
+    });
+  });
+
+  if (buckets.length === 0 || grandTotalArea <= 1e-6) {
+    const seed = createSeedNebulaCloud(fallbackHexA, fallbackHexB, count);
+    positions.set(seed.positions);
+    colors.set(seed.colors);
+    return { positions, colors, count, height: seed.height };
+  }
+
+  // Binary search helper
+  const pickTri = (cdf: Float32Array, target: number): number => {
+    let lo = 0;
+    let hi = cdf.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let written = 0;
+
+  for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+    const b = buckets[bIdx];
+    const quota =
+      bIdx === buckets.length - 1
+        ? count - written
+        : Math.max(1, Math.round((b.totalArea / grandTotalArea) * count));
+    const geo = b.mesh.geometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colAttr = geo.attributes.color as THREE.BufferAttribute | undefined;
+    const idx = geo.index;
+    for (let k = 0; k < quota && written < count; k++) {
+      const s = pickTri(b.cdf, Math.random() * b.totalArea);
+      const t = s * b.stride;
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+
+      let r1 = Math.random();
+      let r2 = Math.random();
+      if (r1 + r2 > 1) {
+        r1 = 1 - r1;
+        r2 = 1 - r2;
+      }
+      const r0 = 1 - r1 - r2;
+
+      if (b.skinned) {
+        b.skinned.getVertexPosition(i0, _vA);
+        b.skinned.getVertexPosition(i1, _vB);
+        b.skinned.getVertexPosition(i2, _vC);
+      } else {
+        _vA.fromBufferAttribute(pos, i0);
+        _vB.fromBufferAttribute(pos, i1);
+        _vC.fromBufferAttribute(pos, i2);
+      }
+
+      _vPos
+        .set(0, 0, 0)
+        .addScaledVector(_vA, r0)
+        .addScaledVector(_vB, r1)
+        .addScaledVector(_vC, r2)
+        .applyMatrix4(b.worldMatrix);
+
+      if (_vPos.y < minY) minY = _vPos.y;
+      if (_vPos.y > maxY) maxY = _vPos.y;
+
+      const o3 = written * 3;
+      positions[o3] = _vPos.x;
+      positions[o3 + 1] = _vPos.y;
+      positions[o3 + 2] = _vPos.z;
+
+      if (colAttr) {
+        _cTmp.setRGB(
+          colAttr.getX(i0) * r0 + colAttr.getX(i1) * r1 + colAttr.getX(i2) * r2,
+          colAttr.getY(i0) * r0 + colAttr.getY(i1) * r1 + colAttr.getY(i2) * r2,
+          colAttr.getZ(i0) * r0 + colAttr.getZ(i1) * r1 + colAttr.getZ(i2) * r2,
+        );
+        _cTmp.lerp(b.tint, 0.35);
+      } else {
+        const yMix = THREE.MathUtils.clamp(_vPos.y / 1.65, 0, 1);
+        _cTmp.copy(b.tint).lerp(cB, yMix * 0.28);
+      }
+
+      colors[o3] = _cTmp.r;
+      colors[o3 + 1] = _cTmp.g;
+      colors[o3 + 2] = _cTmp.b;
+      written++;
+    }
+  }
+
+  const height = Number.isFinite(maxY - minY) ? Math.max(0.8, maxY - minY) : 1.66;
+  return { positions, colors, count, height };
+}
+
+/** Ambient initial human-scale double-helix starlight cloud for cold boot (replaces blank loading screen). */
+export function createSeedNebulaCloud(
+  hexA: string,
+  hexB: string,
+  count = PARTICLE_COUNT,
+): SampledSurfaceCloud {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const cA = new THREE.Color(hexA);
+  const cB = new THREE.Color(hexB);
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < count; i++) {
+    const u = i / count;
+    const arm = (i % 2) * Math.PI;
+    const y = 0.06 + u * 1.62 + (Math.random() - 0.5) * 0.08;
+    const env = Math.sin(u * Math.PI) * 0.36 + 0.14;
+    const ang = u * Math.PI * 10 + arm + (Math.random() - 0.5) * 0.55;
+    const r = env + (Math.random() - 0.5) * 0.16;
+    positions[i * 3] = Math.cos(ang) * r;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = Math.sin(ang) * r;
+
+    tmp.copy(cA).lerp(cB, Math.min(1, Math.max(0, u * 0.85 + Math.random() * 0.25)));
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
+  }
+
+  return { positions, colors, count, height: 1.66 };
+}
+
+/**
+ * GPU-accelerated 20,000-particle state machine replacing traditional Loading UI.
+ */
+export class ParticleMorphLoader {
+  readonly group = new THREE.Group();
+  private readonly points: THREE.Points;
+  private readonly geo: THREE.BufferGeometry;
+  private readonly mat: THREE.ShaderMaterial;
+  private readonly aFromPos: THREE.BufferAttribute;
+  private readonly aProxyPos: THREE.BufferAttribute;
+  private readonly aToPos: THREE.BufferAttribute;
+  private readonly aFromColor: THREE.BufferAttribute;
+  private readonly aProxyColor: THREE.BufferAttribute;
+  private readonly aToColor: THREE.BufferAttribute;
+
+  private phase: ParticleMorphPhase = 'idle';
+  private phaseTimer = 0;
+  private scatterDuration = 0.62;
+  private coalesceDuration = 0.78;
+  private loadProgress = 0;
+  private active = false;
+  private hasProxyCloud = false;
+
+  private readonly count: number;
+
+  constructor(scene: THREE.Scene, count = PARTICLE_COUNT, floorY = 0) {
+    this.count = count;
+    this.group.name = 'lingxi_particle_morph_loader';
+    this.group.visible = false;
+    scene.add(this.group);
+
+    this.geo = new THREE.BufferGeometry();
+    const attribute = () => new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    const seeds = new Float32Array(count * 4);
+
+    for (let i = 0; i < count; i++) {
+      seeds[i * 4] = Math.random();                     // phase offset [0..1]
+      seeds[i * 4 + 1] = 0.24 + Math.random() * 0.58;   // subtle aura drift radius
+      seeds[i * 4 + 2] = (Math.random() < 0.5 ? -1 : 1) * (0.75 + Math.random() * 1.45); // swirl speed
+      seeds[i * 4 + 3] = 0.62 + Math.random() * 1.15;   // size weight
+    }
+
+    this.aFromPos = attribute();
+    this.aProxyPos = attribute();
+    this.aToPos = attribute();
+    this.aFromColor = attribute();
+    this.aProxyColor = attribute();
+    this.aToColor = attribute();
+
+    this.geo.setAttribute('position', this.aFromPos);
+    this.geo.setAttribute('aProxyPos', this.aProxyPos);
+    this.geo.setAttribute('aToPos', this.aToPos);
+    this.geo.setAttribute('aFromColor', this.aFromColor);
+    this.geo.setAttribute('aProxyColor', this.aProxyColor);
+    this.geo.setAttribute('aToColor', this.aToColor);
+    this.geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uFloorY: { value: floorY },
+        uScatter: { value: 0 },     // 0 = on outgoing mesh, 1 = on target pre-baked particle proxy
+        uCoalesce: { value: 0 },    // 0 = on target proxy, 1 = locked on live loaded target mesh
+        uFade: { value: 1 },
+        uLoadProgress: { value: 0 },
+        uHasProxy: { value: 0 },    // 1 = real pre-baked character silhouette (ZERO generic spindle!)
+        uColorA: { value: new THREE.Color('#ae88ff') },
+        uColorB: { value: new THREE.Color('#fff1be') },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uFloorY;
+        attribute vec3 aProxyPos;
+        attribute vec3 aToPos;
+        attribute vec3 aFromColor;
+        attribute vec3 aProxyColor;
+        attribute vec3 aToColor;
+        attribute vec4 aSeed;
+
+        uniform float uTime;
+        uniform float uScatter;
+        uniform float uCoalesce;
+        uniform float uFade;
+        uniform float uLoadProgress;
+        uniform float uHasProxy;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uPixelRatio;
+
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vSpark;
+
+        vec3 fallbackNebula(vec4 s, float t, float prog) {
+          float h = fract(s.x * 73.17);
+          float tighten = mix(1.08, 0.65, prog);
+          float ang = s.x * 6.28318 + t * (1.2 + prog * 1.3) * s.z + h * 7.0;
+          float silhouette = (0.18 + 0.30 * sin(h * 3.14159)) * tighten;
+          float r = s.y * silhouette;
+          return vec3(cos(ang) * r, 0.08 + h * 1.62 + 0.05 * sin(t * 2.0 + s.x * 15.0), sin(ang) * r);
+        }
+
+        // Pre-baked target character particle hologram: keeps exact recognizable silhouette while breathing!
+        vec3 livingProxyPos(vec3 proxyP, vec4 s, float t, float prog) {
+          // Subtle living breath + delicate starlight tremor that tightens to crystal focus as load % -> 100%
+          float loosen = mix(1.0, 0.16, prog);
+          float breath = sin(t * 2.2 + proxyP.y * 3.5) * 0.008 * loosen;
+          float ang = s.x * 6.28318 + t * 1.6 * s.z;
+          // 12% of particles float gently as ascending energy dust around the silhouette; 88% stay razor-sharp on form!
+          float isAura = step(0.88, s.x);
+          vec3 microDrift = vec3(cos(ang), sin(t * 2.4 + s.x * 23.0) * 0.6, sin(ang)) * (0.009 + 0.055 * isAura) * loosen;
+          // Subtle holographic scan-ring pulse climbing up the character silhouette
+          float scanY = fract(t * 0.42) * 1.72;
+          float scanDist = (proxyP.y - scanY) / 0.075;
+          float scanBand = exp(-scanDist * scanDist);
+          vec3 scanExpand = normalize(vec3(proxyP.x, 0.0, proxyP.z) + vec3(1e-4, 0.0, 0.0)) * scanBand * 0.016 * loosen;
+          return proxyP + vec3(0.0, breath, 0.0) + microDrift + scanExpand;
+        }
+
+        void main() {
+          vec3 aFromPos = position;
+          float pDelay = aSeed.x * 0.28;
+          float sc = smoothstep(pDelay, min(1.0, pDelay + 0.72), uScatter);
+          float co = smoothstep(pDelay * 0.75, min(1.0, pDelay * 0.75 + 0.75), uCoalesce);
+
+          vec3 holdPos = (uHasProxy > 0.5)
+            ? livingProxyPos(aProxyPos, aSeed, uTime, uLoadProgress)
+            : fallbackNebula(aSeed, uTime, uLoadProgress);
+          holdPos.y += uFloorY;
+
+          // Phase 1: Outgoing character -> Target pre-baked character particle hologram (graceful curved arc)
+          vec3 pOut = mix(aFromPos, holdPos, sc);
+          float arcOut = sin(sc * 3.14159);
+          float arcAng = aSeed.x * 6.28318 + uTime * 2.8 + aFromPos.y * 4.0;
+          pOut += vec3(cos(arcAng), 0.22 * aSeed.x, sin(arcAng)) * arcOut * (uHasProxy > 0.5 ? 0.16 : 0.14);
+
+          // Phase 2+3: Target proxy hologram -> Final loaded live-posed mesh vertices
+          vec3 pFinal = mix(pOut, aToPos, co);
+          float arcIn = sin(co * 3.14159);
+          float inAng = aSeed.x * 6.28318 - uTime * 3.8 + aToPos.y * 5.0;
+          // Much tighter convergence when already on the target's exact pre-baked silhouette!
+          pFinal += vec3(cos(inAng), 0.12 * sin(inAng), sin(inAng)) * arcIn * (uHasProxy > 0.5 ? 0.045 * aSeed.y : 0.22 * aSeed.y);
+
+          // Holographic scanline highlight climbing the pre-baked silhouette during Loading
+          float scanY = fract(uTime * 0.42) * 1.72;
+          float scanDist = (pFinal.y - uFloorY - scanY) / 0.08;
+          float scanGlow = exp(-scanDist * scanDist) * (1.0 - co) * uHasProxy;
+
+          vec3 holdCol = (uHasProxy > 0.5)
+            ? mix(aProxyColor, uColorB, scanGlow * 0.65)
+            : mix(uColorA, uColorB, clamp(0.25 + 0.75 * sin(aSeed.x * 6.28 + uTime * 2.2) * 0.5 + 0.35, 0.0, 1.0));
+          vec3 c1 = mix(aFromColor, holdCol, sc);
+          vColor = mix(c1, aToColor, co * 0.85) * (1.0 + 0.42 * max(arcOut, arcIn) + 0.45 * scanGlow);
+          vSpark = 0.5 + 0.5 * sin(uTime * 6.0 + aSeed.x * 41.0);
+
+          vec4 mv = modelViewMatrix * vec4(pFinal, 1.0);
+          gl_Position = projectionMatrix * mv;
+
+          float basePx = uHasProxy > 0.5 ? 6.8 : 8.5;
+          float sizeFactor = mix(1.12, 0.70, co) * (0.82 + 0.38 * max(arcOut, scanGlow));
+          float px = (basePx * aSeed.w * sizeFactor * uPixelRatio) / max(0.45, -mv.z);
+          gl_PointSize = clamp(px, 1.3, 18.0);
+          vAlpha = uFade * mix(0.72, 1.0, max(vSpark, scanGlow));
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vSpark;
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+          if (d > 0.5) discard;
+          float core = exp(-d * d * 22.0);
+          float halo = (1.0 - smoothstep(0.04, 0.5, d)) * 0.55;
+          float a = (core + halo) * vAlpha;
+          vec3 col = vColor * (0.85 + 0.9 * core) + vec3(0.25, 0.28, 0.35) * core * vSpark;
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+    });
+
+    this.points = new THREE.Points(this.geo, this.mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 30;
+    this.group.add(this.points);
+  }
+
+  get currentPhase(): ParticleMorphPhase {
+    return this.phase;
+  }
+
+  get scatterProgress(): number {
+    return this.mat.uniforms.uScatter.value;
+  }
+
+  get isActive(): boolean {
+    return this.active;
+  }
+
+  setProgress(p: number): void {
+    this.loadProgress = THREE.MathUtils.clamp(p, 0, 1);
+    this.mat.uniforms.uLoadProgress.value = this.loadProgress;
+  }
+
+  /** Enter particle state immediately using target's pre-baked 3D character particle silhouette! */
+  beginLoadingState(
+    outgoingRoot: THREE.Object3D | null,
+    themeColorA: string,
+    themeColorB: string,
+    targetProxyCloud?: SampledSurfaceCloud | null,
+  ): void {
+    this.active = true;
+    this.group.visible = true;
+    this.mat.uniforms.uColorA.value.set(themeColorA);
+    this.mat.uniforms.uColorB.value.set(themeColorB);
+    this.loadProgress = 0.04;
+    this.mat.uniforms.uLoadProgress.value = 0.04;
+
+    this.hasProxyCloud = false;
+    this.mat.uniforms.uHasProxy.value = 0;
+    if (targetProxyCloud) this.setTargetProxyCloud(targetProxyCloud);
+
+    if (outgoingRoot) {
+      sampleObjectSurfaceCloud(outgoingRoot, themeColorA, themeColorB, this.count,
+        this.aFromPos.array as Float32Array, this.aFromColor.array as Float32Array);
+      this.aFromPos.needsUpdate = true;
+      this.aFromColor.needsUpdate = true;
+
+      this.phase = 'scatter';
+      this.phaseTimer = 0;
+      this.mat.uniforms.uScatter.value = 0;
+      this.mat.uniforms.uCoalesce.value = 0;
+      this.mat.uniforms.uFade.value = 0;
+    } else {
+      this.phase = 'loading';
+      this.phaseTimer = 0;
+      this.mat.uniforms.uScatter.value = 1;
+      this.mat.uniforms.uCoalesce.value = 0;
+      this.mat.uniforms.uFade.value = 1;
+    }
+  }
+
+  /** Hot-swap in target's pre-baked character particle silhouette if it finished fetching 2ms after start. */
+  setTargetProxyCloud(cloud: SampledSurfaceCloud): void {
+    if (cloud.count !== this.count) return;
+    this.aProxyPos.array.set(cloud.positions);
+    this.aProxyColor.array.set(cloud.colors);
+    this.aProxyPos.needsUpdate = true;
+    this.aProxyColor.needsUpdate = true;
+    this.hasProxyCloud = true;
+    this.mat.uniforms.uHasProxy.value = 1;
+  }
+
+  /** Target model is loaded & posed: sample its surface and coalesce every particle onto it! */
+  coalesceIntoTarget(
+    targetRoot: THREE.Object3D,
+    themeColorA: string,
+    themeColorB: string,
+  ): void {
+    sampleObjectSurfaceCloud(targetRoot, themeColorA, themeColorB, this.count,
+      this.aToPos.array as Float32Array, this.aToColor.array as Float32Array);
+    this.aToPos.needsUpdate = true;
+    this.aToColor.needsUpdate = true;
+
+    this.mat.uniforms.uColorA.value.set(themeColorA);
+    this.mat.uniforms.uColorB.value.set(themeColorB);
+    this.mat.uniforms.uScatter.value = 1;
+    this.mat.uniforms.uCoalesce.value = 0;
+    this.mat.uniforms.uFade.value = 1;
+    this.loadProgress = 1;
+    this.mat.uniforms.uLoadProgress.value = 1;
+
+    this.phase = 'coalesce';
+    this.phaseTimer = 0;
+    this.active = true;
+    this.group.visible = true;
+  }
+
+  hide(): void {
+    this.active = false;
+    this.phase = 'idle';
+    this.group.visible = false;
+  }
+
+  /**
+   * Step particle simulation. Returns `materializeFactor` (0..1) during coalesce so the caller
+   * can reveal the solid mesh right as particles converge onto its skin.
+   */
+  update(dt: number): { phase: ParticleMorphPhase; materializeFactor: number; spinBoost: number } {
+    this.mat.uniforms.uTime.value += dt;
+    if (!this.active || this.phase === 'idle') {
+      return { phase: 'idle', materializeFactor: 1, spinBoost: 0 };
+    }
+
+    this.phaseTimer += dt;
+
+    if (this.phase === 'scatter') {
+      const u = THREE.MathUtils.clamp(this.phaseTimer / this.scatterDuration, 0, 1);
+      const eased = u * u * (3 - 2 * u);
+      this.mat.uniforms.uScatter.value = eased;
+      this.mat.uniforms.uCoalesce.value = 0;
+      this.mat.uniforms.uFade.value = THREE.MathUtils.smoothstep(u, 0, 0.24);
+      if (u >= 1) {
+        this.phase = 'loading';
+        this.phaseTimer = 0;
+      }
+      return { phase: this.phase, materializeFactor: 0, spinBoost: 0.35 * (1 - u) };
+    }
+
+    if (this.phase === 'loading') {
+      this.mat.uniforms.uScatter.value = 1;
+      this.mat.uniforms.uCoalesce.value = 0;
+      this.mat.uniforms.uFade.value = 0.92 + 0.08 * Math.sin(this.phaseTimer * 4.0);
+      return { phase: 'loading', materializeFactor: 0, spinBoost: this.hasProxyCloud ? 0.08 : 0.22 };
+    }
+
+    if (this.phase === 'coalesce') {
+      const u = THREE.MathUtils.clamp(this.phaseTimer / this.coalesceDuration, 0, 1);
+      const co = 1 - Math.pow(1 - u, 3);
+      this.mat.uniforms.uCoalesce.value = co;
+      const materializeFactor = THREE.MathUtils.smoothstep(u, this.hasProxyCloud ? 0.25 : 0.50, 0.92);
+      const fadeOut = 1 - THREE.MathUtils.smoothstep(u, 0.68, 1.0);
+      this.mat.uniforms.uFade.value = fadeOut;
+      if (u >= 1) {
+        this.hide();
+        return { phase: 'idle', materializeFactor: 1, spinBoost: 0 };
+      }
+      return { phase: 'coalesce', materializeFactor, spinBoost: (this.hasProxyCloud ? 0.14 : 0.45) * (1 - u) };
+    }
+
+    return { phase: 'idle', materializeFactor: 1, spinBoost: 0 };
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    this.mat.dispose();
+    this.group.parent?.remove(this.group);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic Foot-Sole Contact Shadow Imprint (ported from foot-study studio.js)
+// ---------------------------------------------------------------------------
+
+export interface ContactImprintHandle {
+  texture: THREE.DataTexture;
+  worldSpan: number;
+  updateFromObject: (root: THREE.Object3D, floorY?: number) => void;
+  clear: () => void;
+  dispose: () => void;
+}
+
+export function createDynamicContactImprint(
+  worldSpan = 1.65,
+  resolution = 128,
+  maxLift = 0.085,
+): ContactImprintHandle {
+  const bytes = new Uint8Array(resolution * resolution);
+  const field = new Float32Array(resolution * resolution);
+  const texture = new THREE.DataTexture(bytes, resolution, resolution, THREE.RedFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+
+  const LEVELS = 12;
+  const stamps: Array<Array<number>> = [];
+  for (let k = 0; k <= LEVELS; k++) {
+    const r = Math.min(10, 3 + Math.round(k * 0.45));
+    const flat: number[] = [];
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const q = (dx * dx + dy * dy) / (r * r);
+        if (q < 1) {
+          flat.push(dx + dy * resolution, Math.exp(-q * 4.2) * Math.exp(-k * 0.34));
+        }
+      }
+    }
+    stamps.push(flat);
+  }
+
+  const v = new THREE.Vector3();
+  const invSpan = resolution / worldSpan;
+  const half = resolution * 0.5;
+
+  function updateFromObject(root: THREE.Object3D, floorY = 0): void {
+    field.fill(0);
+    root.updateWorldMatrix(true, true);
+
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+      if (/outline|shadow|floor|imprint/i.test(mesh.name)) return;
+      const pos = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+      if (!pos) return;
+      const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null;
+      const mat = mesh.matrixWorld;
+      const stride = pos.count > 26000 ? 4 : pos.count > 12000 ? 2 : 1;
+
+      for (let i = 0; i < pos.count; i += stride) {
+        if (skinned) skinned.getVertexPosition(i, v);
+        else v.fromBufferAttribute(pos, i);
+        v.applyMatrix4(mat);
+        const h = v.y - floorY;
+        if (h < -0.025 || h > maxLift) continue;
+        const gx = Math.round(half + v.x * invSpan);
+        const gz = Math.round(half + v.z * invSpan);
+        if (gx < 11 || gx >= resolution - 11 || gz < 11 || gz >= resolution - 11) continue;
+        const lvl = Math.min(LEVELS, Math.max(0, Math.round((Math.max(0, h) / maxLift) * LEVELS)));
+        const st = stamps[lvl];
+        const base = gx + gz * resolution;
+        for (let j = 0; j < st.length; j += 2) {
+          const idx = base + st[j];
+          if (st[j + 1] > field[idx]) field[idx] = st[j + 1];
+        }
+      }
+    });
+
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.min(255, Math.round(255 * Math.pow(field[i], 0.68)));
+    }
+    texture.needsUpdate = true;
+  }
+
+  function clear(): void {
+    bytes.fill(0);
+    texture.needsUpdate = true;
+  }
+
+  return {
+    texture,
+    worldSpan,
+    updateFromObject,
+    clear,
+    dispose: () => texture.dispose(),
+  };
+}

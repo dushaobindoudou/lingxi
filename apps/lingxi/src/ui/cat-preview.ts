@@ -6,6 +6,8 @@ export interface CatPreviewController {
   setActive(active: boolean): void;
   triggerPet(): void;
   isJustDragged(): boolean;
+  openLightbox(): boolean;
+  closeLightbox(): void;
 }
 
 const PET_CLIPS = ['pet-head', 'paw-wave', 'head-bump'] as const;
@@ -53,6 +55,7 @@ export function setupCatPreview(): CatPreviewController {
   const large = document.querySelector<HTMLCanvasElement>('#cat-live-large')!;
   const poster = document.getElementById('lightbox-pet-img')!;
   const loader = document.getElementById('cat-live-loader')!;
+  const largeLoader = document.getElementById('lightbox-cat-loader');
   let model = 'lingxi', coat = 'lingxi';
   const supported = isTauri() || import.meta.env.VITE_LINGXI_KITTEN === '1';
   let active = false, busy = false, ready = false;
@@ -122,6 +125,7 @@ export function setupCatPreview(): CatPreviewController {
       if (large?.parentElement?.getClientRects().length) {
         draw(large, frame);
         poster.hidden = true;
+        if (largeLoader) largeLoader.hidden = true;
       }
       failures = 0;
       if (!ready && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -138,7 +142,9 @@ export function setupCatPreview(): CatPreviewController {
       failures = isTauri() ? failures + 1 : 4;
       if (failures >= 4) {
         loader.hidden = true;
-        still.hidden = ready;
+        if (largeLoader) largeLoader.hidden = true;
+        still.hidden = ready || !visible();
+        if (poster && large?.parentElement?.getClientRects().length) poster.hidden = false;
       }
     } finally {
       if (url) URL.revokeObjectURL(url);
@@ -153,8 +159,9 @@ export function setupCatPreview(): CatPreviewController {
     y = .44;
     ready = false;
     if (large) large.hidden = true;
+    if (largeLoader) largeLoader.hidden = true;
     canvas.hidden = true;
-    still.hidden = !visible();
+    still.hidden = true;
     loader.hidden = !visible() || !supported;
     if (visible()) void render();
     else if (isTauri()) void invoke('stop_kitten').catch(() => {});
@@ -248,6 +255,20 @@ export function setupCatPreview(): CatPreviewController {
     },
     isJustDragged() {
       return performance.now() < justDraggedUntil;
+    },
+    openLightbox() {
+      if (!visible() || !supported) return false;
+      if (!large?.parentElement?.getClientRects().length) return false;
+      if (large) large.hidden = true;
+      poster.hidden = true;
+      if (largeLoader) largeLoader.hidden = false;
+      failures = 0;
+      previous = 0;
+      void render();
+      return true;
+    },
+    closeLightbox() {
+      if (largeLoader) largeLoader.hidden = true;
     },
   };
 }

@@ -106,7 +106,7 @@ PY
   else
     note "${MCP_JSON} 不存在，跳过"
   fi
-  for s in lingxi lingxi-authoring lingxi-workbuddy; do
+  for s in lingxi lingxi-authoring lingxi-health lingxi-dance lingxi-lines lingxi-workbuddy; do
     if [ -L "${SKILLS_DIR}/${s}" ]; then
       if [ "${DRY_RUN}" = 1 ]; then
         note "会删除软链 ${SKILLS_DIR}/${s}"
@@ -259,7 +259,7 @@ sys.exit(0 if isinstance(data, dict) and os.environ['HASH'] + '::lingxi' in data
     log "闸门：这个哈希已被信任"
   else
     echo
-    echo "  ⚠️  这个 server 还没被信任 —— 现在 MCP 那 13 个工具在会话里不会出现。"
+    echo "  ⚠️  这个 server 还没被信任 —— 现在 MCP 那 18 个工具在会话里不会出现。"
     echo "      配置哈希：${HASH:0:16}…"
     echo "      放行方式：连接器管理页右上角 → 自定义连接器 → lingxi → 「信任」"
     echo "      （skill 那条路不受影响，现在就能用。）"
@@ -278,8 +278,13 @@ echo "2. skill（~/.workbuddy/skills/）"
 link_skill() {
   local name="$1" src="$2" dest="${SKILLS_DIR}/$1"
   if [ -e "${dest}" ] && [ ! -L "${dest}" ]; then
-    echo "✗ ${dest} 是普通目录，安装器不覆盖它；请手动确认后重跑" >&2
-    exit 1
+    # 应用「一键接入」会写托管副本（带 .lingxi-installed 戳）；换成跟随仓库的软链不丢东西。
+    if [ -f "${dest}/.lingxi-installed" ] && cmp -s "${dest}/SKILL.md" "${dest}/.lingxi-installed"; then
+      [ "${DRY_RUN}" = 1 ] || rm -rf "${dest}"
+    else
+      echo "✗ ${dest} 是普通目录且内容被改过，安装器不覆盖它；请手动确认后重跑" >&2
+      exit 1
+    fi
   fi
   if [ "${DRY_RUN}" = 1 ]; then
     note "会软链 ${dest} → ${src}"
@@ -289,7 +294,7 @@ link_skill() {
     log "${dest} → ${src}"
   fi
 }
-for s in lingxi lingxi-authoring; do
+for s in lingxi lingxi-authoring lingxi-health lingxi-dance lingxi-lines; do
   link_skill "${s}" "${SKILL_SRC}/${s}"
 done
 link_skill lingxi-workbuddy "${HOST_SKILLS}/lingxi-workbuddy"

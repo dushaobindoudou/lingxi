@@ -1,7 +1,10 @@
+import { HumanLoading } from './fx/human-loading.ts';
 import { GroundContact } from './human-contact.ts';
 import { HumanStageFx } from './fx/human-stage.ts';
 import { HumanBodyRain3D } from './fx/human-body-rain.ts';
 import { HumanUltimateFx3D } from './fx/human-ultimate-fx.ts';
+import { CLOTH_FURY_ON_PULL } from './fx/cloth-fury-fx.ts';
+import { fxMusic } from './fx/fx-music.ts';
 import { WardrobeGesture, coveredAt, type GestureResult } from './wardrobe-gesture.ts';
 import { RainOverlay, rainEnabled, rainParamsFromLooks } from './human-rain.ts';
 // Desktop companion WebGL renderer for humanoid characters (Silk & Shade Anime Toon v3).
@@ -127,6 +130,7 @@ export function createHumanRenderer(
 
   let webgl: THREE.WebGLRenderer | null = null;
   const scene = new THREE.Scene();
+  const morph = matchMedia('(prefers-reduced-motion: reduce)').matches ? null : new HumanLoading(scene);
   const pivot = new THREE.Group();
   scene.add(pivot);
   const bodyRain3D = new HumanBodyRain3D(scene);
@@ -145,6 +149,10 @@ export function createHumanRenderer(
   let canvasH = 420;
   let canvasLeft = 0;
   let canvasTop = 0;
+  ultimateFx3D.setScreenAnchorProvider(() => ({
+    x: canvasLeft + canvasW * 0.5,
+    y: canvasTop + canvasH * 0.46,
+  }));
   let footAnchorY = 0.90;
   let modelHeight = 1.65;
   let modelWidth = 0.72;
@@ -155,6 +163,8 @@ export function createHumanRenderer(
 
   // Smooth desktop kinematics & foot-locked bipedal locomotion
   let pos = { x: viewportW * 0.5, y: viewportH * 0.78 };
+  let lastHeadingPos: { x: number; y: number } | null = null;
+  let lastMoveHeading = 0;
   const locomotion = new HumanLocomotionEngine();
   const stageFx=new HumanStageFx();
   let lastGait = 'idle';
@@ -283,6 +293,8 @@ export function createHumanRenderer(
     fabricSpring.cancel();
     currentModel = id;
     const token = ++loadToken;
+    stageFx.clear();
+    morph?.begin(id, bundle);
     return new Promise<void>((resolve, reject) => {
       loader.load(
         HUMAN_MODEL_URL[id],
@@ -329,6 +341,7 @@ export function createHumanRenderer(
             modelHeight = THREE.MathUtils.clamp(Math.max(groundedHead.y + 0.08, headW.y), 1.38, 1.95);
             modelWidth = 0.74;
 
+            morph?.attach(bundle);
             stageFx.entrance(nextAnim);
             previousContact=null; footOffset=0;
             locomotion.reset(pos);
@@ -336,23 +349,28 @@ export function createHumanRenderer(
             updateCameraFraming();
             applyCanvasTransform();
             if (webgl) {
-              bundle.renderKnitTransfer(webgl, camera);
+              if (bundle.root.visible) bundle.renderKnitTransfer(webgl, camera);
               webgl.render(scene, camera);
-              refreshHitMask();
+              if (!morph?.active) refreshHitMask();
               bundle.preparePicking(webgl,camera);
             }
             resolve();
           } catch (error) {
+            if (disposed || token !== loadToken) { resolve(); return; }
+            morph?.cancel();
             onFailure?.(error);
             reject(error);
           }
         },
-        undefined,
+        event => {
+          if (!disposed && token === loadToken) morph?.progress(event);
+        },
         (error) => {
           if (disposed || token !== loadToken) {
             resolve();
             return;
           }
+          morph?.cancel();
           onFailure?.(error);
           reject(error);
         },
@@ -382,6 +400,7 @@ export function createHumanRenderer(
   }
 
   function hitTest(point: { x: number; y: number }, precise = false): boolean {
+    if (morph?.active) return false;
     const { u, v } = localUV(point);
     if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
     if (!hitAlpha) {
@@ -404,7 +423,7 @@ export function createHumanRenderer(
   }
 
   function pickZoneAtPoint(point: { x: number; y: number }) {
-    if (!bundle) return null;
+    if (!bundle || morph?.active) return null;
     const { u, v } = localUV(point);
     if (u < 0 || u > 1 || v < 0 || v > 1) return null;
     const ndcX = u * 2 - 1;
@@ -482,7 +501,7 @@ export function createHumanRenderer(
     endFabricPull(cancel=false) {
       const result=gesture?.finish(cancel);
       gesture=null;
-      if(result?.snapped)animator?.playAction('fabric-react');
+      if(result?.snapped)animator?.playAction(CLOTH_FURY_ON_PULL ? 'cloth-fury' : 'fabric-react');
       return result??null;
     },
     setPropEnvironment(opts) {
@@ -491,7 +510,11 @@ export function createHumanRenderer(
         propForceRain = opts.forceRain;
         applyEffectiveLooks();
       }
-      if (typeof opts.sfxEnabled === 'boolean') silkSfx.enabled = opts.sfxEnabled;
+      if (typeof opts.sfxEnabled === 'boolean') {
+        silkSfx.enabled = opts.sfxEnabled;
+        fxMusic.enabled = opts.sfxEnabled;
+        if (!opts.sfxEnabled) fxMusic.stop();
+      }
     },
   };
 
@@ -544,10 +567,13 @@ export function createHumanRenderer(
       targetCamPitch = CAMERA_ELEVATION[id] ?? CAMERA_ELEVATION.game;
     },
     playAction(id: string) {
-      return animator?.playAction(id) ?? false;
+      const ok = animator?.playAction(id) ?? false;
+      if (ok) fxMusic.playForAction(id);
+      return ok;
     },
     cancelAction() {
       animator?.cancelAction();
+      fxMusic.stop();
     },
     playExpression(name: string, holdMs?: number) {
       return animator?.playExpression(name, holdMs) ?? false;
@@ -575,10 +601,14 @@ export function createHumanRenderer(
       };
     },
     locomotionPace() {
-      return HumanLocomotionEngine.walkPaceForHeight(visibleCharHeightPx);
+      const base = HumanLocomotionEngine.walkPaceForHeight(visibleCharHeightPx);
+      const scale = Math.hypot(Math.cos(lastMoveHeading), Math.sin(lastMoveHeading) * 0.56);
+      return base * scale;
     },
     sprintPace() {
-      return HumanLocomotionEngine.sprintPaceForHeight(visibleCharHeightPx);
+      const base = HumanLocomotionEngine.sprintPaceForHeight(visibleCharHeightPx);
+      const scale = Math.hypot(Math.cos(lastMoveHeading), Math.sin(lastMoveHeading) * 0.62);
+      return base * scale;
     },
     pettingHitTest,
     boopAt,
@@ -604,7 +634,7 @@ export function createHumanRenderer(
         camera: cameraPreset,
         gait: lastGait,
         frames: renderedFrames,
-        actions: HUMAN_ACTIONS.map((a) => ({
+        actions: HUMAN_ACTIONS.filter((a) => CLOTH_FURY_ON_PULL || a.id !== 'cloth-fury').map((a) => ({
           id: a.id,
           name: a.label,
           label: a.label,
@@ -630,8 +660,24 @@ export function createHumanRenderer(
       const realDt = Math.min(0.25, Math.max(0.001, deltaSeconds || 0.016));
       const dt = Math.min(0.05, realDt);
 
+      if (lastHeadingPos) {
+        const hdx = state.position.x - lastHeadingPos.x;
+        const hdy = state.position.y - lastHeadingPos.y;
+        if (Math.hypot(hdx, hdy) > 0.25) {
+          lastMoveHeading = Math.atan2(hdy, hdx);
+        }
+      }
+      lastHeadingPos = { x: state.position.x, y: state.position.y };
+
       pos.x = state.position.x;
       pos.y = state.position.y;
+
+      morph?.update(realDt);
+      if (morph?.active && !bundle?.root.visible) {
+        applyCanvasTransform();
+        webgl.render(scene, camera);
+        return;
+      }
 
       const playing = animator?.playingAction ?? null;
       const loco = locomotion.step({
@@ -646,6 +692,9 @@ export function createHumanRenderer(
         cursor,
         pinnedByAction: Boolean(playing && !playing.legFree) || fabricSpring.active || Boolean(gesture),
       });
+      if (loco.moveBlend < 0.04) {
+        lastMoveHeading = 0;
+      }
       lastGait = loco.gait;
 
       if (Math.abs(targetCamPitch - camPitch) > 0.0005) {
@@ -777,6 +826,7 @@ export function createHumanRenderer(
       webgl.render(scene, camera);
       if(animator)stageFx.draw(currentModel,animator,camera,canvas,loco);
       renderedFrames++;
+      if (morph?.active) return; // Particle pixels must never enter the click-through mask.
 
       // Throttle CPU alpha readback aggressively while moving (420ms unless cursor is over canvas)
       const now = performance.now();
@@ -790,6 +840,7 @@ export function createHumanRenderer(
     dispose() {
       disposed = true;
       loadToken++;
+      morph?.dispose();
       bundle?.dispose();
       bundle = null;
       animator = null;

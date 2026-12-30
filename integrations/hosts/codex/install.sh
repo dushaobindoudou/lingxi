@@ -7,7 +7,7 @@
 #   1. 备份 ~/.codex/config.toml（带时间戳，从不覆盖旧备份）
 #   2. notify 合并为 fanout：保留你现有的通知程序，灵犀排在它后面并行触发
 #   3. 追加/更新 [mcp_servers.lingxi]（LINGXI_AGENT=codex 身份）
-#   4. 安装两层 skill 到 ~/.codex/skills/：系统层 lingxi、lingxi-authoring，宿主层 lingxi-codex
+#   4. 安装两层 skill 到 ~/.codex/skills/：系统层 lingxi、lingxi-authoring、lingxi-health、lingxi-dance、lingxi-lines，宿主层 lingxi-codex
 #      （符号链接，git pull 即更新；分层见 integrations/hosts/PLUGIN-STANDARD.md 六）
 #
 #   ./install.sh            # 正常安装
@@ -60,7 +60,29 @@ fi
 # ---------- 2. notify fanout：一个槽位跑两个程序，既有的在前 ----------
 # Codex 的 notify 只接受一个程序。覆盖式安装会静默杀掉用户已有的通知器——这是不可接受的，
 # 所以把 notify 指向生成的 fanout 脚本：原程序拿完整载荷照跑，灵犀并行排在后面。
-CURRENT_NOTIFY_LINE="$(grep -E '^[[:space:]]*notify[[:space:]]*=' "$CONFIG" | tail -1 || true)"
+notify_array_repr() {
+  python3 - "$1" <<'PYEOF'
+import sys
+try:
+    import tomllib
+    with open(sys.argv[1], "rb") as handle:
+        data = tomllib.load(handle)
+    value = data.get("notify")
+    if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+        print(repr(value))
+except Exception:
+    pass
+PYEOF
+}
+# Codex 0.179+ 允许 notify 写成多行 TOML 数组（外层包装器把原通知器放进 --previous-notify）。
+# 用 tomllib 读整个数组，再转成 Python 列表字面量供下面的 ast.literal_eval 解析。
+CURRENT_NOTIFY_LINE=""
+_notify_repr="$(notify_array_repr "$CONFIG")"
+if [ -n "$_notify_repr" ]; then
+  CURRENT_NOTIFY_LINE="notify = $_notify_repr"
+else
+  CURRENT_NOTIFY_LINE="$(grep -E '^[[:space:]]*notify[[:space:]]*=' "$CONFIG" | tail -1 || true)"
+fi
 
 # Other Codex integrations may wrap the existing notify and keep it in a
 # --previous-notify argument. Preserve that wrapper when it already reaches
@@ -144,7 +166,8 @@ fi
 previous_from_backup() {
   local bak line cmd
   for bak in $(ls "$CONFIG".bak-lingxi-* 2>/dev/null); do
-    line="$(grep -E '^[[:space:]]*notify[[:space:]]*=' "$bak" | tail -1 || true)"
+    line="$(notify_array_repr "$bak")"
+    if [ -n "$line" ]; then line="notify = $line"; else line="$(grep -E '^[[:space:]]*notify[[:space:]]*=' "$bak" | tail -1 || true)"; fi
     [ -n "$line" ] || continue
     cmd="$(notify_line_to_shell "$line")" || continue
     case "$cmd" in
@@ -307,6 +330,9 @@ link_skill() {
 [ "$DRY_RUN" = 1 ] || mkdir -p "$CODEX_DIR/skills"
 link_skill lingxi "$REPO/integrations/skills/lingxi"
 link_skill lingxi-authoring "$REPO/integrations/skills/lingxi-authoring"
+link_skill lingxi-health "$REPO/integrations/skills/lingxi-health"
+link_skill lingxi-dance "$REPO/integrations/skills/lingxi-dance"
+link_skill lingxi-lines "$REPO/integrations/skills/lingxi-lines"
 link_skill lingxi-codex "$REPO/integrations/hosts/codex/skills/lingxi-codex"
 
 echo

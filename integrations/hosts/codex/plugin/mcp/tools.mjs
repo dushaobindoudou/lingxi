@@ -348,22 +348,178 @@ export const tools = [
     },
   },
   {
+    name: 'lingxi_wellness',
+    description:
+      'Read the user\'s live AI usage load (continuous active minutes, today active minutes, ' +
+      '15m/60m interaction frequency, recent failure/frustration streak, cooldown, adaptiveHealth) ' +
+      'and inferred healthy behavior recommendations (calm_down / hydrate / stand_stretch / ' +
+      'walk_around / eye_rest / wind_down). More than advice: pass nudge:true to DRIVE ' +
+      'Lingxi\'s built-in health reminder channel - the desktop companion itself shows the 健康关怀 ' +
+      'bubble, expression, action and system notification (when hidden), and records the 25-minute ' +
+      'cooldown. Use nudge:true when the user explicitly asks to be reminded now (e.g. 提醒我喝水 / ' +
+      '起来走走 / 看看远处) or when shouldNudgeNow is true at a natural pause. Omit kind to use the ' +
+      'inferred primaryRecommendation, or pass kind for an explicitly requested action. Pass text ' +
+      'for a personalised short line (<=120 chars) and force:true only when the user explicitly ' +
+      'asks for an immediate reminder (bypasses cooldown/away; requires trusted permission). ' +
+      'Do not send a duplicate lingxi_say after nudge succeeds. ackKind is only for a manual ' +
+      'reminder you delivered yourself, or "break" when the user took a rest.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nudge: {
+          type: 'boolean',
+          description: 'Deliver a built-in health reminder through Lingxi now (bubble + expression + action + notification if hidden) and record cooldown.',
+        },
+        kind: {
+          type: 'string',
+          enum: ['calm_down', 'hydrate', 'stand_stretch', 'walk_around', 'eye_rest', 'wind_down'],
+          description: 'With nudge:true, request a specific health action; omit to use the inferred primaryRecommendation.',
+        },
+        text: {
+          type: 'string',
+          maxLength: 120,
+          description: 'With nudge:true, optional custom short line spoken by the companion (<=120 chars, no character-name prefix).',
+        },
+        force: {
+          type: 'boolean',
+          description: 'With nudge:true, bypass cooldown/away checks. Use ONLY when the user explicitly asks for an immediate reminder; requires trusted agent permission.',
+        },
+        ackKind: {
+          type: 'string',
+          enum: ['calm_down', 'hydrate', 'stand_stretch', 'walk_around', 'eye_rest', 'wind_down', 'break'],
+          description: 'Optional: mark that you just delivered a gentle nudge yourself (or pass "break" when the user took a rest) to start the 25-minute cooldown.',
+        },
+      },
+    },
+    async run({ nudge, kind, text, force, ackKind } = {}) {
+      if (nudge) {
+        const payload = {};
+        if (kind) payload.kind = kind;
+        if (text) payload.text = text;
+        if (force) payload.force = true;
+        const result = await bridge.nudgeWellness(payload);
+        const snapshot = result?.snapshot ?? result;
+        const delivered = result?.delivered === true;
+        const summary = delivered
+          ? `Health reminder delivered by Lingxi (${result.kind}): ${result.text ?? ''}${result.force ? ' [forced]' : ''}; 25-minute cooldown started.`
+          : `Health reminder not delivered (${result?.reason ?? 'unknown'})${result?.cooldownRemainingMinutes ? `, ${result.cooldownRemainingMinutes}m cooldown remaining` : ''}. ${result?.hint ?? ''}`.trim();
+        return ok(summary, result ?? snapshot);
+      }
+      const snapshot = ackKind ? await bridge.ackWellness(ackKind) : await bridge.wellness();
+      const top = snapshot.primaryRecommendation;
+      const summary = ackKind
+        ? `Wellness nudge recorded (${ackKind}); next auto-nudge after ${snapshot.cooldownRemainingMinutes ?? 25} min.`
+        : top
+          ? `Active ${snapshot.continuousActiveMinutes ?? 0}m (${snapshot.interactionsLast15m ?? 0} turns/15m, cadence=${snapshot.cadence ?? 'steady'}): suggest ${top.kind} (${top.title}). Call with nudge:true to deliver it through Lingxi.`
+          : `Active ${snapshot.continuousActiveMinutes ?? 0}m (${snapshot.interactionsLast15m ?? 0} turns/15m, cadence=${snapshot.cadence ?? 'idle'}): user looks balanced. adaptiveHealth=${snapshot.adaptiveHealth === true}.`;
+      return ok(summary, snapshot);
+    },
+  },
+  {
     name: 'lingxi_look',
     description:
-      'Change how the cat is framed: camera angle and theme. Mostly cosmetic, but the camera ' +
-      'genuinely changes how much of its face you can see - 仰视 and 平视 read as eye contact, ' +
-      'game and overhead read as watching it go about its business.',
+      'Change how the companion is framed or styled: camera angle, theme/skin, companion form, ' +
+      'character model, or character wardrobe/appearance details (humanLooks).',
     inputSchema: {
       type: 'object',
       properties: {
         camera: { type: 'string', description: 'Camera preset id from lingxi_capabilities.' },
         skin: { type: 'string', description: 'Theme id from lingxi_capabilities.' },
+        form: { type: 'string', enum: ['cat', 'human'], description: 'Switch between cat and humanoid companion.' },
+        humanModel: { type: 'string', description: 'Humanoid character id (keqing, huangquan, jinliu, yaemiko, raiden, furina).' },
+        humanLooks: {
+          type: 'object',
+          description: 'Wardrobe & appearance detail overrides merged onto the active humanoid character (e.g. hosiery, hosieryPreset, knitPattern, cuffDesign, hosieryDenier, hosieryGloss, shoes, outfit, hair, raindrops, wind, or custom keys).',
+        },
+        kittenModel: { type: 'string', description: '3D cat body id (lingxi, a, b, c, e).' },
+        kittenCoat: { type: 'string', description: '3D cat coat id (lingxi, original, or 0..35).' },
+        accessory: { type: 'string', description: 'Accessory id (bell-collar, ribbon, scarf, sprout, flower, none).' },
       },
     },
-    async run({ camera, skin }) {
-      if (!camera && !skin) throw new Error('Give a camera, a skin, or both.');
-      const result = await bridge.control({ ...(camera ? { camera } : {}), ...(skin ? { skin } : {}) });
+    async run({ camera, skin, form, humanModel, humanLooks, kittenModel, kittenCoat, accessory }) {
+      const patch = {
+        ...(camera ? { camera } : {}),
+        ...(skin ? { skin } : {}),
+        ...(form ? { form } : {}),
+        ...(humanModel ? { humanModel } : {}),
+        ...(humanLooks ? { humanLooks } : {}),
+        ...(kittenModel ? { kittenModel } : {}),
+        ...(kittenCoat ? { kittenCoat } : {}),
+        ...(accessory ? { accessory } : {}),
+      };
+      if (!Object.keys(patch).length) throw new Error('Provide at least one appearance field to change.');
+      const result = await bridge.control(patch);
       return ok(`Applied: ${result.applied?.join(', ')}`);
+    },
+  },
+  {
+    name: 'lingxi_configure',
+    description:
+      'Read or customize ANY Lingxi setting and character detail: scale, visible, camera, scene ' +
+      '(system/atelier/mist/dusk/night/guofeng), autoEffects (automatic surprise FX), healthPlan ' +
+      '(adaptive wellness nudges), form, humanModel, humanLooks (wardrobe/hosiery/shoes/outfit/rain/wind/custom keys), ' +
+      'humanName, humanLines (per-character custom speech lines; keys keqing/huangquan/jinliu/yaemiko/raiden/furina, <=8 lines each, empty array restores defaults), ' +
+      'humanGame (butterfly/stargaze/breeze/rain/touch/none), kittenModel, kittenCoat, accessory, ' +
+      'catName, catPersonality, behaviorPreset (quiet/balanced/lively), personalityTraits, voice, and ' +
+      'inputAvoidance. Call with no arguments to inspect all current settings and available options.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scale: { type: 'number', enum: [0.25, 0.5, 1], description: 'Desktop size preset.' },
+        visible: { type: 'boolean', description: 'Show or hide the desktop companion.' },
+        resetPosition: { type: 'boolean', description: 'Recenter the companion on the desktop floor/work area.' },
+        camera: { type: 'string', description: 'Camera angle preset.' },
+        skin: { type: 'string', description: 'Cat theme/skin id from lingxi_capabilities.' },
+        scene: { type: 'string', enum: ['system', 'atelier', 'mist', 'dusk', 'night', 'guofeng'], description: 'Studio & speech-bubble space backdrop theme (includes traditional Chinese guofeng courtyard and system dark/light sync).' },
+        autoEffects: { type: 'boolean', description: 'Enable or disable automatic surprise FX performances and musical cues.' },
+        healthPlan: { type: 'boolean', description: 'Enable or disable adaptive frequency/duration-based health care reminders.' },
+        form: { type: 'string', enum: ['cat', 'human'], description: 'Companion form.' },
+        humanModel: { type: 'string', description: 'Humanoid character id.' },
+        humanLooks: { type: 'object', description: 'Arbitrary key-value appearance/wardrobe overrides for the active humanoid character.' },
+        humanName: { type: 'string', description: 'Custom display name for the active humanoid character.' },
+        humanLines: {
+          type: 'object',
+          description: 'Per-character custom speech lines, keyed by keqing / huangquan / jinliu / yaemiko / raiden / furina; each value is an array of up to 8 strings (<=48 chars). Pass an empty array for a character to restore the lingxi-lines defaults.',
+          additionalProperties: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+        },
+        humanGame: { type: 'string', enum: ['butterfly', 'stargaze', 'breeze', 'rain', 'touch', 'none'], description: 'Start or stop an interactive desktop game with the humanoid companion.' },
+        kittenModel: { type: 'string', description: '3D cat body model id.' },
+        kittenCoat: { type: 'string', description: '3D cat coat id.' },
+        accessory: { type: 'string', description: 'Cat accessory id.' },
+        catName: { type: 'string', description: 'Custom cat name.' },
+        catPersonality: { type: 'string', description: 'Custom cat personality note.' },
+        behaviorPreset: { type: 'string', enum: ['quiet', 'balanced', 'lively'], description: 'Cursor avoidance preset.' },
+        personalityTraits: {
+          type: 'object',
+          properties: {
+            independence: { type: 'number' },
+            curiosity: { type: 'number' },
+            gentleness: { type: 'number' },
+            playfulness: { type: 'number' },
+            sleepiness: { type: 'number' },
+          },
+        },
+        voice: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            sfx: { type: 'boolean' },
+            volume: { type: 'number' },
+            voice: { type: 'string' },
+          },
+        },
+        inputAvoidance: { type: 'boolean', description: 'Avoid active text input regions.' },
+      },
+    },
+    async run(args = {}) {
+      const keys = Object.keys(args).filter((k) => args[k] !== undefined);
+      if (!keys.length) {
+        const status = await bridge.status();
+        return ok('Current Lingxi configuration and available options.', status);
+      }
+      const patch = Object.fromEntries(keys.map((k) => [k, args[k]]));
+      const result = await bridge.control(patch);
+      return ok(`Updated: ${result.applied?.join(', ') || 'ok'}`, result);
     },
   },
   {

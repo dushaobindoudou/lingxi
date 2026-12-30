@@ -1,5 +1,6 @@
 import {LimbChain, shoeMotion} from './human-kinematics.ts';
 import { HumanClothPhysics, type ClothStepInput } from './human-cloth-physics.ts';
+import { ElasticSpineSolver, ExertionBreathingController } from './human-biomechanics.ts';
 import { dances, danceFor, danceDuration, sampleDance, type DanceId } from './human-dance.ts';
 import { HUMAN_ULTIMATES, type HumanUltimateId } from './fx/human-ultimate-fx.ts';
 // Pose channels run in character space. The limb solver handles joint axes
@@ -25,6 +26,7 @@ export type HumanActionId =
   | 'spin'
   | 'pet-happy'
   | 'fabric-react'
+  | 'cloth-fury'
   | 'take-off-shoes'
   | 'put-on-shoes'
   | 'stocking-pull'
@@ -63,7 +65,6 @@ export const HUMAN_ACTIONS: readonly HumanActionMeta[] = [
   { id: 'wink-tilt', label: '歪头眨眼', durationMs: 2300 },
   { id: 'nod', label: '乖巧点头', durationMs: 1400 },
   { id: 'shake', label: '轻轻摇头', durationMs: 1500 },
-  { id:'squat',label:'下蹲起身',durationMs:2300 },
   { id: 'bow', label: '优雅行礼', durationMs: 2500 },
   { id: 'cheer', label: '开心欢呼', durationMs: 2500 },
   { id: 'think', label: '托腮思考', durationMs: 2900 },
@@ -72,6 +73,7 @@ export const HUMAN_ACTIONS: readonly HumanActionMeta[] = [
   { id: 'spin', label: '优雅转身', durationMs: 2200 },
   { id: 'pet-happy', label: '被摸头开心', durationMs: 2200 },
   { id: 'fabric-react', label: '被扯衣摆', durationMs: 2000 },
+  { id: 'cloth-fury', label: '扯衣激怒', durationMs: 2350 },
   { id: 'take-off-shoes', label: '脱下鞋子', durationMs: 2800 },
   { id: 'put-on-shoes', label: '穿上鞋子', durationMs: 2800 },
   { id: 'stocking-pull', label: '轻扯丝袜', durationMs: 1500 },
@@ -126,6 +128,9 @@ const ACTION_ALIAS: Record<string, HumanActionId> = {
   'head-bump': 'pet-happy',
   'purr-settle': 'pet-happy',
   'fabric-react': 'fabric-react',
+  'cloth-fury': 'cloth-fury',
+  'pull-fury': 'cloth-fury',
+  'fury-burst': 'cloth-fury',
   squat:'squat', crouch:'squat', '下蹲':'squat',
   'take-off-shoes': 'take-off-shoes',
   'take-off-shoe': 'take-off-shoes',
@@ -270,6 +275,8 @@ export class HumanRigAnimator {
   private readonly prevQuats = new Map<THREE.Object3D, THREE.Quaternion>();
   private readonly prevPos = new Map<THREE.Object3D, THREE.Vector3>();
   private readonly clothPhysics: HumanClothPhysics;
+  private readonly elasticSpine = new ElasticSpineSolver();
+  private readonly exertionBreath = new ExertionBreathingController();
   private readonly keqingTailL?: THREE.Object3D;
   private readonly keqingTipL?: THREE.Object3D;
   private readonly keqingTailR?: THREE.Object3D;
@@ -450,6 +457,8 @@ export class HumanRigAnimator {
       this.playExpression('专注', Math.round(duration * 1000) + 700);
     } else if (resolved === 'ult-sakura') {
       this.playExpression('温柔', Math.round(duration * 1000) + 700);
+    } else if (resolved === 'cloth-fury') {
+      this.playExpression('生气', Math.round(duration * 1000) + 900);
     } else if (resolved === 'shy' || resolved === 'fabric-react') {
       this.playExpression('害羞', Math.round(duration * 1000) + 800);
     } else if (resolved === 'take-off-shoes' || resolved === 'stocking-take-off') {
@@ -688,13 +697,13 @@ export class HumanRigAnimator {
 
     const S = this.armLeftSign; // +1 for Keqing, -1 for mirrored Genshin/SR skeletons
 
-    const breathPhase=this.time*1.69+.23*Math.sin(this.time*.74);
-    const breathe = Math.sin(breathPhase);
-    const breathe2 = Math.sin(breathPhase-.55); // slight phase lag for shoulders & arms
+    // Exertion-coupled physiological breathing (9s rise / 16s recovery, human-in-motion.ai `ka`/`So`)
+    const effort = dance ? 0.65 : walk * (0.28 + 0.72 * runBlend);
+    const breathOut = this.exertionBreath.step(dt, effort);
     const sway = Math.sin(this.time * 0.78);
     const sway2 = Math.cos(this.time * 0.48);
 
-    // 2. Relax Keqing's bind-pose arms gracefully downward (chirality-safe via S)
+    // 2. Relax Keqing’s bind-pose arms.
     if (this.isKeqingBindPose) {
       this.rotateInRootSpace(this.bones.upperArmL, WORLD_Z, -0.560 * S);
       this.rotateInRootSpace(this.bones.upperArmR, WORLD_Z, 0.560 * S);
@@ -737,25 +746,25 @@ export class HumanRigAnimator {
     const idleFade = 1 - walk;
     const poseAmp = this.isKeqingBindPose ? 1.0 : 0.42;
 
-    let hipsBob = breathe * 0.0045 * idleFade;
+    let hipsBob = breathOut.hipsBobY * idleFade;
     let hipsSwayX = sway * 0.005 * idleFade * poseAmp;
     let hipsRoll = sway * 0.018 * idleFade * poseAmp;
     let hipsYaw = 0;
-    let spinePitch = breathe * 0.018 + 0.010 * idleFade * poseAmp;
+    let spinePitch = breathOut.spinePitch + 0.010 * idleFade * poseAmp;
     let spineRoll = (0.022 * poseAmp + sway * 0.022) * idleFade;
-    let chestPitch = breathe * 0.026;
+    let chestPitch = breathOut.chestPitch;
     let chestYaw = (-0.032 * poseAmp + sway2 * 0.032) * idleFade;
     let chestRoll = 0;
 
     let neckYaw = this.gazeYaw * 0.36;
     let neckPitch = this.gazePitch * 0.34;
     let headYaw = this.gazeYaw * 0.64;
-    let headPitch = this.gazePitch * 0.66 - breathe * 0.014;
+    let headPitch = this.gazePitch * 0.66 + breathOut.headCounterPitch;
     let headRoll = (-0.024 * poseAmp + sway * 0.028) * idleFade;
 
     // Outward conventions: armLOutward > 0 raises LEFT arm outward/upward; armROutward > 0 raises RIGHT arm outward/upward!
-    let armLOutward = (-0.03 * poseAmp + breathe2 * 0.018) * idleFade;
-    let armROutward = (-0.03 * poseAmp + breathe2 * 0.018) * idleFade;
+    let armLOutward = (-0.03 * poseAmp + breathOut.armOutward) * idleFade;
+    let armROutward = (-0.03 * poseAmp + breathOut.armOutward) * idleFade;
     let armLPitch = (0.025 + sway * 0.022) * idleFade * poseAmp;
     let armRPitch = (-0.02 - sway * 0.022) * idleFade * poseAmp;
     let forearmLPitch = -0.09 * idleFade * poseAmp;
@@ -851,17 +860,22 @@ export class HumanRigAnimator {
     // 4. Foot-locked bipedal locomotion (Walk / Jog / Run / Stopping / Landing)
     if (loco) {
       hipsBob += loco.hipsBobY * (this.legLength / 0.82);
-      hipsSwayX += S*loco.hipsSwayX;
-      hipsRoll += S*loco.hipsRoll;
-      hipsYaw += S*loco.hipsYaw;
+      hipsSwayX += S * loco.hipsSwayX;
+      hipsRoll += S * loco.hipsRoll;
+      hipsYaw += S * loco.hipsYaw;
       spinePitch += loco.spinePitch;
-      spineRoll += loco.spineRoll;
+      spineRoll += S * loco.spineRoll;
       chestPitch += loco.chestPitch;
-      chestYaw += S*loco.chestYaw;
-      chestRoll += loco.chestRoll;
-      headRoll -= S * loco.hipsRoll * 0.45;
+      chestYaw += S * loco.chestYaw;
+      chestRoll += S * loco.chestRoll;
+      // Keep head level and gaze stabilized against torso roll/yaw/lean
+      headRoll -= S * (loco.hipsRoll + loco.spineRoll + loco.chestRoll) * 0.78;
+      headYaw -= S * (loco.hipsYaw + loco.chestYaw) * 0.62;
       thighLPitch += loco.thighLPitch;
       thighRPitch += loco.thighRPitch;
+      // Compensate pelvis roll on both hips and add clinical midline hip adduction (with anti-crossing)
+      sideL += -loco.hipsRoll * 0.85 - loco.thighLAdduct * 0.55;
+      sideR += loco.hipsRoll * 0.85 - loco.thighRAdduct * 0.55;
       calfLPitch += loco.calfLPitch;
       calfRPitch += loco.calfRPitch;
       footLPitch += loco.footLPitch;
@@ -872,11 +886,11 @@ export class HumanRigAnimator {
       armROutward += loco.upperArmROutward;
       forearmLPitch += loco.forearmLPitch;
       forearmRPitch += loco.forearmRPitch;
-      const wristDelay=Math.cos(phase-.48)*walk;
-      wristL+=.092*wristDelay;
-      wristR-=.092*wristDelay;
-      // Keep head naturally level looking ahead during run lean
-      headPitch -= (loco.spinePitch + loco.chestPitch) * 0.68;
+      const wristDelay = Math.cos(phase - 0.88) * walk;
+      wristL += 0.085 * wristDelay;
+      wristR -= 0.085 * wristDelay;
+      // Keep head naturally proud and looking forward during jog/run lean
+      headPitch -= (loco.spinePitch + loco.chestPitch) * 0.88;
     } else if (walk > 0.02) {
       const s = Math.sin(phase);
       const c = Math.cos(phase);
@@ -1061,6 +1075,34 @@ export class HumanRigAnimator {
           armROutward += 0.10 * pEnv;
           break;
         }
+        case 'cloth-fury': {
+          // Anger burst: brief coiled crouch, then stomping, fists clenched and
+          // arms flung wide while the shoulders tremble with fury.
+          const coil = actU < 0.10 ? Math.sin((actU / 0.10) * Math.PI) : 0;
+          const blast = smoothstep(0.08, 0.20, actU) * (1 - smoothstep(0.80, 1.0, actU));
+          const shake = Math.sin(actU * Math.PI * 15.0) * blast;
+          const stomp = Math.sin(actU * Math.PI * 7.0) * blast;
+          hipsBob -= coil * 0.030;
+          hipsBob += Math.abs(stomp) * 0.018 * blast;
+          hipsSwayX += shake * 0.012 * blast;
+          spinePitch += 0.05 * blast - coil * 0.04;
+          chestPitch += 0.07 * blast - coil * 0.05;
+          chestRoll += shake * 0.035 * blast;
+          spineRoll += shake * 0.022 * blast;
+          headPitch -= 0.14 * blast;
+          headRoll += Math.sin(actU * Math.PI * 11.0) * 0.05 * blast;
+          armLOutward += 0.72 * blast;
+          armROutward += 0.72 * blast;
+          armLPitch += 0.10 * blast + shake * 0.045;
+          armRPitch += 0.10 * blast - shake * 0.045;
+          forearmLPitch -= 0.86 * blast;
+          forearmRPitch -= 0.86 * blast;
+          calfLPitch += Math.max(0, stomp) * 0.12 * blast;
+          calfRPitch += Math.max(0, -stomp) * 0.12 * blast;
+          thighLPitch -= Math.max(0, stomp) * 0.06 * blast;
+          thighRPitch -= Math.max(0, -stomp) * 0.06 * blast;
+          break;
+        }
         case 'fabric-react': {
           // Playful surprised glance down + gently holding skirt hem
           const fEnv = envelope(actU, 0.14, 0.30);
@@ -1243,15 +1285,13 @@ export class HumanRigAnimator {
       }
     }
 
-    // Apply core hierarchy parent -> child using chirality-safe axes & parent-projected hips translation!
+    // Apply core hierarchy parent -> child using chirality-safe axes & 6-DOF nonlinear elastic spine!
     if (this.bones.hips) {
       this.translateInRootSpace(this.bones.hips, hipsSwayX, hipsBob, travel);
       this.rotateInRootSpace(this.bones.hips, WORLD_Z, hipsRoll);
       this.rotateInRootSpace(this.bones.hips, WORLD_Y, hipsYaw);
       if(motion)this.rotateInRootSpace(this.bones.hips, WORLD_X, .22*motion.bend);
     }
-    this.rotateInRootSpace(this.bones.spine, WORLD_X, spinePitch);
-    this.rotateInRootSpace(this.bones.spine, WORLD_Z, spineRoll);
     // Expressive per-emotion body micro-language so ALL 6 models (including 0-morph rigs)
     // unmistakably convey angry, shy, proud, pouty, sad, playful, lovestruck & exasperated states!
     if (!dance && !changing && !input.dragged) {
@@ -1345,18 +1385,36 @@ export class HumanRigAnimator {
       }
     }
 
-    this.rotateInRootSpace(this.bones.chest, WORLD_X, chestPitch);
-    this.rotateInRootSpace(this.bones.chest, WORLD_Y, chestYaw);
-    this.rotateInRootSpace(this.bones.chest, WORLD_Z, chestRoll);
-    this.rotateInRootSpace(this.bones.neck, WORLD_Y, neckYaw);
-    this.rotateInRootSpace(this.bones.neck, WORLD_X, neckPitch);
+    // 6-DOF nonlinear cubic stiffness spine distribution (human-in-motion.ai `ee()` solver)
+    const elastic = this.elasticSpine.solve({
+      spinePitch,
+      chestPitch,
+      neckPitch,
+      spineRoll,
+      chestRoll,
+      neckRoll: 0,
+      chestYaw,
+      neckYaw,
+    });
+    this.rotateInRootSpace(this.bones.spine, WORLD_X, elastic.spinePitch);
+    this.rotateInRootSpace(this.bones.spine, WORLD_Y, elastic.spineYaw);
+    this.rotateInRootSpace(this.bones.spine, WORLD_Z, elastic.spineRoll);
+    this.rotateInRootSpace(this.bones.chest, WORLD_X, elastic.chestPitch);
+    this.rotateInRootSpace(this.bones.chest, WORLD_Y, elastic.chestYaw);
+    this.rotateInRootSpace(this.bones.chest, WORLD_Z, elastic.chestRoll);
+    this.rotateInRootSpace(this.bones.neck, WORLD_Y, elastic.neckYaw);
+    this.rotateInRootSpace(this.bones.neck, WORLD_X, elastic.neckPitch);
+    this.rotateInRootSpace(this.bones.neck, WORLD_Z, elastic.neckRoll);
     this.rotateInRootSpace(this.bones.head, WORLD_Y, headYaw);
     this.rotateInRootSpace(this.bones.head, WORLD_X, headPitch);
     this.rotateInRootSpace(this.bones.head, WORLD_Z, headRoll);
 
-    // Natural scapulohumeral clavicle elevation (22% coupling when arms lift >20° -> smooth shoulders in dances!)
-    if (armLOutward > 0.34) this.rotateInRootSpace(this.bones.clavicleL, WORLD_Z, (armLOutward - 0.34) * 0.22 * S);
-    if (armROutward > 0.34) this.rotateInRootSpace(this.bones.clavicleR, WORLD_Z, -(armROutward - 0.34) * 0.22 * S);
+    // Natural scapulohumeral clavicle elevation + exertion-coupled breathing clavicle lift
+    const clavBreath = breathOut.clavicleLift;
+    const clavL = (armLOutward > 0.34 ? (armLOutward - 0.34) * 0.22 : 0) + clavBreath;
+    const clavR = (armROutward > 0.34 ? (armROutward - 0.34) * 0.22 : 0) + clavBreath;
+    if (Math.abs(clavL) > 1e-4) this.rotateInRootSpace(this.bones.clavicleL, WORLD_Z, clavL * S);
+    if (Math.abs(clavR) > 1e-4) this.rotateInRootSpace(this.bones.clavicleR, WORLD_Z, -clavR * S);
 
     // Outward arm elevation: left arm at +X*S raises by +Z*S; right arm at -X*S raises by -Z*S!
     this.rotateInRootSpace(this.bones.upperArmL, WORLD_Z, armLOutward * S);
@@ -1508,16 +1566,16 @@ export class HumanRigAnimator {
         }
       };
 
-      // Eyes (utilizing full 43-46 morph bank on YaeMiko / Raiden / Furina + Blink on Keqing)
+      // Eyes (Genshin/SR morph bank)
       if (winkRight > 0.12 && blinkVal < 0.2) {
         setShape(['Eye_WinkC_R', 'Eye_WinkB_R', 'Eye_WinkA_R'], winkRight);
-        setShape(['Blink'], winkRight * 0.35);
+        setShape(['Blink'], winkRight * 0.42);
       } else if (expr === '生气') {
-        setShape(['Eye_Hostility'], 0.88);
+        setShape(['Eye_Hostility'], 0.85);
       } else if (expr === '无语') {
-        setShape(['Eye_Jito'], 0.92);
+        setShape(['Eye_Jito'], 0.72);
       } else if (expr === '傲娇') {
-        setShape(['Eye_Jito'], 0.64);
+        setShape(['Eye_Jito'], 0.56);
         setShape(['Eye_WDown'], 0.22);
       } else if (expr === '委屈') {
         setShape(['Eye_Wail'], 0.72);
@@ -1534,15 +1592,15 @@ export class HumanRigAnimator {
       } else if (expr === '专注') {
         setShape(['Eye_Jito'], 0.40);
       } else if (expr === '困倦' || actId === 'relax') {
-        setShape(['Eye_Tired'], 0.78);
+        setShape(['Eye_Tired'], 0.68);
         setShape(['Blink', 'Eye_WinkA_L', 'Eye_WinkA_R'], closeEye * 0.55);
       } else if (expr === '害羞') {
-        setShape(['Eye_WDown'], 0.38);
+        setShape(['Eye_WDown'], 0.42);
       } else if (expr === '心动') {
-        setShape(['Eye_Ha'], 0.34);
-        setShape(['Eye_WinkB_L', 'Eye_WinkB_R'], wantSmileEye);
+        setShape(['Eye_Ha'], 0.45);
+        setShape(['Eye_WinkB_L', 'Eye_WinkB_R'], wantSmileEye * 0.6);
       } else if (wantSmileEye > 0.1 && blinkVal < 0.2) {
-        setShape(['Eye_WinkB_L', 'Eye_WinkB_R', 'Eye_Happy', 'Eye_Smile'], wantSmileEye);
+        setShape(['Eye_WinkB_L', 'Eye_WinkB_R', 'Eye_Happy', 'Eye_Smile'], wantSmileEye * 0.75);
         setShape(['Blink'], wantSmileEye * 0.45);
       } else {
         setShape(['Blink', 'Eye_WinkA_L', 'Eye_WinkA_R', 'Eye_Close'], closeEye);
@@ -1553,49 +1611,49 @@ export class HumanRigAnimator {
 
       // Brows
       if (expr === '生气') {
-        setShape(['Brow_Angry_L', 'Brow_Angry_R'], 0.96);
+        setShape(['Brow_Angry_L', 'Brow_Angry_R'], 0.92);
         setShape(['Brow_Down_L', 'Brow_Down_R'], 0.55);
       } else if (expr === '傲娇') {
-        setShape(['Brow_Angry_L', 'Brow_Angry_R'], 0.58);
+        setShape(['Brow_Angry_L', 'Brow_Angry_R'], 0.52);
         setShape(['Brow_Shy_L', 'Brow_Shy_R'], 0.50);
       } else if (expr === '委屈') {
-        setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.88);
+        setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.72);
         setShape(['Brow_Squeeze_L', 'Brow_Squeeze_R'], 0.46);
       } else if (expr === '难过') {
-        setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.84);
+        setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.70);
       } else if (expr === '无语') {
         setShape(['Brow_Down_L', 'Brow_Down_R'], 0.58);
       } else if (expr === '害羞' || actId === 'fabric-react') {
         setShape(['Brow_Shy_L', 'Brow_Shy_R'], 0.88);
         setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.42);
       } else if (expr === '心动') {
-        setShape(['Brow_Smily_L', 'Brow_Smily_R'], 0.56);
+        setShape(['Brow_Smily_L', 'Brow_Smily_R'], 0.42);
         setShape(['Brow_Shy_L', 'Brow_Shy_R'], 0.62);
       } else if (expr === '惊讶' || expr === '好奇') {
-        setShape(['Brow_Up_L', 'Brow_Up_R'], expr === '惊讶' ? 0.92 : 0.66);
+        setShape(['Brow_Up_L', 'Brow_Up_R'], expr === '惊讶' ? 0.88 : 0.55);
       } else if (expr === '得意') {
-        setShape(['Brow_Up_L', 'Brow_Up_R'], 0.54);
+        setShape(['Brow_Up_L', 'Brow_Up_R'], 0.45);
       } else if (expr === '调皮') {
         setShape(['Brow_Smily_L'], 0.72);
-        setShape(['Brow_Up_R'], 0.64);
+        setShape(['Brow_Up_R'], 0.60);
       } else if (expr === '专注') {
         setShape(['Brow_Down_L', 'Brow_Down_R'], 0.46);
         setShape(['Brow_Angry_L', 'Brow_Angry_R'], 0.25);
       } else if (expr === '困倦') {
         setShape(['Brow_Trouble_L', 'Brow_Trouble_R'], 0.36);
       } else if (expr === '开心' || expr === '温柔' || winkRight > 0.12 || this.petHeadSmooth > 0.25) {
-        setShape(['Brow_Smily_L', 'Brow_Smily_R'], 0.78);
+        setShape(['Brow_Smily_L', 'Brow_Smily_R'], 0.38);
       }
 
       // Mouth
       if (speakMouth > 0.05) {
-        setShape(['Mouth_A01', 'Mouth_Open01'], speakMouth * 0.88);
+        setShape(['Mouth_A01', 'Mouth_Open01'], speakMouth * 0.72);
       } else if (expr === '惊讶') {
-        setShape(['Mouth_Open01', 'Mouth_Surprise01'], 0.70);
+        setShape(['Mouth_Open01', 'Mouth_Surprise01'], 0.62);
       } else if (expr === '生气') {
-        setShape(['Mouth_Fury01', 'Mouth_Angry02'], 0.82);
+        setShape(['Mouth_Fury01', 'Mouth_Angry02'], 0.75);
       } else if (expr === '傲娇') {
-        setShape(['Mouth_Angry03', 'Mouth_Line01'], 0.58);
+        setShape(['Mouth_Angry03', 'Mouth_Line01'], 0.46);
       } else if (expr === '委屈') {
         setShape(['Mouth_Angry01'], 0.50);
       } else if (expr === '难过') {
@@ -1603,23 +1661,23 @@ export class HumanRigAnimator {
       } else if (expr === '无语') {
         setShape(['Mouth_Line01'], 0.78);
       } else if (expr === '得意') {
-        setShape(['Mouth_Doya01', 'Mouth_Doya02'], 0.88);
+        setShape(['Mouth_Doya01', 'Mouth_Doya02'], 0.68);
       } else if (expr === '调皮') {
-        setShape(['Mouth_Pero01', 'Mouth_Pero02', 'Mouth_Neko01'], 0.76);
+        setShape(['Mouth_Pero01', 'Mouth_Pero02', 'Mouth_Neko01'], 0.62);
       } else if (expr === '心动') {
-        setShape(['Mouth_Neko01', 'Mouth_Smile02'], 0.78);
+        setShape(['Mouth_Neko01', 'Mouth_Smile02'], 0.52);
       } else if (expr === '好奇') {
-        setShape(['Mouth_A01'], 0.22);
+        setShape(['Mouth_A01'], 0.28);
       } else if (expr === '专注') {
-        setShape(['Mouth_Line02'], 0.46);
+        setShape(['Mouth_Line02'], 0.36);
       } else if (expr === '困倦') {
         setShape(['Mouth_Line01'], 0.30);
       } else if (expr === '害羞' || actId === 'fabric-react' || actId === 'stocking-pull' || actId === 'stocking-take-off' || actId === 'take-off-shoes') {
         setShape(['Mouth_Line01', 'Mouth_Smile01'], 0.42);
       } else if (expr === '开心' || expr === '温柔' || actId === 'wink-tilt' || actId === 'put-on-shoes' || actId === 'stocking-put-on' || this.petHeadSmooth > 0.25) {
-        setShape(['Mouth_Smile01', 'Mouth_Smile02'], 0.84);
+        setShape(['Mouth_Smile01', 'Mouth_Smile02'], 0.68);
       } else {
-        setShape(['Mouth_Smile01'], 0.18);
+        setShape(['Mouth_Smile01'], 0.24);
       }
     }
   }

@@ -15,18 +15,55 @@ export function inputProtectedRegions(input: FocusedInput | null, area: WorkArea
   if (right <= x || bottom <= y) return []; // another monitor, never clamp it onto this one
   let protectedField = { x, y, width: right - x, height: bottom - y };
   const caret = input.caret ? convert(input.caret) : null;
-  if (field.height > 320 && field.width * field.height > width * height * 0.18 && caret
-    && Object.values(caret).every(Number.isFinite) && caret.height > 0 && caret.height < 120
-    && caret.y >= y && caret.y < bottom && caret.x >= x && caret.x <= right) {
-    // A full-window editor is different from a chat box: protect its active line, leaving
-    // room on the rest of the desktop. Unsupported caret geometry keeps the whole field safe.
-    protectedField = { x, y: Math.max(y, caret.y - 12), width: right - x, height: Math.min(bottom, caret.y + caret.height + 12) - Math.max(y, caret.y - 12) };
+  const caretValid = Boolean(
+    caret
+    && Object.values(caret).every(Number.isFinite)
+    && caret.height > 0
+    && caret.height < 120
+    && caret.y >= y
+    && caret.y < bottom
+    && caret.x >= x
+    && caret.x <= right,
+  );
+  if (caretValid && caret && field.height > 320 && field.width * field.height > width * height * 0.18) {
+    // A full-window editor is different from a chat box: focus avoidance right around the
+    // typing caret (vertical line band + generous local horizontal zone) so the companion
+    // stays out of the user's typing sightline without getting banished off the whole screen.
+    const bandTop = Math.max(y, caret.y - 12);
+    const bandBottom = Math.min(bottom, caret.y + caret.height + 12);
+    const bandLeft = Math.max(x, caret.x - 180);
+    const bandRight = Math.min(right, caret.x + Math.max(2, caret.width) + 220);
+    protectedField = {
+      x: bandLeft,
+      y: bandTop,
+      width: Math.max(1, bandRight - bandLeft),
+      height: Math.max(1, bandBottom - bandTop),
+    };
   }
   const padding = 16;
-  return [{
+  const regions: InputRect[] = [{
     x: protectedField.x - body.halfWidth - padding,
     y: protectedField.y - body.below - padding,
     width: protectedField.width + body.halfWidth * 2 + padding * 2,
     height: protectedField.height + body.above + body.below + padding * 2,
   }];
+  // Even for compact fields, also add a direct caret buffer if caret sits near an edge
+  // so typing cursor visibility is always prioritized.
+  if (caretValid && caret && protectedField.width === right - x && protectedField.height === bottom - y) {
+    const caretPadX = 64;
+    const caretPadY = 20;
+    const cx = Math.max(0, caret.x - caretPadX);
+    const cy = Math.max(0, caret.y - caretPadY);
+    const cr = Math.min(width, caret.x + Math.max(2, caret.width) + caretPadX);
+    const cb = Math.min(height, caret.y + caret.height + caretPadY);
+    if (cr > cx && cb > cy) {
+      regions.push({
+        x: cx - body.halfWidth,
+        y: cy - body.below,
+        width: (cr - cx) + body.halfWidth * 2,
+        height: (cb - cy) + body.above + body.below,
+      });
+    }
+  }
+  return regions;
 }

@@ -145,6 +145,14 @@ test('cat and human Liquid Glass bubbles share the scene surface without ears, p
       assert.match(catLightBubble.className, /\bvariant-liquid-glass\b/);
       assert.match(catLightBubble.className, /\bappearance-light\b/);
       assert.equal(catLightBubble.props.get('--bubble-glass-bg'), mikoBubble.props.get('--bubble-glass-bg'));
+      assert.equal(catLightBubble.props.get('--bubble-border-width'), '1px');
+      assert.equal(catLightBubble.props.get('--bubble-border'), '#ffffffa8');
+
+      // 4. Live system Dark Mode flip updates an already-visible bubble in place without hushing it
+      fx.setBubbleStyle(resolveBubbleStyle({ form: 'cat', humanModel: 'yaemiko', scene: 'guofeng', appearance: 'dark' }));
+      assert.ok(fx.speaking, 'system theme switch should keep active bubble visible');
+      assert.equal(catLightBubble.props.get('--bubble-border'), '#ffffff47');
+      assert.equal(catLightBubble.props.get('--bubble-bg'), '#0e172b');
     } finally {
       fx.hush();
     }
@@ -161,6 +169,48 @@ test('custom bubble.json overrides still layer cleanly over per-character Liquid
   assert.equal(style.personaId, 'jinliu');
   assert.equal(style.fontSize, 15);
   assert.equal(style.radius, 12);
+  assert.equal(style.borderWidth, 1);
+  assert.equal(style.border, '#ffffffa8');
+  assert.equal(style.glassOuterBorder, '#1419261a');
+
+  // Legacy non-glass bubble.json borders/colors never override cat's Liquid Glass rim.
+  const catStyle = resolveBubbleStyle({
+    form: 'cat',
+    humanModel: 'keqing',
+    scene: 'atelier',
+    customStyle: { background: '#0B2B26', text: '#E8FAF5', border: '#0AC89F', borderWidth: 3, radius: 18 },
+  });
+  assert.equal(catStyle.variant, 'liquid-glass');
+  assert.equal(catStyle.borderWidth, 1);
+  assert.equal(catStyle.border, '#ffffffa8');
+  assert.equal(catStyle.glassOuterBorder, '#1419261a');
+  assert.equal(catStyle.background, '#ffffff');
+  assert.equal(catStyle.radius, 18);
+
+  // Explicit system Dark / Light appearance override adapts desktop bubbles even when Studio scene is guofeng/night.
+  const darkOnGuofeng = resolveBubbleStyle({
+    form: 'cat',
+    humanModel: 'huangquan',
+    scene: 'guofeng',
+    appearance: 'dark',
+  });
+  assert.equal(darkOnGuofeng.appearance, 'dark');
+  assert.equal(darkOnGuofeng.background, '#0e172b');
+  assert.equal(darkOnGuofeng.text, '#f4f8ff');
+  assert.equal(darkOnGuofeng.borderWidth, 1);
+  assert.equal(darkOnGuofeng.border, '#ffffff47');
+
+  const lightOnNight = resolveBubbleStyle({
+    form: 'human',
+    humanModel: 'huangquan',
+    scene: 'night',
+    appearance: 'light',
+  });
+  assert.equal(lightOnNight.appearance, 'light');
+  assert.equal(lightOnNight.background, '#ffffff');
+  assert.equal(lightOnNight.text, '#111720');
+  assert.equal(lightOnNight.borderWidth, 1);
+  assert.equal(lightOnNight.border, '#ffffffa8');
 });
 
 test('reading time scales with the line and still respects explicit timing', (t) => {

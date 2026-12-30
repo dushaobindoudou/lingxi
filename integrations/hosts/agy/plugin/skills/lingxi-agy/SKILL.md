@@ -35,7 +35,7 @@ description: >-
 4. **不漏也不重**：每件真实的事都要有终态；同一结果只报一次；不要因为钩子报过就跳过自己的终态报告，也不要因为它又来一条就补报。
 5. **重点时刻可以点名一个动作**：`lingxi_task({ ..., action })`，先 `lingxi_capabilities` 查真实 id；只用于重要交付、里程碑、风险解除，一次任务最多一次。不认识的 id 会被忽略并回退到默认动作。
 
-## 工具速查（14 个 MCP 工具）
+## 工具速查（18 个 MCP 工具）
 
 | 工具 | 用途 |
 |---|---|
@@ -43,12 +43,14 @@ description: >-
 | `lingxi_act` | 一步组合触发动作（支持中英文别名）、表情、说话或移动 |
 | `lingxi_say` | 让桌面角色在头顶气泡说一句话 |
 | `lingxi_express` | 设置表情或播放单个动作 |
-| `lingxi_play` | 放下或收走玩具（`yarn` 毛线球、`feather` 逗猫棒、`laser` 激光笔、`pet` 撸猫） |
+| `lingxi_play` | 放下或收走玩具（`yarn` 毛线球、`feather` 逗猫棒、`laser` 激光笔、`petting` 撸猫、`none` 收走） |
 | `lingxi_perform` | 触发特效（遵守自动特效开关与冷却） |
 | `lingxi_state` | 查看角色当前位置、姿态、心情与附近状态 |
 | `lingxi_capabilities` | 列出当前可用的全部动作、表情、主题与特效 |
 | `lingxi_remember` / `lingxi_recall` | 写入或读取记住的主人信息 |
-| `lingxi_remind` | 设定稍后提醒 |
+| `lingxi_remind` / `lingxi_reminders` / `lingxi_cancel_reminder` | 设定、查看与取消稍后提醒（含健康计划项） |
+| `lingxi_wellness` | 读取健康负荷/冷却与建议；`nudge: true` 真正驱动内置健康关怀（气泡+表情+动作+通知，写入 25 分钟冷却） |
+| `lingxi_configure` | 读取或修改全部设置，含 `healthPlan` 自动健康节律与 `humanLines` 角色台词 |
 | `lingxi_look` | 调整视角或主题（仅在用户明确要求时调用） |
 | `lingxi_register` | 更新 Antigravity 的名称/徽标（id 固定 `agy`） |
 | `lingxi_reload_assets` | 重新加载用户自定义资源 |

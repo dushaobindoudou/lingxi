@@ -3,7 +3,7 @@
 // without hunting for the menu bar icon.
 import { type AccessoryId } from '../rig/stylized-accessories.ts';
 import { uiIcon, type IconName } from './icons.ts';
-import { currentScene } from './studio-scene.ts';
+import { currentScene, desktopAppearance, sceneKey } from './studio-scene.ts';
 
 export type QuickAction =
   | 'kitten-coat'
@@ -28,6 +28,7 @@ export type QuickAction =
   | 'human-ultimate'
   | 'human-entrance'
   | 'human-prop-butterfly'
+  | 'human-prop-stargaze'
   | 'human-prop-touch'
   | 'human-prop-breeze'
   | 'human-prop-rain'
@@ -72,16 +73,18 @@ function ensureStyles() {
       width: 224px;
       padding: 10px;
       border-radius: 20px;
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.90), rgba(247, 250, 255, 0.80) 62%, rgba(255, 255, 255, 0.86));
-      border: 1px solid rgba(255, 255, 255, 0.58);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(247, 250, 255, 0.86) 62%, rgba(255, 255, 255, 0.90));
+      border: 1px solid rgba(255, 255, 255, 0.72);
       box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.92),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.42),
-        0 0 0 0.5px rgba(23, 29, 42, 0.14),
-        0 12px 32px rgba(22, 26, 41, 0.16),
+        inset 0 1px 0 rgba(255, 255, 255, 0.94),
+        inset 1px 0 0 rgba(255, 255, 255, 0.44),
+        inset -1px 0 0 rgba(255, 255, 255, 0.24),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.48),
+        0 0 0 0.5px rgba(18, 24, 38, 0.10),
+        0 14px 36px rgba(22, 26, 41, 0.18),
         0 2px 6px rgba(22, 26, 41, 0.08);
-      backdrop-filter: saturate(135%) blur(18px);
-      -webkit-backdrop-filter: saturate(135%) blur(18px);
+      backdrop-filter: blur(32px) saturate(185%);
+      -webkit-backdrop-filter: blur(32px) saturate(185%);
       color: #141a24;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
       pointer-events: auto;
@@ -91,11 +94,13 @@ function ensureStyles() {
       transition: opacity 140ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .lx-qm[data-appearance="dark"] {
-      background: linear-gradient(155deg, rgba(16, 24, 42, 0.90), rgba(12, 18, 34, 0.82) 62%, rgba(18, 28, 48, 0.88));
-      border-color: rgba(255, 255, 255, 0.22);
+      background: linear-gradient(155deg, rgba(16, 25, 44, 0.92), rgba(11, 18, 34, 0.88) 62%, rgba(18, 28, 48, 0.90));
+      border: 1px solid rgba(255, 255, 255, 0.24);
       box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.32),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.36),
+        inset 1px 0 0 rgba(255, 255, 255, 0.14),
+        inset -1px 0 0 rgba(255, 255, 255, 0.09),
+        inset 0 -1px 0 rgba(160, 195, 255, 0.14),
         0 0 0 0.5px rgba(5, 9, 27, 0.40),
         0 14px 36px rgba(4, 8, 24, 0.42),
         0 2px 8px rgba(4, 8, 24, 0.24);
@@ -225,6 +230,22 @@ export function createDesktopQuickMenu(
 
   let openState = false;
 
+  const syncAppearance = () => {
+    root.dataset.appearance = desktopAppearance(currentScene());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === sceneKey || event.key === null) syncAppearance();
+  };
+  const colorSchemeMedia = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
+  if (colorSchemeMedia?.addEventListener) {
+    colorSchemeMedia.addEventListener('change', syncAppearance);
+  } else {
+    colorSchemeMedia?.addListener?.(syncAppearance);
+  }
+  window.addEventListener('storage', onStorage);
+
   const onOutsidePointerDown = (event: PointerEvent) => {
     if (!openState) return;
     if (!root.contains(event.target as Node | null)) close();
@@ -241,7 +262,7 @@ export function createDesktopQuickMenu(
 
   function open(at: { x: number; y: number }, state: QuickMenuState) {
     root.replaceChildren();
-    root.dataset.appearance = currentScene() === 'night' ? 'dark' : 'light';
+    syncAppearance();
 
     const isHuman = state.form === 'human' || state.renderStyle === 'human';
     const head = document.createElement('div');
@@ -257,25 +278,25 @@ export function createDesktopQuickMenu(
           {
             action: state.humanProp === 'butterfly' ? 'human-prop-clear' : 'human-prop-butterfly',
             icon: 'sparkles',
-            label: state.humanProp === 'butterfly' ? '收起光蝶' : '光蝶引路',
+            label: state.humanProp === 'butterfly' ? '结束追灵蝶' : '追灵蝶',
             active: state.humanProp === 'butterfly',
           },
           {
-            action: state.humanProp === 'touch' ? 'human-prop-clear' : 'human-prop-touch',
-            icon: 'hand',
-            label: state.humanProp === 'touch' ? '结束轻抚' : '轻抚与织物',
-            active: state.humanProp === 'touch',
+            action: state.humanProp === 'stargaze' ? 'human-prop-clear' : 'human-prop-stargaze',
+            icon: 'sparkles',
+            label: state.humanProp === 'stargaze' ? '结束接流星' : '接流星',
+            active: state.humanProp === 'stargaze',
           },
           {
             action: state.humanProp === 'breeze' ? 'human-prop-clear' : 'human-prop-breeze',
             icon: 'feather',
-            label: state.humanProp === 'breeze' ? '停下微风' : '清风拂发',
+            label: state.humanProp === 'breeze' ? '结束拂清风' : '拂清风',
             active: state.humanProp === 'breeze',
           },
           {
             action: state.humanProp === 'rain' ? 'human-prop-clear' : 'human-prop-rain',
             icon: 'target',
-            label: state.humanProp === 'rain' ? '雨停放晴' : '星光雨幕',
+            label: state.humanProp === 'rain' ? '结束听烟雨' : '听烟雨',
             active: state.humanProp === 'rain',
           },
           { action: 'human-greet', icon: 'heart', label: '打个招呼' },
@@ -296,9 +317,9 @@ export function createDesktopQuickMenu(
           { action: 'open-home', icon: 'house', label: '打开灵犀主界面', wide: true },
         ]
       : [
-          { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: state.activeToy === 'feather' ? '收起逗猫棒' : '全局逗猫棒', active: state.activeToy === 'feather' },
-          { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: state.activeToy === 'yarn' ? '收起毛线球' : '物理毛线球', active: state.activeToy === 'yarn' },
-          { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: state.activeToy === 'laser' ? '收起激光笔' : '激光笔', active: state.activeToy === 'laser' },
+          { action: state.activeToy === 'feather' ? 'clear-toy' : 'feather', icon: 'feather', label: state.activeToy === 'feather' ? '结束逗猫棒' : '逗猫棒游戏', active: state.activeToy === 'feather' },
+          { action: state.activeToy === 'yarn' ? 'clear-toy' : 'yarn', icon: 'yarn', label: state.activeToy === 'yarn' ? '结束毛线球' : '毛线球游戏', active: state.activeToy === 'yarn' },
+          { action: state.activeToy === 'laser' ? 'clear-toy' : 'laser', icon: 'target', label: state.activeToy === 'laser' ? '结束激光笔' : '激光笔游戏', active: state.activeToy === 'laser' },
           { action: state.petting ? 'clear-toy' : 'pet', icon: 'hand', label: state.petting ? '结束抚摸' : '摸摸头', active: state.petting },
           { action: 'pose-belly', icon: 'heart', label: '翻肚皮' },
           { action: 'feed', icon: 'fish', label: '喂小鱼干' },
@@ -362,6 +383,12 @@ export function createDesktopQuickMenu(
     dispose() {
       close();
       document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      window.removeEventListener('storage', onStorage);
+      if (colorSchemeMedia?.removeEventListener) {
+        colorSchemeMedia.removeEventListener('change', syncAppearance);
+      } else {
+        colorSchemeMedia?.removeListener?.(syncAppearance);
+      }
       root.remove();
     },
   };

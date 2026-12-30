@@ -14,7 +14,7 @@
 <img src="apps/site/public/studio/home.png" width="800" alt="灵犀 2.1 的陪伴界面">
 </div>
 
-> **使用 3D 伙伴前**，请准备支持 WebGPU 的 Google Chrome 和已获授权的匹配模型包。公开下载不含外部角色模型和角色音频。
+> **使用 3D 伙伴前**，请准备支持 WebGPU 的 Google Chrome。安装包已内置经过校验的奶猫模型包，首次安装即可直接加载；公开下载不含外部角色模型和角色音频。
 
 ## 把休息排进工作日
 
@@ -58,13 +58,8 @@ _截图和无声演示来自新版界面的浏览器实录，使用实时 WebGPU
 
 ## 安装与升级
 
-1. 从 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest) 下载通用 DMG，适用于 Apple 芯片和 Intel Mac。可用同页的 `SHA256SUMS.txt` 核对下载。2.1.0 使用本地临时签名，未经 Apple 公证，macOS 可能阻止首次打开。
-2. 退出旧版，将「灵犀」拖入「应用程序」并替换旧副本。已有匹配模型包可以继续使用。
-3. 首次安装模型包时，下载对应版本的源码，在仓库根目录用 Node.js 22+ 运行下方命令，将路径替换为本地模型包目录。校验通过后重启灵犀。
-
-```sh
-node scripts/install-kitten-pack.mjs "/path/to/pack"
-```
+1. 从 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest) 下载通用 DMG，适用于 Apple 芯片和 Intel Mac。可用同页的 `SHA256SUMS.txt` 核对下载。当前版本使用本地临时签名，未经 Apple 公证，macOS 可能阻止首次打开。
+2. 退出旧版，将「灵犀」拖入「应用程序」并替换旧副本。安装包已内置奶猫模型包，直接打开就能加载 3D 伙伴；已有匹配的本地模型包仍会优先使用。
 
 在「设置 → 语言 / Language」中切换中英文。部分系统菜单仍为中文，自定义内容保留原文。
 
@@ -73,7 +68,7 @@ node scripts/install-kitten-pack.mjs "/path/to/pack"
 任务结束、失败或等待确认时，让灵犀用气泡和动作通知你。在「设置」里查看权限和最近调用。
 
 - [Codex · Claude Code · Cursor · WorkBuddy · Antigravity · DSH · Doubao](integrations/README.md)
-- [MCP · 16 个工具](packages/mcp-server/README.md) · 本地桥接地址 `127.0.0.1:47811`
+- [MCP · 18 个工具](packages/mcp-server/README.md) · 本地桥接地址 `127.0.0.1:47811`
 - 可选的 edge-tts 语音需要联网，朗读文本会发送给语音服务。
 
 ## 参与项目

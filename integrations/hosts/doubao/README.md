@@ -1,18 +1,22 @@
 # lingxi-doubao — 灵犀的豆包（Doubao）专用插件
 
-豆包没有进程外 hook 机制：没有 Claude Code 那种 hooks 配置文件，会话生命周期事件不外露
-（官方文档无任何 hook / 事件回调）。但豆包工作支持**自定义插件**（MCP，HTTP/STDIO 两种
-传输，2026-09-28 官方文档）与**技能上传**（skill.md）——这些是"模型主动调用"的能力面，
-不是事件型 hook。接入形态与升级路径见 `DOUBAO-CUSTOM-PLUGIN.md`。
+豆包桌面端现在支持**个人插件**（`plugin/`，`dbx upload --source personal` 上传后自动安装并启用），
+个人插件里可以带 **Skills + Hooks**（`com.doubao/hooks/hooks.json`，2026-12-22 开放）。接入因此分两块：
+
+- **官方个人插件** `plugin/`：四个 hook（本轮开始 / 提问 / 回答完 / 本轮结束）+ 图标与展示信息，
+  由豆包自己触发「确定性的一半」；只要本机 127.0.0.1。个人账号已有同名的个人技能 `lingxi` / `lingxi-doubao`，
+  所以技能不随插件包重复上传，仍由安装器软链到 `.user_skills/`。
+- **本机安装器** `install.sh`：技能根软链、PATH 包装器、身份注册，以及 hooks 没生效时的兜底回合监听。
 
 | 件 | 位置 | 作用 |
 |---|---|---|
+| 个人插件 `plugin/` | 豆包开放平台个人插件（本地源在仓库） | `plugin.json` + 图标 + `com.doubao/hooks/hooks.json`；hooks 报本轮开始/提问/回答/结束，结束带 `last_assistant_message` |
 | 技能 `lingxi`（系统层，共享 skill 的逐字副本） | 豆包技能根 `.user_skills/` | 灵犀的行为规则：何时通知、报什么、心情、提醒、记忆、预算 |
-| 技能 `lingxi-doubao`（宿主层） | 同上 | 只在豆包成立的事：没有 hook（模型不报猫就不知道）、身份、只用 CLI。两份一起读到才会驱动猫——这是上限，也是下限 |
-| 技能 `lingxi-authoring`（共享版） | 同上 | 创作自定义动作/表情/主题 |
+| 技能 `lingxi-doubao`（宿主层） | 同上 | 只在豆包成立的事：身份、个人插件 hooks 与兜底监听、只用 CLI。两份一起读到才会驱动猫——这是上限，也是下限 |
+| 技能 `lingxi-authoring`（共享版） | `.user_skills/` | 创作自定义动作/表情/主题 |
 | CLI 包装器 `bin/lingxi` | `~/.local/bin/lingxi`（豆包 agent shell 的 PATH） | 每次调用**固定以豆包身份说话**，并在桥通时带 logo 补注册，气泡显示豆包官方图标 |
-| 身份注册 `POST /agents` | 内存态 | 徽章/名字/颜色 + `doubao-logo`，包装器每次调用补注册，应用重启也不丢图标 |
-| 回合监听 `bin/lingxi-doubao-watch` | LaunchAgent `com.dushaobin.lingxi.doubao-watch` | 读豆包自己的日志里「任务开始 / 结束 / 等你回答」三种行（只含会话 id），像 hook 一样报给猫——豆包的「确定性的一半」。`LINGXI_DOUBAO_WATCH=0` 不装 |
+| 身份注册 `POST /agents` | 内存态 | 徽章/名字/颜色 + `doubao-logo`，包装器与插件 hook 都按 `/health` 的 `startedAt` 补注册，应用重启也不丢图标 |
+| 兜底回合监听 `bin/lingxi-doubao-watch` | LaunchAgent `com.dushaobin.lingxi.doubao-watch` | 个人插件 hooks 没生效时读豆包日志里「任务开始 / 结束 / 等你回答」三种行（只含会话 id）报给猫；插件 hooks 报过后（`~/.lingxi/doubao/plugin-hooks` 标记新鲜）它就静音。`LINGXI_DOUBAO_WATCH=0` 不装 |
 
 > **徽章图标**：`doubao-logo` 的内容是豆包官方人设头像的 `data:image/png;base64,…`
 > （来源：官网 CDN `doubao_avatar_new.png`，与 `/Applications/Doubao.app` 的 `app.icns` 同款人物），
@@ -20,9 +24,9 @@
 > 应用只接受纯矢量 SVG 或 PNG/WebP data URI（拒绝 SVG 内嵌光栅图），所以用 data URI 形式注册。
 > 图标版权归字节跳动所有，这里仅在本机个人工具中作为接入标识复用。
 
-> **插件是下限，skill 是上限**：豆包没有 hooks，下限由回合监听补上——每轮开始、结束、等你回答，
-> 猫都会知道；监听尝试从 `trajectory.jsonl` 取回复，缺失时播「这一轮结束了」，
-> 并在 summary 标出无可用回复文本。完整任务结论与心情仍然靠模型按 skill 主动报。
+> **hooks 是下限，skill 是上限**：个人插件 hooks 每轮自动报开始、结束（带最后回复，气泡直接说这一轮的结论；
+> 回复末尾是问句会算等你回答）、提问与回答；取不到回复时只换表情，不播「这一轮结束了」这类固定话术。
+> 兜底监听同样只在这轮回复能读到时说那一句，读不到就静默。完整任务结论与心情仍然靠模型按 skill 主动报。
 >
 > **MCP 连接器在豆包里不提供工具**：豆包任务从没把 `tools/call` 送到本机，模型却会假装调用成功。
 > MCP 服务器从自己的 node 路径认出豆包后返回空工具列表，模型只能走 skill + CLI 这条真能到达的路。
@@ -49,13 +53,18 @@ exec …/scripts/lingxi-cli "$@"
 ## 安装
 
 ```sh
+# 1) 本机部分：技能软链、CLI 包装器、身份注册、兜底回合监听
 ./integrations/hosts/doubao/install.sh            # 正常安装，幂等
 ./integrations/hosts/doubao/install.sh --dry-run  # 只打印将要做的变更
-./integrations/hosts/doubao/install.sh --uninstall # 撤销（恢复原 CLI，不碰别人的东西）
+./integrations/hosts/doubao/install.sh --uninstall # 撤销（恢复原 CLI/原技能目录，不碰别人的东西）
+
+# 2) 官方个人插件：让豆包自己的 hooks 来报生命周期（首次上传会创建个人插件并自动安装启用）
+cd integrations/hosts/doubao/plugin && dbx upload --source personal
 ```
 
-前置条件：豆包已装并跑过（技能根 `.user_skills` 存在）、灵犀仓库在本地。
-豆包改了技能根位置时用 `LINGXI_DOUBAO_SKILLS` 覆盖。
+前置条件：豆包已装并跑过（技能根 `.user_skills` 存在）、灵犀仓库在本地。技能根自动找最近活跃的
+profile（当前是 `Profile 1`，旧版是 `Default`）；豆包再改目录时用 `LINGXI_DOUBAO_SKILLS` 覆盖。
+豆包若把技能复制成了普通目录，安装器会先备份成 `.bak-lingxi-doubao-<时间>` 再换成软链（卸载时恢复）。
 
 ### 装完检查
 
@@ -112,9 +121,12 @@ lingxi events                       # 应看到 provider=doubao 的事件
   当前真正能驱动猫的是 skill + CLI 包装器**：模型在 agent shell 里跑
   `lingxi task|look|say`，不经过 MCP。验证后者：任务里让模型执行
   `lingxi task completed test "canary"`，看猫和 `lingxi events` 有无 `provider=doubao`。
-- **豆包会话里模型想不起 lingxi**：豆包没有 hooks，「确定性的一半」不存在。skill 装好后
-  模型读到才会用；用户主动说「让猫…」是最可靠的触发。
+- **豆包会话里模型想不起 lingxi**：hooks 只管生命周期，结论和心情仍要模型读 skill 后主动报。
+  确认个人插件已安装启用、`~/.user_skills` 指向仓库里的 skill；用户主动说「让猫…」是最可靠的触发。
+- **回合结束出现了固定话术或重复播报**：确认 `lingxi` 是最新代码，且个人插件已上传（hooks 生效时
+  `~/.lingxi/doubao/plugin-hooks` 会随每轮刷新，兜底监听自动让位）；看 `~/.lingxi/doubao/watch.err`
+  有没有 Python 报错。
 - **气泡署名不是「豆」**：确认 `command -v lingxi` 指向插件包装器（`readlink ~/.local/bin/lingxi`），
   以及 `lingxi agents` 里有 `doubao / 豆 / #E6EEFF`。
 - **工具报 bridge unreachable**：确认灵犀桌面端在跑（`lingxi up`）。
-- **豆包技能根变了**：用 `LINGXI_DOUBAO_SKILLS=/新路径 ./install.sh` 重装。
+- **豆包技能根变了**：安装器会按最近活跃的 profile 自动找；找不到时用 `LINGXI_DOUBAO_SKILLS=/新路径 ./install.sh` 指定。

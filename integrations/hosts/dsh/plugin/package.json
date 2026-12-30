@@ -1,7 +1,7 @@
 {
   "name": "dsh-lingxi",
-  "version": "0.1.0",
-  "description": "灵犀 Lingxi desktop cat for the DeepSeek Harness: five lingxi_* model tools (task + mood, say, react, state, remember) mounted by a profile, installing the macOS app from GitHub when it is missing.",
+  "version": "0.4.0",
+  "description": "灵犀 Lingxi desktop cat for the DeepSeek Harness: 18 lingxi_* model tools (task/mood, say, act, express, full-screen perform, play, memory, reminders, built-in wellness nudge, look, configure incl. humanLines & healthPlan, register, reload assets) mounted by a profile, installing the macOS app from GitHub when it is missing.",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

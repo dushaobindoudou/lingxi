@@ -326,6 +326,19 @@ export const bridge = {
   perception: () => call('/perception'),
   memory: () => call('/memory'),
   reminders: () => call('/reminders'),
+  wellness: () => call('/wellness'),
+  ackWellness: (kind) =>
+    call('/wellness/ack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(stamp({ kind })),
+    }),
+  nudgeWellness: (payload = {}) =>
+    call('/wellness/nudge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(stamp(payload)),
+    }),
 
   reloadAssets: () =>
     call('/control', {

@@ -6,6 +6,7 @@
 export type HumanModelId = 'keqing' | 'huangquan' | 'jinliu' | 'yaemiko' | 'raiden' | 'furina';
 
 import { HOSIERY_PRESETS } from './hosiery-presets.ts';
+import defaultLinesJson from '../../../../integrations/skills/lingxi-lines/assets/lines.json' with { type: 'json' };
 
 export type HumanConfigCategory = 'wardrobe' | 'hosiery' | 'lighting' | 'environment';
 
@@ -63,6 +64,11 @@ export interface HumanModelSpec {
 }
 
 export const DEFAULT_HUMAN_MODEL: HumanModelId = 'keqing';
+
+const DEFAULT_HUMAN_LINES = defaultLinesJson as Record<string, readonly string[]>;
+function defaultLinesFor(id: HumanModelId): readonly string[] {
+  return DEFAULT_HUMAN_LINES[id] ?? [];
+}
 
 export const HUMAN_CONFIG_CATEGORIES: readonly { id: HumanConfigCategory; label: string }[] = [
   { id: 'wardrobe', label: '衣装' },
@@ -302,7 +308,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/keqing.png',
     tagline: '认真、利落，也会为你停下脚步。',
     greeting: '今天的事，就今天做完吧。',
-    lines: ['今日事今日毕。', '别急，一件一件来。', '若累了，就歇一会儿。', '有进展了，记得告诉我一声。'],
+    lines: defaultLinesFor('keqing'),
     looks: [...KEQING_WARDROBE, ...SHARED_LOOKS],
     theme: {
       accent: '#6D58C9',
@@ -332,7 +338,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/huangquan.png',
     tagline: '话不多，雨停之前都会陪着你。',
     greeting: '路还长，慢慢走。',
-    lines: ['路还长，慢慢走。', '雨会停的。', '不必回头。', '我在，继续忙你的吧。'],
+    lines: defaultLinesFor('huangquan'),
     looks: [...SHARED_LOOKS],
     theme: {
       accent: '#7D4C9E',
@@ -362,7 +368,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/jinliu.png',
     tagline: '清冷如霜，却会记得为你留一盏灯。',
     greeting: '心若止水，前路自明。',
-    lines: ['心若止水，剑自清明。', '月有阴晴圆缺。', '此剑，为你而鸣。', '静下心来，就能看清解法。'],
+    lines: defaultLinesFor('jinliu'),
     looks: [...SHARED_LOOKS],
     theme: {
       accent: '#4C7BA6',
@@ -392,7 +398,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/yaemiko.png',
     tagline: '看似漫不经心，其实一直看着你。',
     greeting: '哎呀，你来啦。',
-    lines: ['哎呀，被发现了？', '来杯茶，慢慢说。', '小家伙，想听个故事吗？', '这么专注，可别忘了眨眼呀。'],
+    lines: defaultLinesFor('yaemiko'),
     looks: [...SHARED_LOOKS],
     theme: {
       accent: '#C25B7C',
@@ -422,7 +428,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/raiden.png',
     tagline: '静守此刻，把喧嚣留在窗外。',
     greeting: '此身在此，长伴左右。',
-    lines: ['此身即永恒。', '此刻，皆在掌握。', '愿雷霆指引前路。', '若有纷扰，交给我便是。'],
+    lines: defaultLinesFor('raiden'),
     looks: [...SHARED_LOOKS],
     theme: {
       accent: '#6C4EB8',
@@ -452,7 +458,7 @@ export const HUMAN_MODELS: readonly HumanModelSpec[] = [
     avatar: '/human-models/avatars/furina.png',
     tagline: '只要你在看，她就愿意多演一幕。',
     greeting: '主角登场——掌声在哪里？',
-    lines: ['掌声在哪里？', '谢幕之前，尽情欢呼吧。', '今天的主角，是你哦。', '这出戏的下一幕，可精彩了！'],
+    lines: defaultLinesFor('furina'),
     looks: [...FURINA_WARDROBE, ...SHARED_LOOKS],
     theme: {
       accent: '#357CC2',

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""lingxi-doubao-watch - the deterministic half 豆包 does not have.
+"""lingxi-doubao-watch - fallback for the deterministic half when 豆包's own hooks are absent.
 
-Claude Code, Codex and WorkBuddy all tell the cat when a turn starts and ends, whether or not the
-model remembers to. 豆包 has no hooks, so the cat only ever heard what the model chose to report -
-and for "你好" it reports nothing. This watcher stands in for the missing hooks.
+豆包 desktop's personal plugins support Hooks now (integrations/hosts/doubao/plugin/
+com.doubao/hooks/hooks.json); when those fire they mark STATE_DIR/plugin-hooks and this watcher
+steps aside so nothing is said twice. On clients without hooks, or a conversation where the
+plugin was not loaded, the cat only ever heard what the model chose to report - and for "你好"
+it reports nothing. This watcher stands in for the missing hooks by reading 豆包's own log.
 
 WHAT IT READS (checked against 豆包 2.31.4 on 2026-09-30)
 
@@ -41,7 +43,9 @@ HOME = os.path.expanduser("~")
 DOUBAO = os.environ.get("LINGXI_DOUBAO_DIR", os.path.join(HOME, "Library/Application Support/Doubao"))
 LOG_DIR = os.path.join(DOUBAO, "sdk_storage/log")
 LOG_GLOB = os.path.join(LOG_DIR, "saman_*.log")
-SESSIONS = os.path.join(DOUBAO, "Default/.doubao/agent_mode/workspace/.sessions")
+# 豆包 multi-profile: sessions live under <profile>/.doubao/agent_mode/workspace/.sessions
+# ("Profile 1" on current builds, "Default" on older ones). Look across all profiles.
+SESSIONS_GLOB = os.path.join(DOUBAO, "*/.doubao/agent_mode/workspace/.sessions")
 PORT = int(os.environ.get("LINGXI_PORT", "47811"))
 TOKEN_FILE = os.environ.get(
     "LINGXI_TOKEN_FILE",
@@ -49,6 +53,8 @@ TOKEN_FILE = os.environ.get(
 )
 STATE_DIR = os.environ.get("LINGXI_DOUBAO_STATE", os.path.join(HOME, ".lingxi/doubao"))
 ACTIVE_FILE = os.path.join(STATE_DIR, "active-conversation")
+HOOKS_MARK = os.path.join(STATE_DIR, "plugin-hooks")
+HOOKS_MARK_WINDOW = float(os.environ.get("LINGXI_DOUBAO_HOOKS_WINDOW", "5"))
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOGO_FILE = os.path.join(PLUGIN_DIR, "doubao-logo")
 DEBUG = os.environ.get("LINGXI_DOUBAO_WATCH_DEBUG") == "1"
@@ -123,9 +129,27 @@ class Identity:
             self.registered_for = started
 
 
+def sessions_roots():
+    """Every profile's .sessions directory, freshest first."""
+    roots = [p for p in glob.glob(SESSIONS_GLOB) if os.path.isdir(p)]
+    roots.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return roots
+
+
+def hooks_alive(window=None):
+    """True when the personal plugin's hooks posted an event barely a moment ago."""
+    try:
+        return time.time() - os.path.getmtime(HOOKS_MARK) <= (HOOKS_MARK_WINDOW if window is None else window)
+    except OSError:
+        return False
+
+
 def latest_request(conversation):
     """The user's latest request in this conversation, first line only, for the bubble's name."""
-    for path in glob.glob(os.path.join(SESSIONS, conversation, "agents/*/system/assignment.md")):
+    paths = []
+    for root in sessions_roots():
+        paths.extend(glob.glob(os.path.join(root, conversation, "agents/*/system/assignment.md")))
+    for path in paths:
         try:
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
@@ -141,7 +165,10 @@ def latest_request(conversation):
 
 def closing_reply(conversation, since):
     """The model's last words this turn, when 豆包 wrote them down (it does not always)."""
-    for path in glob.glob(os.path.join(SESSIONS, conversation, "agents/*/system/trajectory.jsonl")):
+    paths = []
+    for root in sessions_roots():
+        paths.extend(glob.glob(os.path.join(root, conversation, "agents/*/system/trajectory.jsonl")))
+    for path in paths:
         try:
             if os.path.getmtime(path) < since:
                 continue
@@ -181,6 +208,18 @@ def set_active(conversation):
         pass
 
 
+def newest_logs():
+    """The two most recently written log files, ignoring ones that rotate away mid-scan."""
+    items = []
+    for path in glob.glob(LOG_GLOB):
+        try:
+            items.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    items.sort()
+    return [path for _, path in items[-2:]]
+
+
 class Watcher:
     def __init__(self):
         self.identity = Identity()
@@ -209,21 +248,36 @@ class Watcher:
                 self.started[conversation] = time.time()
                 self.current = conversation
                 set_active(conversation)
+                if hooks_alive():
+                    debug("plugin hooks active, skip running", conversation)
+                    return
                 self.report("running", conversation, "新一轮对话开始")
             else:
                 began = self.started.pop(conversation, time.time() - 1)
                 if self.current == conversation:
                     self.current = None
                     set_active(None)
-                time.sleep(1.5)  # let 豆包 finish writing the trajectory
+                time.sleep(1.5)  # let 豆包 finish writing the trajectory and the Stop hook to post
+                # Give a Stop hook that fires just after the log line a moment to leave its mark.
+                for _ in range(6):
+                    if hooks_alive():
+                        debug("plugin hooks active, skip completed", conversation)
+                        return
+                    time.sleep(0.25)
                 reply = closing_reply(conversation, began)
-                summary = "本轮回复结束" if reply else "豆包回复结束（hook 兜底，无可用回复文本）"
-                self.report("completed", conversation, summary, reply or "这一轮结束了")
+                # No reply text: stay silent (face only) rather than say a stock line every turn.
+                self.report("completed", conversation, "本轮回复结束", reply)
             return
         if ASK.search(text) and self.current:
+            if hooks_alive():
+                debug("plugin hooks active, skip needs_input", self.current)
+                return
             self.report("needs_input", self.current, "豆包在等你回答")
         elif ANSWERED.search(text) and self.current:
             # Answered: the turn carries on, and the wait must stop counting as one.
+            if hooks_alive():
+                debug("plugin hooks active, skip answered", self.current)
+                return
             self.report("running", self.current, "新一轮对话开始")
 
     def run(self):
@@ -235,7 +289,7 @@ class Watcher:
         pending = {}
         debug("watching", len(offsets), "log file(s)")
         while True:
-            newest = sorted(glob.glob(LOG_GLOB), key=os.path.getmtime)[-2:]
+            newest = newest_logs()
             waiter.watch(newest)
             for path in newest:
                 try:

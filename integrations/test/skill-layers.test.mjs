@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(REPO, rel), 'utf8');
 const SYSTEM = 'integrations/skills/lingxi/SKILL.md';
-const HOSTS = ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh'];
+const HOSTS = ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh', 'hermes'];
 
 test('the system layer names no host: host facts belong in the host layer', () => {
   const system = read(SYSTEM);
@@ -51,7 +51,7 @@ test('installers put both layers in place', () => {
   const codex = read('integrations/hosts/codex/install.sh');
   assert.match(codex, /link_skill lingxi "\$REPO\/integrations\/skills\/lingxi"/);
   assert.match(codex, /link_skill lingxi-codex "\$REPO\/integrations\/hosts\/codex\/skills\/lingxi-codex"/);
-  assert.match(read('integrations/hosts/cursor/install.sh'), /SKILL_NAMES="lingxi lingxi-authoring lingxi-cursor"/);
+  assert.match(read('integrations/hosts/cursor/install.sh'), /SKILL_NAMES="lingxi lingxi-authoring lingxi-health lingxi-dance lingxi-lines lingxi-cursor"/);
   assert.match(read('integrations/hosts/doubao/install.sh'), /install_skill "lingxi-doubao"/);
   // The app's own one-click Codex install embeds the same two files.
   const app = read('apps/lingxi/src-tauri/src/lib.rs');
@@ -64,7 +64,7 @@ test('every host layer points at the onboarding rule, and the system layer defin
   assert.match(system, /### 第二步：接入引导/);
   assert.match(system, /lingxi connect --all/);
   assert.match(system, /lingxi connect --decline/);
-  for (const host of ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh']) {
+  for (const host of ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh', 'hermes']) {
     const layer = readFileSync(join(REPO, `integrations/hosts/${host}/skills/lingxi-${host}/SKILL.md`), 'utf8');
     assert.match(layer, /## 接入引导/, `lingxi-${host} must point at the onboarding rule (PLUGIN-STANDARD U5)`);
     assert.match(layer, /lingxi"? connect/, `lingxi-${host} must say how to run the scan here`);

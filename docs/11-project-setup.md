@@ -38,8 +38,10 @@ node scripts/sync-local-assets.mjs --check   # 只检查，不下载
 ```
 
 写实猫运行时资产走公开 Release：`node scripts/prepare-realcat-assets.mjs`；绒毛 3D 奶猫包由
-`node scripts/install-kitten-pack.mjs <pack>` 单独安装。第三方素材不得进入公开产物，边界见
-[ASSETS-LICENSE.md](../ASSETS-LICENSE.md)。
+`node scripts/prepare-kitten-pack-assets.mjs` 从公开 Release `models-2026-12-30` 按 SHA256 校验后
+暂存到 `apps/lingxi/src-tauri/kitten-v2/`，并由 Tauri 打包进 `Contents/Resources/kitten-v2`（不入 git）。
+本地已有匹配的奶猫包会优先复用；应用启动时若用户配置目录中的旧包损坏或不兼容，会自动回退到内置包。
+第三方素材不得进入公开产物，边界见 [ASSETS-LICENSE.md](../ASSETS-LICENSE.md)。
 
 ## 用户目标与证据边界
 

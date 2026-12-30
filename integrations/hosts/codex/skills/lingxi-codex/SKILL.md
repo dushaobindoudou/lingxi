@@ -50,11 +50,11 @@ MCP 的 `lingxi_task` 已知真实线程 id 时传可选 `session`，不知道�
 
 ## 三、CLI 还是 MCP
 
-| | CLI（`lingxi task …`） | MCP（`lingxi_task` 等 13 个工具） |
+| | CLI（`lingxi task …`） | MCP（`lingxi_task` 等 18 个工具） |
 |---|---|---|
 | 会话 | 自动带上 `CODEX_THREAD_ID`，和 notify 落在主界面同一行，不会被念两遍 | 可传真实 `session`；省略时只能按最近报告兜底匹配 |
 | 授权 | 跟普通 shell 命令一样 | 宿主按工具授权 |
-| 能力 | 超集（还有 `activity`、`events`、`unremind`、`raw`） | 13 个带 schema 的工具 |
+| 能力 | 超集（还有 `activity`、`events`、`unremind`、`raw`） | 18 个带 schema 的工具 |
 
 **优先用 CLI。** 沙箱禁网、CLI 报连不上 `127.0.0.1:47811` 时，改用 MCP 的 `lingxi_task`（它要求
 `taskId` 和 `summary`，和 CLI 同一份契约）。

@@ -5,7 +5,7 @@
  * 不假设任何 Node 全局（fetch/Buffer/process 被沙箱禁用——HTTP 走 shell 服务里的 curl，
  * 与 integrations/cli 和 hooks 用的是同一条 token -K 路径）。
  *
- * 能力：把灵犀桥接注册为与 MCP 相同的 13 个 model Tools。身份固定为 `dsh`，
+ * 能力：把灵犀桥接注册为与 MCP 相同的 18 个 model Tools。身份固定为 `dsh`，
  * 启动时向桥接注册自己的徽标（POST /agents，幂等）。应用没装时，在自动安装未关闭的
  * 情况下，后台走和其他宿主相同的安装器从 GitHub 下载最新版。
  *
@@ -514,23 +514,117 @@ function buildTools(ctx) {
       },
     }),
     tool({
+      name: 'lingxi_wellness',
+      description:
+        '读取用户当前的 AI 连续专注时长、今日累计时长、15/60 分钟交互频率、内容负荷、动态休息时间表、冷却与健康建议（含 adaptiveHealth 自动节律开关）。' +
+        '不只是建议：传 nudge:true 会真正驱动灵犀应用内置的健康关怀通道（气泡 + 温柔表情 + 动作 + 隐藏时系统通知，并自动写入 25 分钟冷却）。' +
+        '用户明确要求“现在提醒我喝水/起来走走/看看远处/该睡了/别生气”时传 nudge:true + 对应 kind；用户明确要立刻提醒但仍在冷却期时可加 force:true（需 trusted 权限）；想换短句可传 text（<=120字）。' +
+        'nudge 成功后就不要再重复 lingxi_say。ackKind 仅在你自己手动提醒后或用户已休息（传 break）时使用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          nudge: { type: 'boolean', description: '通过灵犀内置健康通道立即送达一次健康提醒，并写入 25 分钟冷却' },
+          kind: {
+            type: 'string',
+            enum: ['calm_down', 'hydrate', 'stand_stretch', 'walk_around', 'eye_rest', 'wind_down'],
+            description: '可选：指定健康动作；不传则使用推断出的 primaryRecommendation',
+          },
+          text: { type: 'string', description: '可选：自定义提醒短句（<=120 字，自然第一人称，无角色名前缀）' },
+          force: { type: 'boolean', description: '可选：跳过冷却/离开检测；仅在用户明确要求立即提醒时使用（需 trusted 权限）' },
+          ackKind: {
+            type: 'string',
+            enum: ['calm_down', 'hydrate', 'stand_stretch', 'walk_around', 'eye_rest', 'wind_down', 'break'],
+            description: '可选：记录本次健康提醒类型或 break（用户已休息）以开启冷却',
+          },
+        },
+        additionalProperties: true,
+      },
+      execute: async function (args) {
+        if (args && args.nudge) {
+          const body = {};
+          if (args.kind) body.kind = args.kind;
+          if (args.text) body.text = args.text;
+          if (args.force) body.force = true;
+          return withIdentity(ctx, function () {
+            return callBridge(ctx, 'POST', '/wellness/nudge', body);
+          });
+        }
+        if (args && args.ackKind) {
+          return withIdentity(ctx, function () {
+            return callBridge(ctx, 'POST', '/wellness/ack', { kind: args.ackKind });
+          });
+        }
+        return callBridge(ctx, 'GET', '/wellness');
+      },
+    }),
+    tool({
       name: 'lingxi_look',
       description:
-        '改视角或主题。这是用户的偏好，只有用户明确要求时才调。不要用它给自己做标记；身份用 lingxi_register 的徽标。',
+        '改视角、主题、伙伴形态、角色模型或人物装扮细节。只有用户明确要求时才调；身份用 lingxi_register 的徽标。',
       parameters: {
         type: 'object',
         properties: {
           camera: { type: 'string', description: '视角 id，来自 lingxi_capabilities' },
           skin: { type: 'string', description: '主题 id，来自 lingxi_capabilities' },
+          form: { type: 'string', enum: ['cat', 'human'] },
+          humanModel: { type: 'string' },
+          humanLooks: { type: 'object' },
+          kittenModel: { type: 'string' },
+          kittenCoat: { type: 'string' },
+          accessory: { type: 'string' },
         },
         additionalProperties: true,
       },
       execute: async function (args) {
-        if (!args.camera && !args.skin) return { ok: false, error: 'Give a camera, a skin, or both.' };
+        const body = { agent: AGENT_ID };
+        ['camera', 'skin', 'form', 'humanModel', 'humanLooks', 'kittenModel', 'kittenCoat', 'accessory'].forEach(function (k) {
+          if (args && args[k] !== undefined) body[k] = args[k];
+        });
+        if (Object.keys(body).length <= 1) return { ok: false, error: 'Give at least one appearance field.' };
+        return withIdentity(ctx, function () {
+          return callBridge(ctx, 'POST', '/control', body);
+        });
+      },
+    }),
+    tool({
+      name: 'lingxi_configure',
+      description:
+        '读取或自定义灵犀全部设置与角色细节：scale、visible、resetPosition、camera、skin、scene（含 guofeng 古风与 system 跟随系统）、autoEffects（偶发小惊喜）、healthPlan（动态健康节律开关）、form、humanModel、humanLooks、humanName、humanLines（按角色自定义台词，键为 keqing/huangquan/jinliu/yaemiko/raiden/furina，每角色最多 8 句）、humanGame、kittenModel、kittenCoat、accessory、catName、catPersonality、behaviorPreset、personalityTraits、voice、inputAvoidance。不传参则读取当前完整配置。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scale: { type: 'number' },
+          visible: { type: 'boolean' },
+          resetPosition: { type: 'boolean' },
+          camera: { type: 'string' },
+          skin: { type: 'string' },
+          scene: { type: 'string', enum: ['system', 'atelier', 'mist', 'dusk', 'night', 'guofeng'] },
+          autoEffects: { type: 'boolean' },
+          healthPlan: { type: 'boolean' },
+          form: { type: 'string', enum: ['cat', 'human'] },
+          humanModel: { type: 'string' },
+          humanLooks: { type: 'object' },
+          humanName: { type: 'string' },
+          humanLines: { type: 'object', description: '按角色自定义台词：keqing/huangquan/jinliu/yaemiko/raiden/furina → 字符串数组（最多 8 句；空数组恢复默认）' },
+          humanGame: { type: 'string', enum: ['butterfly', 'stargaze', 'breeze', 'rain', 'touch', 'none'] },
+          kittenModel: { type: 'string' },
+          kittenCoat: { type: 'string' },
+          accessory: { type: 'string' },
+          catName: { type: 'string' },
+          catPersonality: { type: 'string' },
+          behaviorPreset: { type: 'string', enum: ['quiet', 'balanced', 'lively'] },
+          personalityTraits: { type: 'object' },
+          voice: { type: 'object' },
+          inputAvoidance: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+      execute: async function (args) {
+        const keys = args ? Object.keys(args).filter(function (k) { return args[k] !== undefined; }) : [];
+        if (!keys.length) return callBridge(ctx, 'GET', '/status');
         return withIdentity(ctx, function () {
           const body = { agent: AGENT_ID };
-          if (args.camera) body.camera = args.camera;
-          if (args.skin) body.skin = args.skin;
+          keys.forEach(function (k) { body[k] = args[k]; });
           return callBridge(ctx, 'POST', '/control', body);
         });
       },

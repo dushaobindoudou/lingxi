@@ -52,8 +52,8 @@ try{
     });
     assert.ok(clearance.length && clearance.every(distance=>distance>0), 'Sole clearance: '+clearance);
     await page.click('[data-page=play]');
-    await page.click('[data-stage-action=squat]');
-    assert.match(await page.innerText('#play-human-result'),/下蹲起身/);
+    await page.click('#human-dance-grid [data-stage-action=dance-charleston]');
+    assert.match(await page.innerText('#play-human-result'),/查尔斯顿舞/);
     await page.waitForTimeout(2350);
     await watch();
     await page.click('[data-stage-action=dance-charleston]');

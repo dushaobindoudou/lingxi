@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "lingxi",
+  "description": "灵犀桌面猫的豆包插件：个人插件 hooks 在本轮开始、结束与提问时通知本机桌面猫，配合电脑上安装的 lingxi 技能，让豆包报告任务与心情、让猫说话、记住你的事和定提醒。只连本机 127.0.0.1，事件不出这台电脑。",
+  "extensions": {
+    "com.doubao": {
+      "displayName": {
+        "zh": "灵犀 Lingxi",
+        "en": "Lingxi"
+      },
+      "displayDescription": {
+        "zh": "灵犀是一只住在 macOS 桌面上的 3D 小猫。装上这个插件后：本轮开始、结束和豆包等你回答时猫都会有反应；豆包可以报告任务的心情、让猫说话、记住关于你的事、过一会儿提醒你。只连本机 127.0.0.1。",
+        "en": "Lingxi is a 3D desktop cat living on macOS. With this plugin: the cat reacts when a turn starts, ends or waits for your answer, and Doubao can report how a task felt, make the cat talk, remember things about you and set reminders. Loopback only (127.0.0.1)."
+      },
+      "icon": "./com.doubao/assets/plugin-icon.png"
+    }
+  }
+}

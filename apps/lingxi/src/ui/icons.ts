@@ -37,6 +37,7 @@ export type IconName =
   | 'house'
   | 'bot'
   | 'heart'
+  | 'music'
   | 'gamepad-2'
   | 'palette'
   | 'settings'
@@ -78,6 +79,7 @@ export type IconName =
 /** Inner markup of Lucide v1.48.0 stroke icons, wrapped in the shared shell below. */
 const LUCIDE_PATHS: Record<IconName, string> = {
   hanger: '<path d="M9.5 6a2.5 2.5 0 1 1 3.8 2.1Q12 9 12 10l9.3 7a1 1 0 0 1-.6 2H3.3a1 1 0 0 1-.6-2l9.3-7"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8 14q4 5 8 0M9 9v.6M15 9v.6"/>',
   scene: '<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="9" r="1.4"/><path d="m3 18 5-4 3 2 5-6 6 7"/>',
   diagonal: '<path d="M6 18 18 6M7 6h11v11"/>',
