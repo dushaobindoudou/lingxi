@@ -9,6 +9,7 @@
 ```sh
 npm ci --ignore-scripts
 cd apps/lingxi && npm ci --ignore-scripts
+(cd apps/silk-studio && npm ci --ignore-scripts)   # Silk Studio 引擎与验证脚本
 
 npm run validate          # 仓库根目录：规范检查 + 单元测试
 cd apps/lingxi && npx tsc --noEmit
