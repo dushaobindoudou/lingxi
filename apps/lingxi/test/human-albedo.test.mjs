@@ -1,12 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {opaqueWebP,unityPng} from '../src/human-albedo.ts';
 
-test('all six face maps keep their original RGB colors independent of emission',async()=>{
-  for(const id of ['keqing','huangquan','jinliu','raiden','yaemiko','furina']){
-    const glb=readFileSync(new URL('../public/human-models/'+id+'.glb',import.meta.url));
+const MODELS = ['keqing','huangquan','jinliu','raiden','yaemiko','furina'];
+
+test('all six face maps keep their original RGB colors independent of emission',async(t)=>{
+  const asset = (id) => new URL('../public/human-models/'+id+'.glb', import.meta.url);
+  if (MODELS.some(id => !existsSync(asset(id)))) { t.skip('第三方角色模型未同步：node scripts/sync-local-assets.mjs'); return; }
+  for(const id of MODELS){
+    const glb=readFileSync(asset(id));
     const end=20+glb.readUInt32LE(12);
     const json=JSON.parse(glb.toString('utf8',20,end));
     const face=json.materials.map(m=>m.extras?.lingxiToon)

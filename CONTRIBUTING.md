@@ -17,6 +17,22 @@ cd apps/lingxi/src-tauri && cargo test
 
 `npm run tauri dev` 在 `apps/lingxi` 里启动桌面应用。改动画之前先看 `probe-gait.html` 文件头部的健康值。
 
+## 本机专用大资产（不入库）
+
+第三方角色模型（`apps/lingxi/public/human-models/`）、Silk Studio 导出副本
+（`apps/silk-studio/public/assets/`）、`characters-lab/`、`assets/characters/`、`assets/marketing/`
+都被 `.gitignore` 排除，不会随 git 克隆。换机器后在已授权的开发机上登录 `gh`，执行：
+
+```sh
+node scripts/sync-local-assets.mjs          # 补齐缺失的包，按清单校验 sha256
+node scripts/sync-local-assets.mjs --check  # 只检查，不下载
+```
+
+清单是 `scripts/local-assets.json`，包放在私有仓库的固定 Release 上；离线副本可用
+`--from <含 tar.gz 的目录>`，`--force` 可覆盖已有目录。缺少这些资产时仓库检查、构建与
+其余测试照常运行，依赖它们的测试会自动跳过；只有 `LINGXI_INCLUDE_THIRD_PARTY=1` 的
+构建需要 `human-models`。许可边界见 [ASSETS-LICENSE.md](ASSETS-LICENSE.md)。
+
 开发服务器提供 `app-harness.html`、`debug.html` 与 `probe-*.html`，用于渲染、动作、投影和足底接触检查。这些页面不进入正式构建。
 
 发版前运行 `npm run build --prefix apps/lingxi && npm run check:release`，检查实际前端产物与 npm tarball。

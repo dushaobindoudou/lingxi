@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as THREE from 'three';
 import {prepareFootwear} from '../src/human-footwear.ts';
@@ -25,7 +26,9 @@ async function geometryOnly(id){
   return new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset,glb.byteOffset+glb.length),'');
 }
 
-for(const id of Object.keys(dimensions))test(id+' matches the authored cuffs at rest and under flexion',async()=>{
+for(const id of Object.keys(dimensions))test(id+' matches the authored cuffs at rest and under flexion',async(t)=>{
+  const model = new URL('../public/human-models/'+id+'.glb', import.meta.url);
+  if (!existsSync(model)) { t.skip('第三方角色模型未同步：node scripts/sync-local-assets.mjs'); return; }
   const gltf=await geometryOnly(id),root=new THREE.Group(),pivot=new THREE.Group();
   pivot.add(root);root.add(gltf.scene);
   const meshes=[];
