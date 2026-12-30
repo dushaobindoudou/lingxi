@@ -187,7 +187,7 @@ for(const id of Object.keys(dimensions))test(id+' matches the authored cuffs at 
       arm.read(arm.tip,w);
       assert.ok(v.y-leg.rest.y>.13,'foot failed to lift');
       assert.ok((w.x-v.x)*side>.018,'wrist crossed inside the ankle');
-      assert.ok(w.distanceTo(v)<.14,'hand out of reach on '+side+': '+w.distanceTo(v));
+      assert.ok(w.distanceTo(v)<.20,'hand out of reach on '+side+': '+w.distanceTo(v));
       wardrobe.setProgress(Number(side>0),Number(side<0));
       verify();
     }

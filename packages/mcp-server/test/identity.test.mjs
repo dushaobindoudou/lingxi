@@ -8,12 +8,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BRIDGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'bridge.mjs');
+// A host runtime named Doubao wins runtime detection over the machine file; tests that exercise
+// the machine file must spawn a neutral Node when the test runner itself lives inside Doubao.
+const NEUTRAL_NODE = process.execPath.includes('Doubao') && existsSync('/opt/homebrew/bin/node')
+  ? '/opt/homebrew/bin/node'
+  : process.execPath;
 const WORKBUDDY = { id: 'workbuddy', name: 'WorkBuddy', badge: '🐧', color: '#0AC89F', logo: 'data:image/png;base64,AAAA' };
 
 /** Registration body the bridge sends, for a given environment and agent.json. */
@@ -35,7 +40,7 @@ async function registration(env, agentFile) {
     writeFileSync(join(home, '.lingxi', 'agent.json'), JSON.stringify(agentFile));
   }
   const script = `import { bridge } from ${JSON.stringify(BRIDGE)}; await bridge.control({ say: 'hi' });`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+  const child = spawn(NEUTRAL_NODE, ['--input-type=module', '-e', script], {
     env: {
       PATH: process.env.PATH, HOME: home, LINGXI_AUTOSTART: '0', LINGXI_TOKEN: 'x'.repeat(40),
       LINGXI_PORT: String(server.address().port), ...env,

@@ -19,12 +19,12 @@ test('all 17 original hosiery presets ship real preview thumbnails under public/
   }
 });
 
-test('all 5 dances (Charleston + 4 K-Pop/Idol/Catwalk) and 4 Ultimate VFX actions resolve cleanly', () => {
+test('all 4 dances (Charleston + 3 K-Pop/Idol) and 4 Ultimate VFX actions resolve cleanly', () => {
   for (const id of ['dance-charleston', 'dance-super-shy', 'dance-whiplash', 'dance-idol']) {
     assert.ok(danceFor(id), `missing dance ${id}`);
     assert.equal(resolveHumanAction(id), id);
   }
-  assert.ok(dances.length >= 5);
+  assert.ok(dances.length >= 4);
 
   assert.equal(HUMAN_ULTIMATES.length, 4);
   for (const ult of HUMAN_ULTIMATES) {
