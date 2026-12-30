@@ -40,6 +40,22 @@
 
 _截图和无声演示来自新版界面的浏览器实录，使用实时 WebGPU 模型，桌面服务由模拟数据提供。_
 
+## 十位桌面伙伴
+
+从四只桌面猫到六位真人 3D 伙伴，每一位都有自己的主题色、造型和脾气。打开[官网](https://lingxi.vyagent.com/?lang=zh)，芙宁娜会陪你滚动逛完整个灵犀。
+
+| ![](apps/site/public/showcase/keqing.webp) | ![](apps/site/public/showcase/huangquan.webp) | ![](apps/site/public/showcase/jinliu.webp) |
+|:---:|:---:|:---:|
+| **刻晴** · 玉衡星 | **黄泉** · 虚无令使 | **镜流** · 罗浮剑首 |
+| ![](apps/site/public/showcase/yaemiko.webp) | ![](apps/site/public/showcase/raiden.webp) | ![](apps/site/public/showcase/furina.webp) |
+| **八重神子** · 鸣神大社宫司 | **雷电将军** · 鸣神 | **芙宁娜** · 枫丹大明星 |
+
+| ![](apps/site/public/showcase/cat-lingxi.webp) | ![](apps/site/public/showcase/cat-a.webp) | ![](apps/site/public/showcase/cat-b.webp) | ![](apps/site/public/showcase/cat-c.webp) |
+|:---:|:---:|:---:|:---:|
+| **灵犀奶猫** · 初始伙伴 | **修长短毛猫** · 橘色虎斑 | **圆润短毛猫** · 蓝灰短毛 | **长毛巴厘猫** · 重点色长毛 |
+
+六位真人伙伴各有衣装、丝袜图案与光照选项，以及动作、舞蹈和奥义特效（如芙宁娜的「圣泉星澜」）。3D 伙伴需支持 WebGPU 的 Chrome 与已获授权的匹配本地模型包。
+
 ## 安装与升级
 
 1. 从 [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest) 下载通用 DMG，适用于 Apple 芯片和 Intel Mac。可用同页的 `SHA256SUMS.txt` 核对下载。2.1.0 使用本地临时签名，未经 Apple 公证，macOS 可能阻止首次打开。

@@ -40,6 +40,22 @@ Try 38 coats in Looks. Packs with the fifth model also unlock a white tabby. Rig
 
 _Screenshots and the silent demo show the app UI in a browser with live WebGPU rendering and simulated desktop services._
 
+## Ten companions
+
+Four desktop cats and six 3D companions, each with their own accent colours, looks and personality. Open the [website](https://lingxi.vyagent.com/?lang=en) and Furina will walk you through the whole of Lingxi as you scroll.
+
+| ![](apps/site/public/showcase/keqing.webp) | ![](apps/site/public/showcase/huangquan.webp) | ![](apps/site/public/showcase/jinliu.webp) |
+|:---:|:---:|:---:|
+| **Keqing** · Yuheng of the Qixing | **Acheron** · Emanator of Nihility | **Jingliu** · Sword Champion of Luofu |
+| ![](apps/site/public/showcase/yaemiko.webp) | ![](apps/site/public/showcase/raiden.webp) | ![](apps/site/public/showcase/furina.webp) |
+| **Yae Miko** · Guuji of the Grand Narukami Shrine | **Raiden Shogun** · Narukami | **Furina** · Star of Fontaine |
+
+| ![](apps/site/public/showcase/cat-lingxi.webp) | ![](apps/site/public/showcase/cat-a.webp) | ![](apps/site/public/showcase/cat-b.webp) | ![](apps/site/public/showcase/cat-c.webp) |
+|:---:|:---:|:---:|:---:|
+| **Lingxi kitten** · starter | **Lean shorthair** · orange tabby | **Round shorthair** · blue-grey | **Balinese** · colorpoint long coat |
+
+The six 3D companions each come with outfits, hosiery patterns and lighting options, plus actions, dances and ultimate effects (such as Furina's “Fountain of Stars”). 3D companions need Chrome with WebGPU and a compatible local model pack you have permission to use.
+
 ## Install or upgrade
 
 1. Download the universal DMG for Apple silicon and Intel from [GitHub Releases](https://github.com/dushaobindoudou/lingxi/releases/latest). Verify it against `SHA256SUMS.txt` on the same page. Version 2.1.0 is ad hoc signed and has no Apple notarization. macOS may block the first launch.

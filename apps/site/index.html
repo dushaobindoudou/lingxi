@@ -1,84 +1,223 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>灵犀 Lingxi — macOS 桌面伙伴</title>
-<meta name="description" content="代码跑完了，猫会叫你。切换四种桌面猫，试试 Codex、Claude Code、Cursor 的任务提醒和每日健康计划。">
+<meta name="description" content="一只住在 Mac 桌面上的 3D 伙伴。和芙宁娜一起逛逛：十位桌面伙伴、Agent 任务提醒、健康休息、互动小游戏与舞台演出。">
 <link rel="canonical" href="https://lingxi.vyagent.com/">
 <meta property="og:url" content="https://lingxi.vyagent.com/">
 <meta property="og:title" content="灵犀 Lingxi · A desktop companion for Mac">
-<meta property="og:description" content="Meet your 3D cat, take a break and keep track of your AI tools.">
+<meta property="og:description" content="Meet your 3D companion: ten characters, agent updates, wellness breaks and a little stage show.">
 <meta property="og:image" content="https://lingxi.vyagent.com/desktop/Lingxi-X-en.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/src/styles.css">
 </head>
 <body>
-<header><a class="brand" href="#"><img src="/icon.png" width="40" height="40" alt="">灵犀 <span>Lingxi</span></a>
-<nav><a href="#models" data-en="Models">模型</a><a href="#desktop">Agent</a><a href="#film" data-en="Film">视频</a><a href="#health" data-en="Breaks">健康</a><a href="#setup" data-en="Set up">安装</a></nav>
-<a class="mobile-film" href="#film" data-en="▶ Film">▶ 视频</a><a href="https://github.com/dushaobindoudou/lingxi">GitHub ↗</a><button id="language">English</button></header>
+
+<header class="topbar" id="topbar">
+  <a class="pill brand" href="#" aria-label="灵犀 Lingxi"><img src="/icon.png" width="30" height="30" alt=""><span>灵犀 <i>Lingxi</i></span></a>
+  <nav class="pill mainnav" aria-label="章节导航">
+    <button type="button" data-goto="1" data-en="Companions">伙伴</button>
+    <button type="button" data-goto="2" data-en="Agents">能力</button>
+    <button type="button" data-goto="3" data-en="Breaks">健康</button>
+    <button type="button" data-goto="4" data-en="Play">互动</button>
+    <button type="button" data-goto="5" data-en="Stage">舞台</button>
+    <button type="button" data-goto="6" data-en="Download">下载</button>
+  </nav>
+  <div class="top-right">
+    <button type="button" class="pill" id="language" aria-label="切换语言">English</button>
+    <a class="pill gh" href="https://github.com/dushaobindoudou/lingxi" target="_blank" rel="noopener">GitHub <span>↗</span></a>
+  </div>
+</header>
+
 <main>
-<section id="models" class="story">
-<div class="pin">
-<div class="intro"><div><small>LINGXI &nbsp; / &nbsp; MAC DESKTOP COMPANION</small>
-<h1 data-en="Meet your desktop crew.">你的桌面，今天谁来陪？</h1></div>
-<div class="actions"><a href="#film" data-en="▶ Watch film">▶ 看短片</a><a class="cta" href="#setup" data-en="Get Lingxi ↓">下载灵犀 ↓</a></div></div>
-<div class="stage">
-<div class="screen">
-<div id="reel"></div>
-<button class="prev" aria-label="Previous model">‹</button><button class="next" aria-label="Next model">›</button>
-</div>
-<aside class="guide"><div class="speech"><small data-en="NOVA · 3D GUIDE">星穹领航员 · 3D 向导</small><div id="talk" aria-live="polite"></div></div>
-<div class="pilot"><canvas id="pilot" aria-label="3D guide"></canvas></div></aside>
-</div>
-<div class="steps"></div>
-<div class="hint"><span data-en="↓ Scroll or choose a companion">↓ 下滚切换伙伴，也可以直接点选</span><span data-en="Preview · Local model pack required">新版预览 · 需本地模型包</span></div>
-</div></section>
-<section class="hero" id="desktop">
-<div><small>LINGXI 2.1 &nbsp; / &nbsp; macOS</small>
-<h2 data-en="Your cat knows when the build is done.">代码跑完了，<br>猫会叫你。</h2>
-<p data-en="Keep working while your agents run. Lingxi lives on your Mac desktop and reacts when a task finishes, a test fails or a tool needs your approval.">让 Agent 在后台跑。任务完成、测试出错、需要你确认时，灵犀会在 Mac 桌面上抬起爪子，把消息带给你。</p>
-<div class="actions"><a class="cta" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-en="Download for Mac ↓">下载 macOS 版 ↓</a><a href="#film" data-en="▶ Watch demo">▶ 看演示</a></div>
-<p class="fine" data-en="macOS 12+ · Apple silicon & Intel. 3D needs Chrome with WebGPU and a separate local model pack.">macOS 12+ · Apple 芯片与 Intel。3D 伙伴需支持 WebGPU 的 Chrome 和单独的本地模型包。</p></div>
-<div class="demo">
-<div class="desktop">
-<div class="menubar"><strong>Lingxi</strong>　 Finder　 Terminal <span>◒　 ▰　 <i id="clock">10:00</i></span></div>
-<div class="terminal"><div class="traffic">● <em>●</em> <i>●</i> <span>~/studio</span></div>
-<div class="lines"><div id="agent"></div><div id="cmd"></div><div id="result"></div><div class="prompt">❯ ▍</div></div></div>
-<div class="bubble" role="status"><b id="source"></b><div id="reply"></div></div>
-<button id="pet" aria-label="摸摸小猫"><img alt="" id="actor" src="/desktop/lingxi-0.webp"></button>
-<div class="dock" aria-hidden="true"><strong>❯_</strong><img src="/marks/codex.svg" alt=""><img src="/marks/claude.svg" alt=""><img src="/marks/cursor.svg" alt=""><img src="/icon.png" alt=""></div>
-</div>
-<div class="events"><button data-event="0" data-en="✓ Done">✓ 完成</button><button data-event="1" data-en="↗ Approval">↗ 待确认</button><button data-event="2" data-en="! Failed">! 出错</button><button data-event="3" data-en="☕ Break">☕ 休息</button></div>
-<div class="switcher"></div>
-<div class="caption"><span id="modelName"></span> · <span data-en="Interactive simulation · Try an event or pet the cat">桌面模拟演示 · 点选事件或摸摸小猫</span></div>
-</div></section>
-<section id="agents"><small>01 &nbsp; / &nbsp; AGENTS + MCP</small><h2 data-en="Know which agent needs you.">哪一个 Agent 在等你？</h2>
-<p data-en="Connect your tools to route task updates to the desktop. The bubble identifies the source. Approve requests in the original tool. Review access and recent calls in Lingxi.">把常用工具接入灵犀。气泡标明消息来源，任务有进展再切回对应窗口。授权操作仍在原工具里完成，灵犀的设置中可查看权限与最近调用。</p>
-<div class="hosts"></div></section>
-<section id="looks" class="paper"><div><small>02 &nbsp; / &nbsp; WEBGPU</small>
-<h2 data-en="One desktop. A different companion every day.">换个伙伴，<br>换种心情。</h2>
-<p data-en="Switch between four cats above. Try 38 coats in Looks, or play with a wand, yarn and a laser. Compatible local packs can add a fifth cat or human companions. External assets are separate.">在上方切换四种猫咪。应用里有 38 种毛色，还能玩逗猫棒、毛线球和激光笔。匹配的本地资源可解锁第五种猫和人形伙伴，外部角色资源需单独准备。</p><a class="back" href="#models" data-en="Try the models ↑">回到桌面换模型 ↑</a></div>
-<figure><img id="view" src="/studio/home.png" width="960" height="680" alt="Lingxi 2.1">
-<figcaption><button data-view="home" aria-pressed="true" data-en="Home">主页</button><button data-view="health" data-en="Health">健康</button><button data-view="play" data-en="Play">互动</button></figcaption></figure>
+<section class="journey" id="journey" aria-label="灵犀 · 和芙宁娜一起逛灵犀">
+  <div class="pin" id="pin" data-ch="0">
+
+    <div class="sky" aria-hidden="true"><div class="sky-a is-on"></div><div class="sky-b"></div></div>
+    <div class="orb" aria-hidden="true"></div>
+    <div class="clouds" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i></div>
+    <div class="hills" aria-hidden="true"><i class="h1"></i><i class="h2"></i><i class="h3"></i></div>
+    <div class="world" aria-hidden="true">
+      <span class="prop lamp l1"></span><span class="prop lamp l2"></span><span class="prop lamp l3"></span>
+      <span class="prop arch a1"></span><span class="prop arch a2"></span>
+      <span class="prop stars s1">✦</span><span class="prop stars s2">✧</span><span class="prop stars s3">✦</span><span class="prop stars s4">✧</span>
+    </div>
+    <div class="road" aria-hidden="true"><i class="road-stripes"></i></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <!-- 00 · HERO -->
+    <article class="chapter ch-hero" data-ch="0" data-name="hero" aria-label="开场">
+      <div class="hero-copy">
+        <div class="kicker">LINGXI &nbsp;/&nbsp; MAC DESKTOP COMPANION</div>
+        <h1><span data-en="Your desktop — ">你的桌面，</span><br><span data-en="who will keep you company?">今天谁来陪？</span></h1>
+        <p class="lede" data-en="A 3D companion who lives on your Mac. She keeps you company while you work, nudges you to take a break, and lets you know when your AI tools need you. Follow Furina down the road for a tour of every companion and every trick.">一只住在 Mac 桌面上的 3D 伙伴。陪你工作，提醒你歇一歇，也帮你留意 AI 任务。跟着芙宁娜往下走，她会带你认识灵犀的全部伙伴和本事。</p>
+        <div class="actions">
+          <button type="button" class="btn primary" data-goto="6" data-en="Get Lingxi ↓">下载灵犀 ↓</button>
+          <button type="button" class="btn" data-open-film data-en="▶ Watch the film">▶ 看 20 秒短片</button>
+        </div>
+        <div class="hero-meta">
+          <span>macOS 12+</span><span data-en="Apple silicon &amp; Intel">Apple 芯片与 Intel</span><span data-en="10 companions">10 位伙伴</span>
+        </div>
+      </div>
+      <div class="hero-stamp" aria-hidden="true"><span>2026</span><b>MAC</b><span>灵犀</span></div>
+    </article>
+
+    <!-- 01 · MODELS -->
+    <article class="chapter ch-models" data-ch="1" data-name="models" aria-label="伙伴巡礼">
+      <div class="ch-head">
+        <div class="kicker">01 &nbsp;/&nbsp; COMPANIONS</div>
+        <h2 data-en="Ten companions. Scroll to switch.">十位伙伴，滚动换一位陪你。</h2>
+      </div>
+      <div class="showcase" id="showcase">
+        <div class="showcase-art">
+          <div class="showcase-glow" aria-hidden="true"></div>
+          <div class="showcase-rings" aria-hidden="true"><i></i><i></i><i></i></div>
+          <img id="showcaseImg" src="/desktop/lingxi-1.webp" alt="" decoding="async">
+          <span class="showcase-kind" id="showcaseKind">桌面猫咪</span>
+        </div>
+        <div class="showcase-info">
+          <div class="showcase-count"><b id="showcaseIdx">01</b><span>/ 10</span></div>
+          <h3 id="showcaseName">灵犀奶猫</h3>
+          <div class="showcase-en" id="showcaseEn">LINGXI KITTEN</div>
+          <span class="pill" id="showcaseTitle">奶橘长毛 · 初始伙伴</span>
+          <p id="showcaseTag">陪你工作，也提醒你抬头看看窗外。</p>
+          <div class="showcase-chips" id="showcaseChips"></div>
+        </div>
+      </div>
+      <div class="model-dots" id="modelDots" role="tablist" aria-label="切换伙伴"></div>
+      <p class="ch-note" data-en="4 desktop cats · 6 3D companions · Change coats, outfits, stockings and lighting in Looks.">4 只桌面猫 · 6 位真人伙伴 · 在「装扮」里还能换 38 种毛色与衣装、丝袜、光照。</p>
+    </article>
+
+    <!-- 02 · AGENTS -->
+    <article class="chapter ch-agents" data-ch="2" data-name="agents" aria-label="Agent 联动">
+      <div class="ch-head">
+        <div class="kicker">02 &nbsp;/&nbsp; AGENTS + MCP</div>
+        <h2 data-en="Know which agent needs you.">哪一个 Agent<br>在等你？</h2>
+        <p data-en="Route task updates to your desktop. The bubble names the source, and approval stays in the original tool.">把常用 AI 工具接入灵犀。任务完成、出错或需要你确认时，气泡标明消息来源，她会用动作叫你回来。授权仍在原工具里完成。</p>
+        <div class="hosts" aria-label="支持的 AI 工具"></div>
+        <div class="mini-meta" data-en="16 MCP tools · Local bridge 127.0.0.1:47811">16 个 MCP 工具 · 本地桥接 127.0.0.1:47811</div>
+      </div>
+      <div class="desk-card" id="deskCard">
+        <div class="desk-bar"><i></i><i></i><i></i><span>~/studio — lingxi</span></div>
+        <div class="desk-term">
+          <div><em>✳ Codex</em> <span>$ npm run build</span></div>
+          <div class="ok">✓ built in 4.2s</div>
+          <div><em>✳ Claude Code</em> <span>$ git push origin main</span></div>
+          <div class="wait">→ allow this command?</div>
+          <div><em>✳ Cursor</em> <span>$ npm test</span></div>
+          <div class="bad">✕ 1 failed · 32 passed</div>
+        </div>
+        <div class="toasts" aria-hidden="true">
+          <div class="toast t0" data-toast="0"><b>Codex</b><span data-en="Build done. Take a look!">构建完成，来看看吧！</span></div>
+          <div class="toast t1" data-toast="1"><b>Claude Code</b><span data-en="Ready to push. Please review.">推送代码前，等你确认。</span></div>
+          <div class="toast t2" data-toast="2"><b>Cursor</b><span data-en="One test failed. Take a look?">有个测试没过，回来看看？</span></div>
+        </div>
+        <div class="desk-float f1" aria-hidden="true">✦</div>
+        <div class="desk-float f2" aria-hidden="true">✧</div>
+      </div>
+    </article>
+
+    <!-- 03 · HEALTH -->
+    <article class="chapter ch-health" data-ch="3" data-name="health" aria-label="健康计划">
+      <div class="health-copy">
+        <div class="kicker">03 &nbsp;/&nbsp; WELLNESS</div>
+        <h2 data-en="Breaks that follow your rhythm.">跟着你的节奏，<br>提醒你歇一歇。</h2>
+        <p data-en="Switch on the schedule in Health. Reminders more than 30 minutes late are skipped, so waking your Mac never brings a pile of missed alerts.">在「健康」里一键开启日程。错过超过 30 分钟的提醒会自动跳过，唤醒电脑后不会补发一串消息。自己添加的提醒会保留。</p>
+        <ol class="health-list">
+          <li style="--i:0"><time>10:00</time><div><b data-en="Water &amp; shoulders">喝水、放松肩膀</b><span data-en="Grab a glass and roll your shoulders.">接杯水，起来走两步</span></div></li>
+          <li style="--i:1"><time>11:30</time><div><b data-en="Rest your eyes">让眼睛休息</b><span data-en="Look far away for a minute.">看看远处，眨眨眼睛</span></div></li>
+          <li style="--i:2"><time>14:30</time><div><b data-en="Stretch">伸展身体</b><span data-en="A short stretch resets your back.">站起来伸个懒腰</span></div></li>
+          <li style="--i:3"><time>16:00</time><div><b data-en="Refill your glass">给杯子续水</b><span data-en="Hydration check.">顺便活动一下手腕</span></div></li>
+          <li style="--i:4"><time>17:30</time><div><b data-en="Take a walk">起身走走</b><span data-en="Wrap up the day with a stroll.">把今天好好收个尾</span></div></li>
+        </ol>
+      </div>
+      <div class="health-ring" aria-hidden="true">
+        <svg viewBox="0 0 220 220"><circle cx="110" cy="110" r="92" class="ring-bg"/><circle cx="110" cy="110" r="92" class="ring-fg"/></svg>
+        <div class="ring-label"><b>10:00</b><span data-en="next break">下一次休息</span></div>
+      </div>
+    </article>
+
+    <!-- 04 · GAME -->
+    <article class="chapter ch-game" data-ch="4" data-name="game" aria-label="互动小游戏">
+      <div class="game-copy">
+        <div class="kicker">04 &nbsp;/&nbsp; PLAY</div>
+        <h2 data-en="Play a round with her.">陪她玩一局，<br>接住泡泡。</h2>
+        <p data-en="Pop the floating bubbles. Collect all ten and she will cheer for you.">点破飘起来的泡泡，十颗全部收集，她会为你喝彩。就像在灵犀里点一下她，她总有回应。</p>
+        <div class="game-panel">
+          <div class="game-hud"><span data-en="Bubbles">泡泡</span> <b id="gameScore">0</b> <span>/ <b>10</b></span><button type="button" id="gameReset" class="mini-btn" data-en="Restart">重新开始</button></div>
+          <div class="game-pool" id="gamePool"></div>
+          <div class="game-win" id="gameWin" hidden>
+            <b data-en="All caught!">全部接住啦！</b>
+            <span data-en="Furina cheers for you ✦">芙宁娜为你鼓掌 ✦</span>
+            <button type="button" id="gameAgain" class="mini-btn" data-en="Play again">再来一局</button>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 05 · DANCE -->
+    <article class="chapter ch-dance" data-ch="5" data-name="dance" aria-label="舞台演出">
+      <div class="dance-copy">
+        <div class="kicker">05 &nbsp;/&nbsp; STAGE</div>
+        <h2 data-en="Spotlights up. Her turn.">聚光灯亮起，<br>轮到她登场。</h2>
+        <p data-en="Dances, everyday actions and four ultimate effects. Tap the button to cheer — watch the tide ring spin to the beat.">二十余种动作、三支舞与四套奥义。点一下「为她应援」，看「圣泉星澜」的水环随节拍旋转，把掌声送给她。</p>
+        <div class="dance-actions">
+          <button type="button" class="btn primary" id="cheerBtn" data-en="✦ Cheer for her">✦ 为她应援</button>
+          <span class="cheer-count"><span data-en="Cheers">应援</span> <b id="cheerCount">0</b></span>
+        </div>
+      </div>
+      <div class="stage-lights" aria-hidden="true"><i></i><i></i><i></i><b></b><b></b><b></b></div>
+    </article>
+
+    <!-- 06 · FINALE -->
+    <article class="chapter ch-finale" data-ch="6" data-name="finale" aria-label="谢幕">
+      <div class="finale-card">
+        <div class="kicker">FINALE &nbsp;/&nbsp; <span data-en="CURTAIN CALL">谢幕</span></div>
+        <h2 data-en="A perfect curtain call. Take Lingxi home.">演出圆满落幕，<br>把灵犀带回桌面。</h2>
+        <p data-en="Download the universal macOS build for Apple silicon and Intel. 3D companions need Chrome with WebGPU and a matching local model pack you have permission to use.">下载 macOS 通用版，支持 Apple 芯片与 Intel。3D 伙伴需支持 WebGPU 的 Chrome，以及已获授权的匹配本地模型包。</p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/dushaobindoudou/lingxi/releases/latest" target="_blank" rel="noopener" data-en="Download for Mac ↓">下载 macOS 版 ↓</a>
+          <a class="btn" href="https://github.com/dushaobindoudou/lingxi#readme" target="_blank" rel="noopener" data-en="Read the guide ↗">查看使用指南 ↗</a>
+          <button type="button" class="btn" data-open-film data-en="▶ Replay the film">▶ 再看一次短片</button>
+        </div>
+        <div class="finale-meta">macOS 12+ · Apple silicon &amp; Intel · PolyForm Noncommercial</div>
+      </div>
+    </article>
+
+    <!-- 芙宁娜 · 精灵图角色 -->
+    <div class="furina" id="furina" aria-hidden="true">
+      <div class="furina-shadow"></div>
+      <div class="furina-art" id="furinaArt"><div class="furina-sprite" id="furinaSprite" data-pose="idle"></div></div>
+    </div>
+
+    <canvas class="fx" id="fx" aria-hidden="true"></canvas>
+
+    <nav class="rail" id="rail" aria-label="进度"></nav>
+    <div class="scroll-hint" id="scrollHint"><span class="mouse" aria-hidden="true"><i></i></span><span data-en="Scroll — walk with Furina">向下滚动，和芙宁娜一起逛</span></div>
+  </div>
 </section>
-<section id="health" class="paper">
-<div><small>03 &nbsp; / &nbsp; IN PREVIEW</small><h2 data-en="Breaks that follow your rhythm.">跟着你的节奏，<br>提醒你歇一歇。</h2>
-<p data-en="In the new preview, Lingxi suggests breaks based on focus time and interaction frequency. Tell it when you’ve rested to reset the timer. The current 2.1 release uses a fixed schedule.">新版预览会根据连续专注时长与交互频率建议休息时机。点「刚休息过」即可重新计时。当前公开版 2.1 仍使用固定日程。</p></div>
-<img class="well" src="/studio/health.png" alt="Lingxi Health" loading="lazy">
-</section>
-<section id="film" class="paper film">
-<div><small>04 &nbsp; / &nbsp; DEMO</small><h2 data-en="See Lingxi in action.">看灵犀怎么回应。</h2>
-<p data-en="Follow Nova through four spaces and see how cats respond to agent events. Both films combine the preview UI with recorded WebGPU animations and simulated services.">看四只猫如何回应模拟的桌面事件。也可以切换到界面导览，浏览健康计划、主题和互动。实录使用浏览器实时渲染和模拟桌面服务。</p>
-<div class="actions"><a id="saveFilm" download href="/desktop/Lingxi-X-zh.mp4" data-en="Download the 27s clip ↓">下载 27 秒短片 ↓</a></div></div>
-<figure><video controls playsinline preload="none" poster="/desktop/Lingxi-X-zh.jpg" width="1440" height="1080" src="/desktop/Lingxi-X-zh.mp4" aria-label="Lingxi demo"></video>
-<figcaption><button id="desktopFilm" aria-pressed="true" data-en="Desktop demo">桌面演示</button><button id="studioFilm" aria-pressed="false" data-en="App tour">界面导览</button></figcaption></figure>
-</section>
-<section id="setup"><small>05 &nbsp; / &nbsp; SETUP</small><h2 data-en="Bring Lingxi to your Mac.">把灵犀带到桌面。</h2>
-<p data-en="Download the universal DMG and drag Lingxi to Applications. For 3D, install Google Chrome and a compatible model pack you already have permission to use. External models and audio are excluded from the public download.">下载通用版 DMG，把「灵犀」拖入「应用程序」。使用 3D 伙伴需要安装 Google Chrome，并准备已获授权的匹配模型包。公开安装包不附带外部模型和角色音频。</p>
-<p data-en="Already have a pack? Run this from the repository with Node.js 22+ and restart Lingxi.">已有匹配模型包时，在仓库根目录使用 Node.js 22+ 运行以下命令，然后重启灵犀。</p>
-<pre>node scripts/install-kitten-pack.mjs "/path/to/pack"</pre>
-<div class="actions"><a class="cta" href="https://github.com/dushaobindoudou/lingxi/releases/latest" data-en="Get the latest release ↗">获取最新版 ↗</a><a id="guide" href="https://github.com/dushaobindoudou/lingxi#readme" data-en="Read the guide ↗">查看使用指南 ↗</a></div></section>
 </main>
-<footer><span>© Lingxi · PolyForm Noncommercial</span><a href="https://github.com/dushaobindoudou/lingxi/issues" data-en="Feedback ↗">反馈问题 ↗</a></footer>
-<script type="module" src="/src/main.ts"></script></body></html>
+
+<footer class="foot">
+  <span>© 2026 Lingxi · PolyForm Noncommercial</span>
+  <nav>
+    <a href="https://github.com/dushaobindoudou/lingxi" target="_blank" rel="noopener">GitHub ↗</a>
+    <a href="https://github.com/dushaobindoudou/lingxi/issues" target="_blank" rel="noopener" data-en="Feedback ↗">反馈问题 ↗</a>
+    <a href="/?lang=zh#film" data-open-film data-en="Film">宣传短片</a>
+  </nav>
+</footer>
+
+<dialog class="film-dialog" id="film" aria-label="灵犀宣传短片">
+  <div class="film-frame">
+    <button type="button" class="film-close" id="filmClose" aria-label="关闭">✕</button>
+    <video id="filmVideo" controls playsinline preload="none" width="1440" height="1080"></video>
+    <div class="film-cap"><span data-en="Lingxi · 27s film">灵犀 · 27 秒短片</span><a id="saveFilm" download href="/desktop/Lingxi-X-zh.mp4" data-en="Download ↓">下载 ↓</a></div>
+  </div>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
