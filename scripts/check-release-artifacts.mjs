@@ -22,11 +22,14 @@ function walk(dir) {
 const files = walk(dist);
 assert.ok(files.some(file=>/lingxi-[^/]+\.webp$/.test(file)), 'Missing 3D model setup image');
 assert.ok(!files.some(file=>/\/(sit|loaf|sleep|wave)-.*\.webp$/.test(file)), 'Retired cat assets in release');
-const expectHumanModels = process.env.LINGXI_INCLUDE_THIRD_PARTY !== '0';
-if (expectHumanModels) {
+const expectBundledGlbs = process.env.LINGXI_INCLUDE_THIRD_PARTY === '1';
+if (expectBundledGlbs) {
   for (const id of ['keqing', 'huangquan', 'jinliu', 'yaemiko', 'raiden', 'furina']) {
     assert.ok(existsSync(join(dist, 'human-models', `${id}.glb`)), `Missing bundled human model: human-models/${id}.glb`);
   }
+}
+for (const id of ['keqing', 'huangquan', 'jinliu', 'yaemiko', 'raiden', 'furina', 'kitten']) {
+  assert.ok(existsSync(join(dist, 'human-models', 'clouds', `${id}.pcloud`)), `Missing prebaked cloud: human-models/clouds/${id}.pcloud`);
 }
 for (const path of files) {
   assert.doesNotMatch(path, /lingxi-realistic/);

@@ -1,9 +1,11 @@
 #!/bin/sh
-# Cursor user hook. Prints the hook's required stdout immediately, then reports the
+# Cursor plugin hook. Prints the hook's required stdout immediately, then reports the
 # lifecycle event to 灵犀 in the background. A pet must never block or fail a turn.
 #
 #   lingxi-cursor.sh sessionStart|beforeSubmitPrompt|afterAgentResponse|stop [--response-hook]
 # stdin: the Cursor hook JSON
+#
+# Self-contained inside the plugin: emits through ../bin/lingxi-emit.mjs. No repository path.
 set -u
 
 EVENT="${1:-}"
@@ -12,8 +14,9 @@ SELF="$0"
 if [ -L "${SELF}" ]; then
   SELF="$(readlink "${SELF}")"
 fi
-REPO="$(CDPATH= cd "$(dirname "${SELF}")/../../.." && pwd)"
-EMIT="${REPO}/integrations/adapters/lingxi-emit.mjs"
+HERE="$(CDPATH= cd "$(dirname "${SELF}")" && pwd)"
+PLUGIN_ROOT="${CURSOR_PLUGIN_ROOT:-$(CDPATH= cd "${HERE}/.." && pwd)}"
+EMIT="${PLUGIN_ROOT}/bin/lingxi-emit.mjs"
 PAYLOAD="$(cat || true)"
 
 case "${EVENT}" in
@@ -28,8 +31,7 @@ esac
       case "${LINGXI_AUTOSTART:-1}" in
         0|false|no) exit 0 ;;
       esac
-      # By path first: `open -b` lets Launch Services pick any registered copy, build outputs
-      # in src-tauri/target included (see integrations/hosts/PLUGIN-STANDARD.md, A2).
+      # By path first: `open -b` lets Launch Services pick any registered copy (see PLUGIN-STANDARD.md A2).
       app=""
       for candidate in "/Applications/灵犀.app" "${HOME}/Applications/灵犀.app"; do
         [ -d "${candidate}" ] && { app="${candidate}"; break; }

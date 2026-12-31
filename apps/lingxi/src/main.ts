@@ -339,7 +339,9 @@ async function main() {
       return;
     }
     void invoke('debug_log', { message: `[style] requested ${style} (form=${effectiveForm}) -> ${wanted}, active ${renderer.activeStyle}` }).catch(() => {});
-    setStyleMorphOverlay(true);
+    // When transforming into a humanoid companion, let the 3D kitten-to-human starlight particle
+    // morph take full stage instead of covering it with a flat CSS overlay.
+    if (wanted !== 'human') setStyleMorphOverlay(true);
     void renderer.switchStyle(wanted).then((result) => {
       setStyleMorphOverlay(false);
       modelLoadingLocked = false;

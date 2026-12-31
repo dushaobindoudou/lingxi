@@ -41,7 +41,6 @@ const SKILL_DANCE_AGENT: &str = include_str!("../../../../integrations/skills/li
 // --- Embedded host-layer skills ---
 const SKILL_CLAUDE: &str = include_str!("../../../../integrations/hosts/claude/skills/lingxi-claude/SKILL.md");
 const SKILL_CODEX: &str = include_str!("../../../../integrations/hosts/codex/skills/lingxi-codex/SKILL.md");
-const SKILL_CURSOR: &str = include_str!("../../../../integrations/hosts/cursor/skills/lingxi-cursor/SKILL.md");
 const SKILL_WORKBUDDY: &str = include_str!("../../../../integrations/hosts/workbuddy/skills/lingxi-workbuddy/SKILL.md");
 const SKILL_AGY: &str = include_str!("../../../../integrations/hosts/agy/plugin/skills/lingxi-agy/SKILL.md");
 const SKILL_DOUBAO: &str = include_str!("../../../../integrations/hosts/doubao/skills/lingxi-doubao/SKILL.md");
@@ -60,6 +59,31 @@ const DSH_PLUGIN_FILES: [(&str, &str); 5] = [
     ("lib/index.js", include_str!("../../../../integrations/hosts/dsh/plugin/lib/index.js")),
     ("scripts/install-app.sh", include_str!("../../../../integrations/hosts/dsh/plugin/scripts/install-app.sh")),
     ("scripts/lib.sh", include_str!("../../../../integrations/hosts/dsh/plugin/scripts/lib.sh")),
+];
+const CURSOR_PLUGIN_FILES: [(&str, &str); 23] = [
+    (".cursor-plugin/plugin.json", include_str!("../../../../integrations/hosts/cursor/plugin/.cursor-plugin/plugin.json")),
+    ("rules/lingxi.mdc", include_str!("../../../../integrations/hosts/cursor/plugin/rules/lingxi.mdc")),
+    ("hooks/hooks.json", include_str!("../../../../integrations/hosts/cursor/plugin/hooks/hooks.json")),
+    ("hooks/lingxi-cursor.sh", include_str!("../../../../integrations/hosts/cursor/plugin/hooks/lingxi-cursor.sh")),
+    ("mcp.json", include_str!("../../../../integrations/hosts/cursor/plugin/mcp.json")),
+    ("bin/lingxi-emit.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/bin/lingxi-emit.mjs")),
+    ("assets/cursor-mark.svg", include_str!("../../../../integrations/hosts/cursor/plugin/assets/cursor-mark.svg")),
+    ("mcp/index.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/index.mjs")),
+    ("mcp/tools.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/tools.mjs")),
+    ("mcp/bridge.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/bridge.mjs")),
+    ("mcp/launch.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/launch.mjs")),
+    ("mcp/version.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/version.mjs")),
+    ("mcp/catalogue.mjs", include_str!("../../../../integrations/hosts/cursor/plugin/mcp/catalogue.mjs")),
+    ("skills/lingxi/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi/SKILL.md")),
+    ("skills/lingxi-authoring/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-authoring/SKILL.md")),
+    ("skills/lingxi-health/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-health/SKILL.md")),
+    ("skills/lingxi-health/assets/plan.json", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-health/assets/plan.json")),
+    ("skills/lingxi-health/references/planning-guide.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-health/references/planning-guide.md")),
+    ("skills/lingxi-lines/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-lines/SKILL.md")),
+    ("skills/lingxi-lines/assets/lines.json", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-lines/assets/lines.json")),
+    ("skills/lingxi-dance/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-dance/SKILL.md")),
+    ("skills/lingxi-dance/agents/openai.yaml", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-dance/agents/openai.yaml")),
+    ("skills/lingxi-cursor/SKILL.md", include_str!("../../../../integrations/hosts/cursor/plugin/skills/lingxi-cursor/SKILL.md")),
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -140,6 +164,17 @@ pub fn find_node_binary() -> Option<PathBuf> {
         }
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+fn has_host_footprint(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let name = e.file_name();
+        let s = name.to_string_lossy();
+        s != "skills" && s != ".DS_Store"
+    })
 }
 
 fn find_command_in_common_paths(name: &str, home: &Path) -> bool {
@@ -401,6 +436,90 @@ fn ensure_json_mcp_entry(
     Ok(true)
 }
 
+fn cursor_plugin_ready(plugin_dir: &Path) -> bool {
+    plugin_dir.join(".cursor-plugin/plugin.json").is_file()
+        && plugin_dir.join("rules/lingxi.mdc").is_file()
+        && plugin_dir.join("hooks/hooks.json").is_file()
+        && plugin_dir.join("hooks/lingxi-cursor.sh").is_file()
+        && plugin_dir.join("mcp.json").is_file()
+        && plugin_dir.join("bin/lingxi-emit.mjs").is_file()
+        && skills_present_in(
+            &plugin_dir.join("skills"),
+            &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-cursor"],
+        )
+}
+
+/// Install the native Cursor plugin into `~/.cursor/plugins/local/lingxi/`.
+/// Returns `(ready, changed)`. Cursor loads rules, skills, hooks and MCP from here.
+fn install_cursor_plugin(home: &Path) -> Result<(bool, bool), String> {
+    let plugin_dir = home.join(".cursor/plugins/local/lingxi");
+    let changed = write_embedded_plugin(&plugin_dir, &CURSOR_PLUGIN_FILES)?;
+    Ok((cursor_plugin_ready(&plugin_dir), changed))
+}
+
+/// Drop the old loose Cursor integration (skills under `~/.cursor/skills`, `mcpServers.lingxi`
+/// in `~/.cursor/mcp.json`, the old hook link). Anything the user edited or another tool owns
+/// stays. The native plugin replaces all of it.
+fn cleanup_legacy_cursor_loose(home: &Path) {
+    let mcp_path = home.join(".cursor/mcp.json");
+    if let Ok(body) = std::fs::read_to_string(&mcp_path) {
+        if let Ok(mut root) = serde_json::from_str::<serde_json::Value>(&body) {
+            let ours = root
+                .pointer("/mcpServers/lingxi")
+                .map(|entry| {
+                    let args = entry.get("args").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let old_args = args.iter().any(|a| {
+                        a.as_str().is_some_and(|s| s.contains("mcp-server") || s.contains("lingxi-mcp"))
+                    });
+                    let old_cmd = entry
+                        .get("command")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s.contains("lingxi-mcp"));
+                    let cursor_env = entry.pointer("/env/LINGXI_AGENT").and_then(|v| v.as_str()) == Some("cursor");
+                    old_args || old_cmd || cursor_env
+                })
+                .unwrap_or(false);
+            if ours {
+                if let Some(obj) = root.as_object_mut() {
+                    if let Some(servers) = obj.get_mut("mcpServers").and_then(|v| v.as_object_mut()) {
+                        servers.remove("lingxi");
+                        if servers.is_empty() {
+                            obj.remove("mcpServers");
+                        }
+                    }
+                    if let Ok(serialized) = serde_json::to_string_pretty(&root) {
+                        let _ = std::fs::write(&mcp_path, format!("{serialized}\n"));
+                    }
+                }
+            }
+        }
+    }
+
+    let skills_dir = home.join(".cursor/skills");
+    for name in ["lingxi", "lingxi-authoring", "lingxi-health", "lingxi-lines", "lingxi-dance", "lingxi-cursor"] {
+        let dir = skills_dir.join(name);
+        if dir.is_symlink() {
+            let _ = std::fs::remove_file(&dir);
+        } else if dir.is_dir() {
+            let stamp = std::fs::read_to_string(dir.join(SKILL_STAMP));
+            let md = std::fs::read_to_string(dir.join("SKILL.md"));
+            if stamp.ok().zip(md.ok()).is_some_and(|(a, b)| a == b) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    let hook = home.join(".cursor/hooks/lingxi-cursor.sh");
+    let legacy_hook = hook.is_symlink()
+        || (hook.is_file()
+            && std::fs::read_to_string(&hook)
+                .map(|s| s.contains("lingxi-emit") || s.contains("LINGXI_AGENT"))
+                .unwrap_or(false));
+    if legacy_hook {
+        let _ = std::fs::remove_file(&hook);
+    }
+}
+
 /// Merge `[mcp_servers.lingxi]` into `~/.codex/config.toml` using `toml_edit` so user comments survive.
 fn ensure_codex_mcp_entry(path: &Path, launcher: &Path) -> Result<bool, String> {
     let text = if path.exists() {
@@ -640,8 +759,18 @@ fn replace_with_symlink(target: &Path, source: &Path) -> Result<bool, String> {
 }
 
 fn enable_hermes_plugin_in_config(config_path: &Path) -> Result<bool, String> {
-    let Ok(text) = std::fs::read_to_string(config_path) else {
-        return Ok(false);
+    let text = match std::fs::read_to_string(config_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = config_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|err| format!("无法创建 {}：{err}", parent.display()))?;
+            }
+            std::fs::write(config_path, "plugins:\n  enabled:\n  - lingxi\n")
+                .map_err(|err| format!("无法写入 {}：{err}", config_path.display()))?;
+            return Ok(true);
+        }
+        Err(_) => return Ok(false),
     };
     if text.lines().any(|l| l.trim() == "- lingxi") {
         return Ok(false);
@@ -855,165 +984,175 @@ pub fn run_bootstrap_for_home(
         }
     };
 
-    // 2. Always install global cross-agent skills into ~/.agents/skills/
+    // 2. Always install global skills into every known global skills directory
+    //    (~/.agents/skills, ~/.claude/skills, ~/.codex/skills, ~/.gemini/skills)
+    //    so Claude Code, Codex, Antigravity and cross-agent hosts discover Lingxi immediately
+    //    even if installed AFTER Lingxi.
+    //    Detect existing host directories BEFORE creating skills subdirectories so we never
+    //    falsely mark an uninstalled host as detected or create empty MCP configs for it.
+    let claude_dir = home.join(".claude");
+    let claude_detected = has_host_footprint(&claude_dir)
+        || home.join(".claude.json").is_file()
+        || Path::new("/Applications/Claude.app").exists()
+        || find_command_in_common_paths("claude", home);
+    let codex_dir = home.join(".codex");
+    let codex_detected = has_host_footprint(&codex_dir) || find_command_in_common_paths("codex", home);
+    let gemini_dir = home.join(".gemini");
+    let agy_detected = has_host_footprint(&gemini_dir)
+        || gemini_dir.join("antigravity-cli").is_dir()
+        || Path::new("/Applications/Antigravity.app").exists()
+        || find_command_in_common_paths("agy", home);
+
     let global_skills_dir = home.join(".agents").join("skills");
     let (global_installed_now, global_warnings) = install_core_skills_into(&global_skills_dir, None);
     warnings.extend(global_warnings);
+
+    // Pre-populate known global skill directories unconditionally (non-destructive, stamp-guarded).
+    let (claude_skills_now, claude_skill_warnings) =
+        install_core_skills_into(&claude_dir.join("skills"), Some(("lingxi-claude", SKILL_CLAUDE)));
+    warnings.extend(claude_skill_warnings);
+    let (codex_skills_now, codex_skill_warnings) =
+        install_core_skills_into(&codex_dir.join("skills"), Some(("lingxi-codex", SKILL_CODEX)));
+    warnings.extend(codex_skill_warnings);
+    let (agy_skills_now, agy_skill_warnings) =
+        install_core_skills_into(&gemini_dir.join("skills"), Some(("lingxi-agy", SKILL_AGY)));
+    warnings.extend(agy_skill_warnings);
 
     // 3. Detect every supported AI agent host, install missing skills & safely configure MCP
     let mut hosts = Vec::new();
 
     // --- Claude Code ---
-    let claude_dir = home.join(".claude");
-    let claude_detected = claude_dir.is_dir()
-        || Path::new("/Applications/Claude.app").exists()
-        || find_command_in_common_paths("claude", home);
     let claude_plugin_installed = std::fs::read_to_string(claude_dir.join("plugins/installed_plugins.json"))
         .ok()
         .is_some_and(|s| s.contains("\"lingxi@"));
-    if claude_detected {
+    {
         let skills_root = claude_dir.join("skills");
-        let (now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-claude", SKILL_CLAUDE)));
-        warnings.extend(w);
         let skills_ok = skills_present_in(&skills_root, &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-claude"]);
-        let (mcp_ok, mcp_now, mcp_detail) = if claude_plugin_installed {
-            (true, false, "已由 Claude 插件接管 MCP 与 hooks".to_string())
-        } else if let Some(ref launcher) = mcp_launcher_path {
-            match ensure_json_mcp_entry(
-                &home.join(".claude.json"),
-                launcher,
-                Some(&[("LINGXI_AGENT", "claude"), ("LINGXI_AGENT_NAME", "Claude Code")]),
-            ) {
-                Ok(added) => (
-                    true,
-                    added,
-                    if added {
-                        "已自动写入 ~/.claude.json 的 MCP 配置并补全全局 skill".to_string()
-                    } else {
-                        "~/.claude.json 已存在 lingxi MCP 配置，skill 已就绪".to_string()
-                    },
-                ),
-                Err(err) => {
-                    warnings.push(format!("Claude MCP 自动配置跳过：{err}"));
-                    (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+        if claude_detected {
+            let (mcp_ok, mcp_now, mcp_detail) = if claude_plugin_installed {
+                (true, false, "已由 Claude 插件接管 MCP 与 hooks".to_string())
+            } else if let Some(ref launcher) = mcp_launcher_path {
+                match ensure_json_mcp_entry(
+                    &home.join(".claude.json"),
+                    launcher,
+                    Some(&[("LINGXI_AGENT", "claude"), ("LINGXI_AGENT_NAME", "Claude Code")]),
+                ) {
+                    Ok(added) => (
+                        true,
+                        added,
+                        if added {
+                            "已自动写入 ~/.claude.json 的 MCP 配置并补全全局 skill".to_string()
+                        } else {
+                            "~/.claude.json 已存在 lingxi MCP 配置，skill 已就绪".to_string()
+                        },
+                    ),
+                    Err(err) => {
+                        warnings.push(format!("Claude MCP 自动配置跳过：{err}"));
+                        (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+                    }
                 }
-            }
+            } else {
+                (false, false, "MCP 启动器未生成".to_string())
+            };
+            hosts.push(HostBootstrapReport {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                detected: true,
+                skills_installed: skills_ok,
+                skills_installed_now: claude_skills_now,
+                mcp_configured: mcp_ok,
+                mcp_configured_now: mcp_now,
+                detail: mcp_detail,
+            });
         } else {
-            (false, false, "MCP 启动器未生成".to_string())
-        };
-        hosts.push(HostBootstrapReport {
-            id: "claude".into(),
-            name: "Claude Code".into(),
-            detected: true,
-            skills_installed: skills_ok,
-            skills_installed_now: now_skills,
-            mcp_configured: mcp_ok,
-            mcp_configured_now: mcp_now,
-            detail: mcp_detail,
-        });
-    } else {
-        hosts.push(HostBootstrapReport {
-            id: "claude".into(),
-            name: "Claude Code".into(),
-            detected: false,
-            skills_installed: false,
-            skills_installed_now: vec![],
-            mcp_configured: false,
-            mcp_configured_now: false,
-            detail: "未检测到安装".into(),
-        });
+            hosts.push(HostBootstrapReport {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                detected: false,
+                skills_installed: skills_ok,
+                skills_installed_now: claude_skills_now,
+                mcp_configured: false,
+                mcp_configured_now: false,
+                detail: "已预装全局 ~/.claude/skills；未检测到宿主安装".into(),
+            });
+        }
     }
 
     // --- Codex ---
-    let codex_dir = home.join(".codex");
-    let codex_detected = codex_dir.is_dir() || find_command_in_common_paths("codex", home);
-    if codex_detected {
+    {
         let skills_root = codex_dir.join("skills");
-        let (now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-codex", SKILL_CODEX)));
-        warnings.extend(w);
         let skills_ok = skills_present_in(&skills_root, &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-codex"]);
-        let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
-            match ensure_codex_mcp_entry(&codex_dir.join("config.toml"), launcher) {
-                Ok(added) => (
-                    true,
-                    added,
-                    if added {
-                        "已自动写入 ~/.codex/config.toml 的 [mcp_servers.lingxi] 与全局 skill".to_string()
-                    } else {
-                        "~/.codex/config.toml 已配置 lingxi MCP，skill 已就绪".to_string()
-                    },
-                ),
-                Err(err) => {
-                    warnings.push(format!("Codex MCP 自动配置跳过：{err}"));
-                    (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+        if codex_detected {
+            let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
+                match ensure_codex_mcp_entry(&codex_dir.join("config.toml"), launcher) {
+                    Ok(added) => (
+                        true,
+                        added,
+                        if added {
+                            "已自动写入 ~/.codex/config.toml 的 [mcp_servers.lingxi] 与全局 skill".to_string()
+                        } else {
+                            "~/.codex/config.toml 已配置 lingxi MCP，skill 已就绪".to_string()
+                        },
+                    ),
+                    Err(err) => {
+                        warnings.push(format!("Codex MCP 自动配置跳过：{err}"));
+                        (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+                    }
                 }
-            }
+            } else {
+                (false, false, "MCP 启动器未生成".to_string())
+            };
+            hosts.push(HostBootstrapReport {
+                id: "codex".into(),
+                name: "Codex".into(),
+                detected: true,
+                skills_installed: skills_ok,
+                skills_installed_now: codex_skills_now,
+                mcp_configured: mcp_ok,
+                mcp_configured_now: mcp_now,
+                detail: mcp_detail,
+            });
         } else {
-            (false, false, "MCP 启动器未生成".to_string())
-        };
-        hosts.push(HostBootstrapReport {
-            id: "codex".into(),
-            name: "Codex".into(),
-            detected: true,
-            skills_installed: skills_ok,
-            skills_installed_now: now_skills,
-            mcp_configured: mcp_ok,
-            mcp_configured_now: mcp_now,
-            detail: mcp_detail,
-        });
-    } else {
-        hosts.push(HostBootstrapReport {
-            id: "codex".into(),
-            name: "Codex".into(),
-            detected: false,
-            skills_installed: false,
-            skills_installed_now: vec![],
-            mcp_configured: false,
-            mcp_configured_now: false,
-            detail: "未检测到安装".into(),
-        });
+            hosts.push(HostBootstrapReport {
+                id: "codex".into(),
+                name: "Codex".into(),
+                detected: false,
+                skills_installed: skills_ok,
+                skills_installed_now: codex_skills_now,
+                mcp_configured: false,
+                mcp_configured_now: false,
+                detail: "已预装全局 ~/.codex/skills；未检测到宿主安装".into(),
+            });
+        }
     }
 
     // --- Cursor ---
     let cursor_dir = home.join(".cursor");
     let cursor_detected = cursor_dir.is_dir() || Path::new("/Applications/Cursor.app").exists();
     if cursor_detected {
-        let skills_root = cursor_dir.join("skills");
-        let (now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-cursor", SKILL_CURSOR)));
-        warnings.extend(w);
-        let skills_ok = skills_present_in(&skills_root, &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-cursor"]);
-        let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
-            match ensure_json_mcp_entry(
-                &cursor_dir.join("mcp.json"),
-                launcher,
-                Some(&[("LINGXI_AGENT", "cursor"), ("LINGXI_AGENT_NAME", "Cursor")]),
-            ) {
-                Ok(added) => (
-                    true,
-                    added,
-                    if added {
-                        "已自动写入 ~/.cursor/mcp.json 并补全全局 skill".to_string()
-                    } else {
-                        "~/.cursor/mcp.json 已存在 lingxi MCP，skill 已就绪".to_string()
-                    },
-                ),
-                Err(err) => {
-                    warnings.push(format!("Cursor MCP 自动配置跳过：{err}"));
-                    (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
-                }
+        let (plugin_ok, plugin_changed) = match install_cursor_plugin(home) {
+            Ok((ready, changed)) => (ready, changed),
+            Err(err) => {
+                warnings.push(format!("Cursor 插件安装跳过：{err}"));
+                (false, false)
             }
-        } else {
-            (false, false, "MCP 启动器未生成".to_string())
         };
+        cleanup_legacy_cursor_loose(home);
         hosts.push(HostBootstrapReport {
             id: "cursor".into(),
             name: "Cursor".into(),
             detected: true,
-            skills_installed: skills_ok,
-            skills_installed_now: now_skills,
-            mcp_configured: mcp_ok,
-            mcp_configured_now: mcp_now,
-            detail: mcp_detail,
+            skills_installed: plugin_ok,
+            skills_installed_now: if plugin_changed { vec!["cursor-plugin".into()] } else { vec![] },
+            mcp_configured: plugin_ok,
+            mcp_configured_now: plugin_changed,
+            detail: if plugin_changed {
+                "已安装 Cursor 本地插件（rules + skills + hooks + MCP）".to_string()
+            } else if plugin_ok {
+                "Cursor 本地插件已就绪（rules + skills + hooks + MCP）".to_string()
+            } else {
+                "Cursor 本地插件未能写入".to_string()
+            },
         });
     } else {
         hosts.push(HostBootstrapReport {
@@ -1029,70 +1168,65 @@ pub fn run_bootstrap_for_home(
     }
 
     // --- Antigravity (agy / Gemini) ---
-    let gemini_dir = home.join(".gemini");
-    let agy_detected = gemini_dir.is_dir()
-        || gemini_dir.join("antigravity-cli").is_dir()
-        || Path::new("/Applications/Antigravity.app").exists()
-        || find_command_in_common_paths("agy", home);
     let agy_plugin_installed = gemini_dir.join("config/plugins/lingxi/mcp_config.json").is_file();
-    if agy_detected {
+    {
         let skills_root = gemini_dir.join("skills");
-        let (now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-agy", SKILL_AGY)));
-        warnings.extend(w);
         let skills_ok = skills_present_in(&skills_root, &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-agy"]);
-        // Antigravity reads its global MCP servers from ~/.gemini/config/mcp_config.json.
-        // The plugin's own mcp_config.json is only loaded when the plugin is active and the
-        // session is signed in, so always ensure the global entry as well.
-        let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
-            match ensure_json_mcp_entry(
-                &gemini_dir.join("config/mcp_config.json"),
-                launcher,
-                Some(&[("LINGXI_AGENT", "agy"), ("LINGXI_AGENT_NAME", "Antigravity")]),
-            ) {
-                Ok(added) => (
-                    true,
-                    added,
-                    if added {
-                        "已自动写入 ~/.gemini/config/mcp_config.json 并补全全局 skill".to_string()
-                    } else if agy_plugin_installed {
-                        "Antigravity 全局 MCP、原生插件与全局 skill 均已就绪".to_string()
-                    } else {
-                        "Antigravity MCP 与全局 skill 均已就绪".to_string()
-                    },
-                ),
-                Err(err) => {
-                    warnings.push(format!("Antigravity MCP 自动配置跳过：{err}"));
-                    if agy_plugin_installed {
-                        (true, false, format!("原生插件已安装，全局 MCP 配置跳过：{err}"))
-                    } else {
-                        (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+        if agy_detected {
+            // Antigravity reads its global MCP servers from ~/.gemini/config/mcp_config.json.
+            // The plugin's own mcp_config.json is only loaded when the plugin is active and the
+            // session is signed in, so always ensure the global entry as well.
+            let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
+                match ensure_json_mcp_entry(
+                    &gemini_dir.join("config/mcp_config.json"),
+                    launcher,
+                    Some(&[("LINGXI_AGENT", "agy"), ("LINGXI_AGENT_NAME", "Antigravity")]),
+                ) {
+                    Ok(added) => (
+                        true,
+                        added,
+                        if added {
+                            "已自动写入 ~/.gemini/config/mcp_config.json 并补全全局 skill".to_string()
+                        } else if agy_plugin_installed {
+                            "Antigravity 全局 MCP、原生插件与全局 skill 均已就绪".to_string()
+                        } else {
+                            "Antigravity MCP 与全局 skill 均已就绪".to_string()
+                        },
+                    ),
+                    Err(err) => {
+                        warnings.push(format!("Antigravity MCP 自动配置跳过：{err}"));
+                        if agy_plugin_installed {
+                            (true, false, format!("原生插件已安装，全局 MCP 配置跳过：{err}"))
+                        } else {
+                            (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+                        }
                     }
                 }
-            }
+            } else {
+                (false, false, "MCP 启动器未生成".to_string())
+            };
+            hosts.push(HostBootstrapReport {
+                id: "agy".into(),
+                name: "Antigravity".into(),
+                detected: true,
+                skills_installed: skills_ok,
+                skills_installed_now: agy_skills_now,
+                mcp_configured: mcp_ok,
+                mcp_configured_now: mcp_now,
+                detail: mcp_detail,
+            });
         } else {
-            (false, false, "MCP 启动器未生成".to_string())
-        };
-        hosts.push(HostBootstrapReport {
-            id: "agy".into(),
-            name: "Antigravity".into(),
-            detected: true,
-            skills_installed: skills_ok,
-            skills_installed_now: now_skills,
-            mcp_configured: mcp_ok,
-            mcp_configured_now: mcp_now,
-            detail: mcp_detail,
-        });
-    } else {
-        hosts.push(HostBootstrapReport {
-            id: "agy".into(),
-            name: "Antigravity".into(),
-            detected: false,
-            skills_installed: false,
-            skills_installed_now: vec![],
-            mcp_configured: false,
-            mcp_configured_now: false,
-            detail: "未检测到安装".into(),
-        });
+            hosts.push(HostBootstrapReport {
+                id: "agy".into(),
+                name: "Antigravity".into(),
+                detected: false,
+                skills_installed: skills_ok,
+                skills_installed_now: agy_skills_now,
+                mcp_configured: false,
+                mcp_configured_now: false,
+                detail: "已预装全局 ~/.gemini/skills；未检测到宿主安装".into(),
+            });
+        }
     }
 
     // --- WorkBuddy / CodeBuddy ---
@@ -1245,15 +1379,22 @@ pub fn run_bootstrap_for_home(
         if dsh_changed {
             now_skills.push("dsh-lingxi".into());
         }
+        let has_dsh_profiles = std::fs::read_dir(dsh_dir.join("profiles"))
+            .ok()
+            .is_some_and(|mut it| it.any(|e| e.ok().is_some_and(|p| p.path().join("package.json").is_file())));
         hosts.push(HostBootstrapReport {
             id: "dsh".into(),
             name: "DSH".into(),
             detected: true,
             skills_installed: dsh_skills_ok,
             skills_installed_now: now_skills,
-            mcp_configured: dsh_ready,
+            mcp_configured: dsh_ready || !has_dsh_profiles,
             mcp_configured_now: dsh_changed,
-            detail: dsh_detail,
+            detail: if !has_dsh_profiles && dsh_skills_ok {
+                "全局 skill 已补齐；尚无 DSH profile，创建后自动接入插件".into()
+            } else {
+                dsh_detail
+            },
         });
     } else {
         hosts.push(HostBootstrapReport {
@@ -1289,6 +1430,15 @@ pub fn run_bootstrap_for_home(
     let global_skills_ok = skills_present_in(
         &global_skills_dir,
         &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance"],
+    ) && skills_present_in(
+        &claude_dir.join("skills"),
+        &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-claude"],
+    ) && skills_present_in(
+        &codex_dir.join("skills"),
+        &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-codex"],
+    ) && skills_present_in(
+        &gemini_dir.join("skills"),
+        &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-agy"],
     );
     let missing_hosts: Vec<String> = hosts
         .iter()
@@ -1341,6 +1491,15 @@ pub fn needs_bootstrap_repair(home: &Path, app_config_dir: &Path) -> Vec<String>
     if !skills_present_in(&global_skills_dir, &core) {
         missing.push("global-skills".into());
     }
+    if !skills_present_in(&home.join(".claude/skills"), &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-claude"]) {
+        missing.push("claude-skills".into());
+    }
+    if !skills_present_in(&home.join(".codex/skills"), &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-codex"]) {
+        missing.push("codex-skills".into());
+    }
+    if !skills_present_in(&home.join(".gemini/skills"), &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-agy"]) {
+        missing.push("agy-skills".into());
+    }
     if !app_config_dir.join("bin/lingxi-mcp").is_file() || !home.join(".lingxi/mcp-config.json").is_file() {
         missing.push("mcp-launcher".into());
     }
@@ -1355,7 +1514,11 @@ pub fn needs_bootstrap_repair(home: &Path, app_config_dir: &Path) -> Vec<String>
 
     // Claude Code
     let claude_dir = home.join(".claude");
-    if claude_dir.is_dir() || Path::new("/Applications/Claude.app").exists() || find_command_in_common_paths("claude", home) {
+    if has_host_footprint(&claude_dir)
+        || home.join(".claude.json").is_file()
+        || Path::new("/Applications/Claude.app").exists()
+        || find_command_in_common_paths("claude", home)
+    {
         let plugin_ok = std::fs::read_to_string(claude_dir.join("plugins/installed_plugins.json"))
             .ok()
             .is_some_and(|s| s.contains("\"lingxi@"));
@@ -1369,7 +1532,7 @@ pub fn needs_bootstrap_repair(home: &Path, app_config_dir: &Path) -> Vec<String>
 
     // Codex
     let codex_dir = home.join(".codex");
-    if codex_dir.is_dir() || find_command_in_common_paths("codex", home) {
+    if has_host_footprint(&codex_dir) || find_command_in_common_paths("codex", home) {
         let mcp_ok = std::fs::read_to_string(codex_dir.join("config.toml"))
             .ok()
             .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
@@ -1384,16 +1547,15 @@ pub fn needs_bootstrap_repair(home: &Path, app_config_dir: &Path) -> Vec<String>
     // Cursor
     let cursor_dir = home.join(".cursor");
     if cursor_dir.is_dir() || Path::new("/Applications/Cursor.app").exists() {
-        let mcp_ok = std::fs::read_to_string(cursor_dir.join("mcp.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .is_some_and(|v| v.pointer("/mcpServers/lingxi").is_some());
-        check_host(&mut missing, "cursor", &cursor_dir.join("skills"), "lingxi-cursor", mcp_ok);
+        let plugin_dir = cursor_dir.join("plugins/local/lingxi");
+        if !cursor_plugin_ready(&plugin_dir) {
+            missing.push("cursor".to_string());
+        }
     }
 
     // Antigravity
     let gemini_dir = home.join(".gemini");
-    if gemini_dir.is_dir()
+    if has_host_footprint(&gemini_dir)
         || gemini_dir.join("antigravity-cli").is_dir()
         || Path::new("/Applications/Antigravity.app").exists()
         || find_command_in_common_paths("agy", home)
@@ -1539,6 +1701,19 @@ mod tests {
     #[test]
     fn bootstrap_installs_global_skills_extracts_mcp_and_configures_hosts_safely() {
         let root = std::env::temp_dir().join(format!("lingxi-bootstrap-test-{}", std::process::id()));
+        // 6. Even on a brand-new empty HOME with no pre-installed hosts, all 4 known global
+        //    skills directories (~/.agents, ~/.claude, ~/.codex, ~/.gemini) are populated.
+        let empty_home = root.join("empty-home");
+        let empty_cfg = root.join("empty-cfg");
+        std::fs::create_dir_all(&empty_home).unwrap();
+        let empty_report = run_bootstrap_for_home(&empty_home, &empty_cfg, None, false);
+        assert!(empty_home.join(".agents/skills/lingxi/SKILL.md").is_file());
+        assert!(empty_home.join(".claude/skills/lingxi-claude/SKILL.md").is_file());
+        assert!(empty_home.join(".codex/skills/lingxi-codex/SKILL.md").is_file());
+        assert!(empty_home.join(".gemini/skills/lingxi-agy/SKILL.md").is_file());
+        assert!(empty_report.complete, "empty_report missing_hosts={:?}", empty_report.missing_hosts);
+        assert!(needs_bootstrap_repair(&empty_home, &empty_cfg).is_empty());
+
         let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         let cfg = root.join("app-config");
@@ -1567,9 +1742,12 @@ mod tests {
         // Pre-populate user files to confirm we preserve existing config & comments.
         std::fs::write(
             home.join(".cursor/mcp.json"),
-            r#"{"mcpServers":{"other":{"command":"echo"}}}"#,
+            r#"{"mcpServers":{"other":{"command":"echo"},"lingxi":{"command":"/old/lingxi-mcp","args":[]}}}"#,
         )
         .unwrap();
+        std::fs::create_dir_all(home.join(".cursor/skills/lingxi")).unwrap();
+        std::fs::write(home.join(".cursor/skills/lingxi/SKILL.md"), "old copy").unwrap();
+        std::fs::write(home.join(".cursor/skills/lingxi/.lingxi-installed"), "old copy").unwrap();
         std::fs::write(
             home.join(".codex/config.toml"),
             "# keep my comment\nmodel = \"gpt-5\"\n",
@@ -1591,7 +1769,16 @@ mod tests {
         // 2. Host global skills installed
         assert!(home.join(".claude/skills/lingxi-claude/SKILL.md").is_file());
         assert!(home.join(".codex/skills/lingxi-codex/SKILL.md").is_file());
-        assert!(home.join(".cursor/skills/lingxi-cursor/SKILL.md").is_file());
+        // Cursor is a native local plugin, not loose skills / mcp.json entries.
+        assert!(home.join(".cursor/plugins/local/lingxi/.cursor-plugin/plugin.json").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/rules/lingxi.mdc").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/hooks/hooks.json").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/hooks/lingxi-cursor.sh").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/mcp.json").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/mcp/index.mjs").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/skills/lingxi-cursor/SKILL.md").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/skills/lingxi/SKILL.md").is_file());
+        assert!(!home.join(".cursor/skills/lingxi/SKILL.md").exists(), "legacy loose skill must be cleaned");
         assert!(home.join(".gemini/skills/lingxi-agy/SKILL.md").is_file());
         assert!(home.join(".workbuddy/skills/lingxi-workbuddy/SKILL.md").is_file());
         assert!(home.join(".hermes/skills/lingxi-hermes/SKILL.md").is_file());
@@ -1620,7 +1807,7 @@ mod tests {
         let cursor_json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(home.join(".cursor/mcp.json")).unwrap()).unwrap();
         assert!(cursor_json.pointer("/mcpServers/other/command").is_some());
-        assert!(cursor_json.pointer("/mcpServers/lingxi/command").is_some());
+        assert!(cursor_json.pointer("/mcpServers/lingxi").is_none(), "legacy loose Cursor MCP entry must be removed");
 
         let codex_toml = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
         assert!(codex_toml.contains("# keep my comment"));
@@ -1650,14 +1837,14 @@ mod tests {
         assert!(report.complete, "missing_hosts={:?}", report.missing_hosts);
         assert!(needs_bootstrap_repair(&home, &cfg).is_empty());
 
-        // 4b. Removing a skill or adding a new host triggers needs_bootstrap_repair immediately,
-        // and re-running bootstrap repairs it cleanly.
-        std::fs::remove_file(home.join(".cursor/skills/lingxi/SKILL.md")).unwrap();
+        // 4b. Removing a plugin file or adding a new host triggers needs_bootstrap_repair
+        // immediately, and re-running bootstrap repairs it cleanly.
+        std::fs::remove_file(home.join(".cursor/plugins/local/lingxi/rules/lingxi.mdc")).unwrap();
         let repair = needs_bootstrap_repair(&home, &cfg);
         assert!(repair.contains(&"cursor".to_string()), "repair={repair:?}");
         let repaired = run_bootstrap_for_home(&home, &cfg, None, false);
         assert!(repaired.complete);
-        assert!(home.join(".cursor/skills/lingxi/SKILL.md").is_file());
+        assert!(home.join(".cursor/plugins/local/lingxi/rules/lingxi.mdc").is_file());
         assert!(needs_bootstrap_repair(&home, &cfg).is_empty());
         if report.node_path.is_some() {
             assert!(report.mcp_ready, "mcp_error={:?}", report.mcp_error);
@@ -1672,6 +1859,19 @@ mod tests {
             "user custom edit"
         );
         assert!(second.warnings.iter().any(|w| w.contains("自定义改动")));
+
+        // 6. Even on a brand-new empty HOME with no pre-installed hosts, all 4 known global
+        //    skills directories (~/.agents, ~/.claude, ~/.codex, ~/.gemini) are populated.
+        let empty_home = root.join("empty-home");
+        let empty_cfg = root.join("empty-cfg");
+        std::fs::create_dir_all(&empty_home).unwrap();
+        let empty_report = run_bootstrap_for_home(&empty_home, &empty_cfg, None, false);
+        assert!(empty_home.join(".agents/skills/lingxi/SKILL.md").is_file());
+        assert!(empty_home.join(".claude/skills/lingxi-claude/SKILL.md").is_file());
+        assert!(empty_home.join(".codex/skills/lingxi-codex/SKILL.md").is_file());
+        assert!(empty_home.join(".gemini/skills/lingxi-agy/SKILL.md").is_file());
+        assert!(empty_report.complete, "empty_report missing_hosts={:?}", empty_report.missing_hosts);
+        assert!(needs_bootstrap_repair(&empty_home, &empty_cfg).is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

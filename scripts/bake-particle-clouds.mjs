@@ -256,3 +256,130 @@ function bakeCharacter(id, glbFiles, targetHeight = 1.64) {
 for (const id of ['keqing', 'huangquan', 'jinliu', 'yaemiko', 'raiden', 'furina']) {
   bakeCharacter(id, [join(MODELS_DIR, `${id}.glb`)], 1.63);
 }
+
+// Bake the 3D kitten mesh (kitten-v2/catb/assets/cat.{json,bin}) into clouds/kitten.pcloud so
+// cat <-> human switches morph directly from/to a recognizable glowing 3D kitten silhouette.
+function bakeKittenCloud(targetHeight = 0.78) {
+  const jsonPath = 'apps/lingxi/src-tauri/kitten-v2/catb/assets/cat.json';
+  const binPath = 'apps/lingxi/src-tauri/kitten-v2/catb/assets/cat.bin';
+  if (!existsSync(jsonPath) || !existsSync(binPath)) {
+    console.warn('Skipping kitten.pcloud: kitten-v2/catb/assets/cat.{json,bin} not found');
+    return;
+  }
+  const meta = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  const bin = readFileSync(binPath);
+  const vCount = meta.vertexCount;
+  const tCount = meta.triangleCount;
+  const vStride = meta.parts.verts.bytes / vCount;
+  const vView = new DataView(bin.buffer, bin.byteOffset + meta.parts.verts.offset, meta.parts.verts.bytes);
+  const tView = new Uint32Array(bin.buffer, bin.byteOffset + meta.parts.tris.offset, tCount * 3);
+
+  const verts = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    const off = i * vStride;
+    verts[i * 3] = vView.getFloat32(off, true);
+    verts[i * 3 + 1] = vView.getFloat32(off + 4, true);
+    verts[i * 3 + 2] = vView.getFloat32(off + 8, true);
+  }
+
+  const stride = Math.max(1, Math.floor(tCount / 36000));
+  const sampled = Math.ceil(tCount / stride);
+  const cdf = new Float32Array(sampled);
+  let totalArea = 0;
+  for (let s = 0; s < sampled; s++) {
+    const t = s * stride;
+    const i0 = tView[t * 3], i1 = tView[t * 3 + 1], i2 = tView[t * 3 + 2];
+    const ax = verts[i0 * 3], ay = verts[i0 * 3 + 1], az = verts[i0 * 3 + 2];
+    const bx = verts[i1 * 3] - ax, by = verts[i1 * 3 + 1] - ay, bz = verts[i1 * 3 + 2] - az;
+    const cx = verts[i2 * 3] - ax, cy = verts[i2 * 3 + 1] - ay, cz = verts[i2 * 3 + 2] - az;
+    const nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+    totalArea += Math.max(1e-8, 0.5 * Math.hypot(nx, ny, nz));
+    cdf[s] = totalArea;
+  }
+
+  let seed = 0x51a7c471 >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const pick = (v) => {
+    let lo = 0, hi = sampled - 1;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (cdf[m] < v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+
+  // Rotate kitten 32 deg so front camera sees a vivid 3/4 silhouette (ears, back, paws, tail).
+  const yaw = (32 * Math.PI) / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+
+  const rawPos = new Float32Array(POINT_COUNT * 3);
+  const rawCol = new Uint8Array(POINT_COUNT * 3);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+
+  for (let i = 0; i < POINT_COUNT; i++) {
+    const s = pick(rand() * totalArea);
+    const t = Math.min(tCount - 1, s * stride);
+    const i0 = tView[t * 3], i1 = tView[t * 3 + 1], i2 = tView[t * 3 + 2];
+    let r1 = rand(), r2 = rand();
+    if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
+    const r0 = 1 - r1 - r2;
+    const lx = verts[i0 * 3] * r0 + verts[i1 * 3] * r1 + verts[i2 * 3] * r2;
+    const ly = verts[i0 * 3 + 1] * r0 + verts[i1 * 3 + 1] * r1 + verts[i2 * 3 + 1] * r2;
+    const lz = verts[i0 * 3 + 2] * r0 + verts[i1 * 3 + 2] * r1 + verts[i2 * 3 + 2] * r2;
+    const x = lx * cy + lz * sy;
+    const y = ly;
+    const z = -lx * sy + lz * cy;
+    rawPos[i * 3] = x;
+    rawPos[i * 3 + 1] = y;
+    rawPos[i * 3 + 2] = z;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+
+    // Warm cream-gold + starlight pearl cat palette (ears/back golden, chest/paws ivory)
+    const hNorm = Math.max(0, Math.min(1, y / 0.99));
+    const frontMix = Math.max(0, Math.min(1, (lz + 0.45) / 0.9));
+    const jitter = 0.92 + rand() * 0.16;
+    const r = (255 * (0.86 + 0.14 * frontMix)) * jitter;
+    const g = (212 + 34 * (1 - hNorm * 0.45)) * jitter;
+    const b = (165 + 70 * (1 - hNorm * 0.65)) * jitter;
+    rawCol[i * 3] = Math.min(255, Math.round(r));
+    rawCol[i * 3 + 1] = Math.min(255, Math.round(g));
+    rawCol[i * 3 + 2] = Math.min(255, Math.round(b));
+  }
+
+  const hRaw = Math.max(0.1, maxY - minY);
+  const scale = targetHeight / hRaw;
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+
+  const out = Buffer.alloc(16 + POINT_COUNT * 9);
+  out.write('LXPC', 0, 4, 'ascii');
+  out.writeUInt32LE(POINT_COUNT, 4);
+  out.writeFloatLE(targetHeight, 8);
+  out.writeFloatLE(QUANT, 12);
+
+  let off = 16;
+  for (let i = 0; i < POINT_COUNT; i++) {
+    const nx = (rawPos[i * 3] - cx) * scale;
+    const ny = (rawPos[i * 3 + 1] - minY) * scale;
+    const nz = (rawPos[i * 3 + 2] - cz) * scale;
+    out.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(nx * QUANT))), off);
+    out.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(ny * QUANT))), off + 2);
+    out.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(nz * QUANT))), off + 4);
+    out[off + 6] = rawCol[i * 3];
+    out[off + 7] = rawCol[i * 3 + 1];
+    out[off + 8] = rawCol[i * 3 + 2];
+    off += 9;
+  }
+
+  const outPath = join(OUT_DIR, 'kitten.pcloud');
+  writeFileSync(outPath, out);
+  console.log(`Baked kitten.pcloud: ${POINT_COUNT} pts, ${(out.length / 1024).toFixed(1)} KB (src h=${hRaw.toFixed(2)}m)`);
+}
+
+bakeKittenCloud(0.86);

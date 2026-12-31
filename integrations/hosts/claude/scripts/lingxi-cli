@@ -504,7 +504,8 @@ host_connected() {
     claude) grep -qs '"lingxi@' "$HOME/.claude/plugins/installed_plugins.json" \
               || grep -qs '47811/task-event' "$HOME/.claude/settings.json" ;;
     codex)  grep -qsE 'lingxi@|^[[:space:]]*notify[[:space:]]*=.*(lingxi|fanout)|lingxi-emit|notify-fanout|\[mcp_servers\.lingxi\]' "$HOME/.codex/config.toml" ;;
-    cursor) grep -qs 'lingxi' "$HOME/.cursor/hooks.json" ;;
+    cursor) [ -f "$HOME/.cursor/plugins/local/lingxi/.cursor-plugin/plugin.json" ] \
+              || grep -qs 'lingxi' "$HOME/.cursor/hooks.json" ;;
     workbuddy) grep -qs 'lingxi-emit\.mjs' "$HOME/.workbuddy/settings.json" \
                  "$HOME"/.workbuddy/plugins/*/hooks/hooks.json "$HOME"/.workbuddy/plugins/*/*/hooks/hooks.json ;;
     doubao) [ -f "$HOME/Library/LaunchAgents/com.dushaobin.lingxi.doubao-watch.plist" ] ;;
@@ -810,7 +811,9 @@ if isinstance(rows, list):
                  "Antigravity|$HOME/.gemini/skills|agy" "豆包|$HOME/.agents/skills|doubao" \
                  "Hermes|$HOME/.hermes/skills|hermes" "DSH|$HOME/.dsh/skills|dsh"; do
       host="${entry%%|*}"; rest="${entry#*|}"; dir="${rest%%|*}"; id="${rest#*|}"
-      if [ -e "$dir/lingxi" ] && [ -e "$dir/lingxi-$id" ]; then ok "${host}  skill 已装（lingxi + lingxi-${id}）"
+      if [ "$id" = cursor ] && [ -f "$HOME/.cursor/plugins/local/lingxi/.cursor-plugin/plugin.json" ]; then
+        ok "Cursor  插件 lingxi 已装（rules + 6 skills + hooks + MCP）"
+      elif [ -e "$dir/lingxi" ] && [ -e "$dir/lingxi-$id" ]; then ok "${host}  skill 已装（lingxi + lingxi-${id}）"
       elif [ -e "$dir/lingxi" ]; then note "${host}  只有系统层 lingxi，缺宿主层 lingxi-${id}"
                                       hint "重跑这个宿主的安装器，或 integrations/install-skills.sh"
       else printf '  \033[90m·\033[0m %s  skill 未装（integrations/install-skills.sh）\n' "$host"; fi

@@ -77,7 +77,7 @@
 |---|---|---|
 | Claude Code | 插件内逐字副本 `skills/lingxi` | `skills/lingxi-claude` |
 | Codex | 安装器软链到共享源；应用「一键接入」写入副本（`.lingxi-installed` 记录写入内容，用户改过就不覆盖） | `skills/lingxi-codex` |
-| Cursor | 安装器软链到共享源 | `skills/lingxi-cursor` |
+| Cursor | 插件内逐字副本（`plugin/skills/`） | `plugin/skills/lingxi-cursor` |
 | 豆包 | 插件内逐字副本（整个文件夹上传给豆包） | `skills/lingxi-doubao` |
 | WorkBuddy | 插件内逐字副本 + 安装器软链 | `skills/lingxi-workbuddy` |
 | DSH | 例外（S5）：规则在工具描述里 | 同左 |
@@ -96,7 +96,7 @@
 | **Codex 安装器**（`codex/install.sh`） | ✓ 第 0 步 | ✗ 指向仓库 | 作为不想用插件时的备选 |
 | **WorkBuddy 插件**（`workbuddy/plugin/`） | ✓ SessionStart | ✓ | 新增 `scripts/session-start.sh` |
 | **WorkBuddy 安装器** | ✓ 第 0 步 + MCP | ✗ 指向仓库 | |
-| **Cursor**（`cursor/install.sh`） | ✓ 第 0 步 + MCP | ✗ 指向仓库 | MCP 可改用 `npx -y lingxi-mcp` |
+| **Cursor**（`cursor/plugin/`，新） | ✓ 第 0 步 + MCP | ✓ | 原生 `.cursor-plugin` 本地插件：`rules/` 常驻规则 + `skills/` + `hooks/` + 自带 `mcp/`；安装器复制到 `~/.cursor/plugins/local/lingxi/` 并迁移旧版散装接入 |
 | **豆包**（`doubao/install.sh`） | ✓ 第 0 步 | ✗ 指向仓库 | 豆包没有插件机制 |
 | **MCP server / npm `lingxi-mcp`** | ✓ 宿主连上时 | ✓ | 后台起安装器，调用方得到"正在安装" |
 | **DSH**（`dsh/`） | ✓ 工具调用时后台安装 | ✓ | 单文件。没装时用本机安装器、`npx lingxi-mcp`，或拉取 shared 安装器；`LINGXI_AUTOINSTALL=0` 关闭（2026-10-20） |
@@ -109,7 +109,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | **Claude**（`claude/`） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **Codex**（`codex/`） | ✗ | ✓ 经 MCP server（本次已改为按路径） | ✓ | ✓ | ✓ | ✓ node fetch 不走代理 | ✓ `LINGXI_AGENT=codex` | ◐ notify 与应用的「一键接入」可能双发 | ✗ 指向仓库里的 `packages/mcp-server`、`adapters/lingxi-emit.mjs` | ◐ 安装脚本无测试 |
-| **Cursor**（`cursor/`，5bf797f 新加） | ✗ | ✓ 本次已改为按路径 | ✓ | ✓ `LINGXI_AUTOSTART` | ✓ | ✓ | ✓ | — | ✗ 依赖仓库路径和 node | ✗ 没有测试 |
+| **Cursor**（`cursor/plugin/`，2026-12-31 改为原生插件） | ✓ 第 0 步 | ✓ 自带 `mcp/` 与 `bin/` 副本 | ✓ `LINGXI_AUTOSTART` | ✓ | ✓ | ✓ | ✓ `LINGXI_AGENT=cursor` | ✓ 清理旧版散装条目 | ✓ | ✓ `cursor-plugin.test.mjs` |
 | **DSH**（`dsh/`） | ✗ | ✓ 本次已改为按路径 | ◐ 插件加载时 + 调用失败时 | ✓ | ✓ | ✓ | ✓ | — | ✓ 单文件 | ✗ |
 | **WorkBuddy**（`workbuddy/`） | ✗ | ✓ 经 MCP server | ✓ | ✓ | ✓ | ✓ | ◐ 机器级 `agent.json` 就是 workbuddy，会把其他宿主的 CLI 调用也记成它 | — | ✗ 指向仓库路径 | ✗ |
 

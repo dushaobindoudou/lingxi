@@ -1,0 +1,25 @@
+{
+  "name": "lingxi",
+  "displayName": "灵犀 Lingxi",
+  "version": "2.2.1",
+  "description": "灵犀桌面猫：18 个 lingxi_* MCP 工具（任务上报、说话、动作、表情、记忆、提醒、健康提醒）+ 生命周期 hooks + 常驻规则 + 全部技能。装好后桌面上的小猫会跟着你的 Cursor 会话实时回应。",
+  "author": {
+    "name": "dushaobin",
+    "url": "https://github.com/dushaobindoudou"
+  },
+  "homepage": "https://github.com/dushaobindoudou/lingxi/tree/main/integrations/hosts/cursor",
+  "repository": "https://github.com/dushaobindoudou/lingxi",
+  "keywords": [
+    "desktop-pet",
+    "companion",
+    "notifications",
+    "macos",
+    "cursor",
+    "lingxi"
+  ],
+  "logo": "assets/cursor-mark.svg",
+  "hooks": "hooks/hooks.json",
+  "mcpServers": "mcp.json",
+  "rules": "rules",
+  "skills": "skills"
+}

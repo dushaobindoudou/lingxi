@@ -54,6 +54,15 @@
 
       <div id="showcase">
         <div id="home-portrait-stage" class="human-stage" data-stage-bg="atelier" hidden aria-label="人物 3D 预览"></div>
+        <div id="model-sync-overlay" class="glass model-sync-overlay" hidden role="status" aria-live="polite">
+          <div class="model-sync-overlay-badge" id="model-sync-overlay-badge">刻</div>
+          <strong id="model-sync-overlay-title">伙伴模型尚未同步到本地</strong>
+          <p id="model-sync-overlay-desc">灵犀共有 6 位真人伙伴与 3D 灵犀猫，模型会自动从云端同步。</p>
+          <div class="model-sync-overlay-actions">
+            <button type="button" id="model-overlay-retry" class="btn-primary btn-sm">重新同步模型</button>
+            <button type="button" id="model-overlay-cat" class="btn-soft btn-sm">先看灵犀猫</button>
+          </div>
+        </div>
         <div id="pet-expand-preview" role="button" tabindex="0">
           <div id="cat-live-loader" class="cat-live-loader" aria-hidden="true"><span></span></div>
           <img id="home-cat-image" alt="猫咪预览" draggable="false" hidden />
@@ -77,7 +86,11 @@
       <aside class="popover glass" id="roster" hidden aria-label="切换伙伴">
         <div class="popover-head">
           <span class="popover-title">选择伙伴</span>
-          <span class="popover-meta">实时同步桌面</span>
+          <span class="popover-meta">灵犀猫 + 6 位伙伴</span>
+        </div>
+        <div id="model-sync-banner" class="model-sync-banner" hidden role="status" aria-live="polite">
+          <span id="model-sync-banner-text"></span>
+          <button type="button" id="model-sync-retry" class="btn-soft btn-xs">重试</button>
         </div>
         <div id="home-style-switcher"></div>
           <section class="nickname-panel">

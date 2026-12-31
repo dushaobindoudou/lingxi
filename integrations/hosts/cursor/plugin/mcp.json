@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "lingxi": {
+      "command": "node",
+      "args": [
+        "${CURSOR_PLUGIN_ROOT}/mcp/index.mjs"
+      ],
+      "env": {
+        "LINGXI_AGENT": "cursor",
+        "LINGXI_AGENT_NAME": "Cursor",
+        "LINGXI_AGENT_BADGE": "▸",
+        "LINGXI_AGENT_COLOR": "#14120B"
+      }
+    }
+  }
+}

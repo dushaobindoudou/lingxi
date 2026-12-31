@@ -11,29 +11,30 @@ const resolve = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 // public/ is dev-only (publicDir: false on build), so the human companion GLBs and kitten coat
 // thumbnails need their own explicit copy step - same idea as the voice pack below.
 //
-// Bundle all models by default so distributed builds include every cat and humanoid companion.
-// Set LINGXI_INCLUDE_THIRD_PARTY=0 to build a slim installer that downloads humanoid models
-// automatically from https://lingxi.vyagent.com/models/ on first launch.
-const includeThirdParty = process.env.LINGXI_INCLUDE_THIRD_PARTY !== "0";
+// Lightweight companion UI assets (avatars, prebaked .pcloud silhouettes, weave atlases,
+// hosiery thumbs, sfx — ~1.5 MB total) always ship inside the app so all 6 partners and
+// 3D particle morphs work on frame 0.
+// Large GLB binaries (~74 MB) are hosted on https://lingxi.vyagent.com/models/human-models/
+// and auto-synced incrementally on first launch (keeping installer small and Rust LTO fast).
+// Set LINGXI_INCLUDE_THIRD_PARTY=1 to additionally embed the 6 GLB files inside dist/.
+const includeBundledGlbs = process.env.LINGXI_INCLUDE_THIRD_PARTY === "1";
 // Keep humanoid companion UI enabled even for slim builds so post-install auto-sync unlocks
 // every companion seamlessly. Set LINGXI_DISABLE_HUMAN_MODELS=1 to hide humanoid UI entirely.
 const enableHumanModelsUi = process.env.LINGXI_DISABLE_HUMAN_MODELS !== "1";
 
 async function copyHumanModels(dist: string): Promise<void> {
-  if (!includeThirdParty) {
-    console.log("[human-models] skipped (LINGXI_INCLUDE_THIRD_PARTY=0)");
-    return;
-  }
   const fs = await import("node:fs");
   const source = resolve("public/human-models");
   if (!fs.existsSync(source)) {
-    console.warn("[human-models] public/human-models is missing; run `node scripts/prepare-human-models.mjs` first");
+    console.warn("[human-models] public/human-models is missing; app will auto-sync from lingxi.vyagent.com");
     return;
   }
   const destination = resolve("dist/human-models");
   fs.mkdirSync(destination, { recursive: true });
   for (const name of fs.readdirSync(source)) {
-    if (name.endsWith(".glb") || name.endsWith(".png") || name.endsWith(".webp")) {
+    if (name.endsWith(".glb")) {
+      if (includeBundledGlbs) fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
+    } else if (name.endsWith(".png") || name.endsWith(".webp")) {
       fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
     }
   }
@@ -49,10 +50,12 @@ async function copyHumanModels(dist: string): Promise<void> {
       }
     }
   }
+  if (!includeBundledGlbs) {
+    console.log("[human-models] bundled lightweight UI/clouds/avatars; 6 GLBs auto-sync from lingxi.vyagent.com on launch");
+  }
 }
 
 async function copyKittenCoats(dist: string): Promise<void> {
-  if (!includeThirdParty) return;
   const fs = await import("node:fs");
   const source = resolve("public/kitten-coats");
   if (!fs.existsSync(source)) return;

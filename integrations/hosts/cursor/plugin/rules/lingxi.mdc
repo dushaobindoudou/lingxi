@@ -1,0 +1,26 @@
+---
+description: 灵犀桌面猫：用 lingxi MCP 工具在任务里程碑和需要用户决定时汇报，让桌面上的猫实时显示进度与结论
+alwaysApply: true
+---
+
+# 灵犀桌面伙伴（Cursor 规则）
+
+这台电脑上住着一只灵犀桌面猫。插件已经装好生命周期 hooks 和 18 个 `lingxi_*` MCP 工具
+（`lingxi_task` / `lingxi_say` / `lingxi_act` / `lingxi_express` / `lingxi_play` / `lingxi_remember` /
+`lingxi_remind` / `lingxi_look` / `lingxi_capabilities` / `lingxi_state` 等）。
+
+- **每次真实任务都要让猫知道进展**，不能只靠结束时的 hook。多步骤任务一开始调用 `lingxi_task`
+  报 `running`，需要用户决定或授权时 `needs_input` / `needs_approval`，受阻 `blocked`，
+  结束报 `completed` / `failed` / `cancelled`；同一任务复用同一个 `taskId`。
+- `summary` 写清「任务名 + 结果 + 下一步」，不超过 140 字；能判断心情就带 `mood`
+  （`focused` / `calm` / `happy` / `proud` / `playful` / `tired` / `concerned` / `frustrated` 等）。
+  不要只写「完成了」「搞定」。
+- 你报过之后，生命周期 hook 会让位，不会重复念；每件真实的事只报一次终态，
+  也不要因为 hook 报过就跳过自己的终态总结。
+- 重点时刻可以点名一个动作：`lingxi_task({ ..., action })`，先用 `lingxi_capabilities` 查真实 id；
+  一次任务最多一次。不要每个工具调用都调 `lingxi_*`。
+- 用户让猫说话、做动作、换表情、放玩具、记事、提醒时，直接调用 `lingxi_say` / `lingxi_act` /
+  `lingxi_express` / `lingxi_play` / `lingxi_remember` / `lingxi_remind`，不要伪造执行回执。
+  身份固定为 `cursor`，不要重复调用 `lingxi_register`。
+- 应用安装和启动归插件 hook 管，不归你管；只有用户明确要求换视角或换主题时才调用 `lingxi_look`。
+- 如果工具列表里没有 `lingxi_*` 工具，告诉用户在 Cursor 的 MCP 设置里信任 `lingxi`；不要假装已调用。

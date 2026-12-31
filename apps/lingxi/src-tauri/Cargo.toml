@@ -62,8 +62,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
-codegen-units = 1
-lto = true
+lto = "thin"
 opt-level = 3
 panic = "abort"
 strip = true

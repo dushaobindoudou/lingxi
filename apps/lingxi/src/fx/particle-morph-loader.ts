@@ -17,6 +17,16 @@ export interface SampledSurfaceCloud {
 }
 
 const prebakedCloudCache = new Map<string, Promise<SampledSurfaceCloud | null>>();
+const prebakedCloudSync = new Map<string, SampledSurfaceCloud>();
+
+/** Synchronous hit check so switching characters starts on the pre-baked silhouette on frame 0. */
+export function getCachedParticleCloud(
+  id: string,
+  url: string,
+  targetCount = PARTICLE_COUNT,
+): SampledSurfaceCloud | null {
+  return prebakedCloudSync.get(JSON.stringify([id, url, targetCount])) ?? null;
+}
 
 // Share both the in-flight fetch and the decoded cloud between previews.
 export function loadPrebakedParticleCloud(
@@ -28,9 +38,35 @@ export function loadPrebakedParticleCloud(
   const cached = prebakedCloudCache.get(key);
   if (cached) return cached;
   // Cache misses (missing optional .pcloud) too, so every later switch doesn't refetch a 404.
-  const pending = fetchCloud(url, targetCount);
+  const pending = fetchCloud(url, targetCount).then((cloud) => {
+    if (cloud) prebakedCloudSync.set(key, cloud);
+    return cloud;
+  });
   prebakedCloudCache.set(key, pending);
   return pending;
+}
+
+/** Drop failed/404 cloud cache entries after cloud sync downloads new `.pcloud` files. */
+export function clearFailedParticleCloudCache(): void {
+  for (const [key, promise] of prebakedCloudCache.entries()) {
+    if (!prebakedCloudSync.has(key)) {
+      void promise.then((res) => {
+        if (!res && prebakedCloudCache.get(key) === promise) {
+          prebakedCloudCache.delete(key);
+        }
+      });
+    }
+  }
+}
+
+/** Quietly preload all lightweight (~88 KB) character particle clouds so switches never flash a fallback. */
+export function prewarmParticleClouds(
+  entries: ReadonlyArray<{ id: string; url: string }>,
+  targetCount = PARTICLE_COUNT,
+): void {
+  for (const { id, url } of entries) {
+    void loadPrebakedParticleCloud(id, url, targetCount);
+  }
 }
 
 async function fetchCloud(url: string, targetCount: number): Promise<SampledSurfaceCloud | null> {
@@ -498,16 +534,19 @@ export class ParticleMorphLoader {
 
   private phase: ParticleMorphPhase = 'idle';
   private phaseTimer = 0;
-  private scatterDuration = 0.62;
-  private coalesceDuration = 0.78;
+  private scatterDuration = 0.44;
+  private coalesceDuration = 0.56;
   private loadProgress = 0;
   private active = false;
   private hasProxyCloud = false;
+  private proxyBlend = 0;
+  private readonly floorY: number;
 
   private readonly count: number;
 
   constructor(scene: THREE.Scene, count = PARTICLE_COUNT, floorY = 0) {
     this.count = count;
+    this.floorY = floorY;
     this.group.name = 'lingxi_particle_morph_loader';
     this.group.visible = false;
     scene.add(this.group);
@@ -549,7 +588,7 @@ export class ParticleMorphLoader {
         uCoalesce: { value: 0 },    // 0 = on target proxy, 1 = locked on live loaded target mesh
         uFade: { value: 1 },
         uLoadProgress: { value: 0 },
-        uHasProxy: { value: 0 },    // 1 = real pre-baked character silhouette (ZERO generic spindle!)
+        uHasProxy: { value: 0 },    // 0..1 smooth blend into real pre-baked character silhouette (ZERO spindle!)
         uColorA: { value: new THREE.Color('#ae88ff') },
         uColorB: { value: new THREE.Color('#fff1be') },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
@@ -577,76 +616,79 @@ export class ParticleMorphLoader {
         varying float vAlpha;
         varying float vSpark;
 
-        vec3 fallbackNebula(vec4 s, float t, float prog) {
+        // Soft ambient vertical starlight veil only when no .pcloud is available yet (no sharp spindle).
+        vec3 fallbackVeil(vec4 s, float t, float prog) {
           float h = fract(s.x * 73.17);
-          float tighten = mix(1.08, 0.65, prog);
-          float ang = s.x * 6.28318 + t * (1.2 + prog * 1.3) * s.z + h * 7.0;
-          float silhouette = (0.18 + 0.30 * sin(h * 3.14159)) * tighten;
-          float r = s.y * silhouette;
-          return vec3(cos(ang) * r, 0.08 + h * 1.62 + 0.05 * sin(t * 2.0 + s.x * 15.0), sin(ang) * r);
+          float tighten = mix(0.88, 0.58, prog);
+          float ang = s.x * 6.28318 + t * (0.65 + prog * 0.45) * s.z;
+          // Gentle humanoid-ish column (head/shoulders/dress proportions) instead of a pointed spindle
+          float bodyEnv = mix(0.24, 0.14, smoothstep(0.15, 0.92, h));
+          float headBump = exp(-pow((h - 0.88) / 0.08, 2.0)) * 0.06;
+          float r = (0.04 + s.y * (bodyEnv + headBump)) * tighten;
+          return vec3(cos(ang) * r, 0.06 + h * 1.56 + 0.025 * sin(t * 1.8 + s.x * 13.0), sin(ang) * r);
         }
 
         // Pre-baked target character particle hologram: keeps exact recognizable silhouette while breathing!
         vec3 livingProxyPos(vec3 proxyP, vec4 s, float t, float prog) {
           // Subtle living breath + delicate starlight tremor that tightens to crystal focus as load % -> 100%
-          float loosen = mix(1.0, 0.16, prog);
-          float breath = sin(t * 2.2 + proxyP.y * 3.5) * 0.008 * loosen;
-          float ang = s.x * 6.28318 + t * 1.6 * s.z;
-          // 12% of particles float gently as ascending energy dust around the silhouette; 88% stay razor-sharp on form!
-          float isAura = step(0.88, s.x);
-          vec3 microDrift = vec3(cos(ang), sin(t * 2.4 + s.x * 23.0) * 0.6, sin(ang)) * (0.009 + 0.055 * isAura) * loosen;
+          float loosen = mix(1.0, 0.12, prog);
+          float breath = sin(t * 2.1 + proxyP.y * 3.2) * 0.006 * loosen;
+          float ang = s.x * 6.28318 + t * 1.3 * s.z;
+          // 10% of particles float gently as ascending energy dust around the silhouette; 90% stay razor-sharp on form!
+          float isAura = step(0.90, s.x);
+          vec3 microDrift = vec3(cos(ang), sin(t * 2.2 + s.x * 23.0) * 0.5, sin(ang)) * (0.006 + 0.042 * isAura) * loosen;
           // Subtle holographic scan-ring pulse climbing up the character silhouette
           float scanY = fract(t * 0.42) * 1.72;
           float scanDist = (proxyP.y - scanY) / 0.075;
           float scanBand = exp(-scanDist * scanDist);
-          vec3 scanExpand = normalize(vec3(proxyP.x, 0.0, proxyP.z) + vec3(1e-4, 0.0, 0.0)) * scanBand * 0.016 * loosen;
+          vec3 scanExpand = normalize(vec3(proxyP.x, 0.0, proxyP.z) + vec3(1e-4, 0.0, 0.0)) * scanBand * 0.012 * loosen;
           return proxyP + vec3(0.0, breath, 0.0) + microDrift + scanExpand;
         }
 
         void main() {
           vec3 aFromPos = position;
-          float pDelay = aSeed.x * 0.28;
-          float sc = smoothstep(pDelay, min(1.0, pDelay + 0.72), uScatter);
-          float co = smoothstep(pDelay * 0.75, min(1.0, pDelay * 0.75 + 0.75), uCoalesce);
+          float pDelay = aSeed.x * 0.22;
+          float sc = smoothstep(pDelay, min(1.0, pDelay + 0.78), uScatter);
+          float co = smoothstep(pDelay * 0.65, min(1.0, pDelay * 0.65 + 0.80), uCoalesce);
 
-          vec3 holdPos = (uHasProxy > 0.5)
-            ? livingProxyPos(aProxyPos, aSeed, uTime, uLoadProgress)
-            : fallbackNebula(aSeed, uTime, uLoadProgress);
+          vec3 veilPos = fallbackVeil(aSeed, uTime, uLoadProgress);
+          vec3 proxyLiving = livingProxyPos(aProxyPos, aSeed, uTime, uLoadProgress);
+          vec3 holdPos = mix(veilPos, proxyLiving, uHasProxy);
           holdPos.y += uFloorY;
 
-          // Phase 1: Outgoing character -> Target pre-baked character particle hologram (graceful curved arc)
+          // Phase 1: Outgoing character -> Target pre-baked character particle hologram (graceful tight morph)
           vec3 pOut = mix(aFromPos, holdPos, sc);
           float arcOut = sin(sc * 3.14159);
-          float arcAng = aSeed.x * 6.28318 + uTime * 2.8 + aFromPos.y * 4.0;
-          pOut += vec3(cos(arcAng), 0.22 * aSeed.x, sin(arcAng)) * arcOut * (uHasProxy > 0.5 ? 0.16 : 0.14);
+          float arcAng = aSeed.x * 6.28318 + uTime * 2.2 + aFromPos.y * 3.6;
+          pOut += vec3(cos(arcAng), 0.14 * aSeed.x, sin(arcAng)) * arcOut * mix(0.11, 0.085, uHasProxy);
 
           // Phase 2+3: Target proxy hologram -> Final loaded live-posed mesh vertices
           vec3 pFinal = mix(pOut, aToPos, co);
           float arcIn = sin(co * 3.14159);
-          float inAng = aSeed.x * 6.28318 - uTime * 3.8 + aToPos.y * 5.0;
-          // Much tighter convergence when already on the target's exact pre-baked silhouette!
-          pFinal += vec3(cos(inAng), 0.12 * sin(inAng), sin(inAng)) * arcIn * (uHasProxy > 0.5 ? 0.045 * aSeed.y : 0.22 * aSeed.y);
+          float inAng = aSeed.x * 6.28318 - uTime * 3.0 + aToPos.y * 4.5;
+          // Near-zero detour when already locked on the target's exact pre-baked silhouette!
+          pFinal += vec3(cos(inAng), 0.08 * sin(inAng), sin(inAng)) * arcIn * mix(0.14, 0.022, uHasProxy) * aSeed.y;
 
           // Holographic scanline highlight climbing the pre-baked silhouette during Loading
           float scanY = fract(uTime * 0.42) * 1.72;
           float scanDist = (pFinal.y - uFloorY - scanY) / 0.08;
           float scanGlow = exp(-scanDist * scanDist) * (1.0 - co) * uHasProxy;
 
-          vec3 holdCol = (uHasProxy > 0.5)
-            ? mix(aProxyColor, uColorB, scanGlow * 0.65)
-            : mix(uColorA, uColorB, clamp(0.25 + 0.75 * sin(aSeed.x * 6.28 + uTime * 2.2) * 0.5 + 0.35, 0.0, 1.0));
+          vec3 veilCol = mix(uColorA, uColorB, clamp(0.25 + 0.75 * sin(aSeed.x * 6.28 + uTime * 2.0) * 0.5 + 0.35, 0.0, 1.0));
+          vec3 proxyCol = mix(aProxyColor, uColorB, scanGlow * 0.55);
+          vec3 holdCol = mix(veilCol, proxyCol, uHasProxy);
           vec3 c1 = mix(aFromColor, holdCol, sc);
-          vColor = mix(c1, aToColor, co * 0.85) * (1.0 + 0.42 * max(arcOut, arcIn) + 0.45 * scanGlow);
-          vSpark = 0.5 + 0.5 * sin(uTime * 6.0 + aSeed.x * 41.0);
+          vColor = mix(c1, aToColor, co * 0.85) * (1.0 + 0.34 * max(arcOut, arcIn) + 0.38 * scanGlow);
+          vSpark = 0.5 + 0.5 * sin(uTime * 5.6 + aSeed.x * 41.0);
 
           vec4 mv = modelViewMatrix * vec4(pFinal, 1.0);
           gl_Position = projectionMatrix * mv;
 
-          float basePx = uHasProxy > 0.5 ? 6.8 : 8.5;
-          float sizeFactor = mix(1.12, 0.70, co) * (0.82 + 0.38 * max(arcOut, scanGlow));
+          float basePx = mix(7.6, 6.4, uHasProxy);
+          float sizeFactor = mix(1.06, 0.68, co) * (0.84 + 0.32 * max(arcOut, scanGlow));
           float px = (basePx * aSeed.w * sizeFactor * uPixelRatio) / max(0.45, -mv.z);
-          gl_PointSize = clamp(px, 1.3, 18.0);
-          vAlpha = uFade * mix(0.72, 1.0, max(vSpark, scanGlow));
+          gl_PointSize = clamp(px, 1.3, 17.0);
+          vAlpha = uFade * mix(0.74, 1.0, max(vSpark, scanGlow));
         }
       `,
       fragmentShader: /* glsl */ `
@@ -696,6 +738,7 @@ export class ParticleMorphLoader {
     themeColorA: string,
     themeColorB: string,
     targetProxyCloud?: SampledSurfaceCloud | null,
+    outgoingCloud?: SampledSurfaceCloud | null,
   ): void {
     this.active = true;
     this.group.visible = true;
@@ -705,12 +748,27 @@ export class ParticleMorphLoader {
     this.mat.uniforms.uLoadProgress.value = 0.04;
 
     this.hasProxyCloud = false;
+    this.proxyBlend = 0;
     this.mat.uniforms.uHasProxy.value = 0;
-    if (targetProxyCloud) this.setTargetProxyCloud(targetProxyCloud);
+    if (targetProxyCloud) this.setTargetProxyCloud(targetProxyCloud, true);
 
-    if (outgoingRoot) {
-      sampleObjectSurfaceCloud(outgoingRoot, themeColorA, themeColorB, this.count,
-        this.aFromPos.array as Float32Array, this.aFromColor.array as Float32Array);
+    const hasPrebakedOutgoing = Boolean(outgoingCloud && outgoingCloud.count === this.count);
+    if (outgoingRoot || hasPrebakedOutgoing) {
+      if (hasPrebakedOutgoing && outgoingCloud) {
+        const dstPos = this.aFromPos.array as Float32Array;
+        const srcPos = outgoingCloud.positions;
+        const fy = this.floorY;
+        for (let i = 0; i < this.count; i++) {
+          const o3 = i * 3;
+          dstPos[o3] = srcPos[o3];
+          dstPos[o3 + 1] = srcPos[o3 + 1] + fy;
+          dstPos[o3 + 2] = srcPos[o3 + 2];
+        }
+        this.aFromColor.array.set(outgoingCloud.colors);
+      } else if (outgoingRoot) {
+        sampleObjectSurfaceCloud(outgoingRoot, themeColorA, themeColorB, this.count,
+          this.aFromPos.array as Float32Array, this.aFromColor.array as Float32Array);
+      }
       this.aFromPos.needsUpdate = true;
       this.aFromColor.needsUpdate = true;
 
@@ -718,7 +776,9 @@ export class ParticleMorphLoader {
       this.phaseTimer = 0;
       this.mat.uniforms.uScatter.value = 0;
       this.mat.uniforms.uCoalesce.value = 0;
-      this.mat.uniforms.uFade.value = 0;
+      // When morphing from a phantom cloud (e.g. kitten.pcloud with no outgoing human mesh),
+      // start visible right away so the glowing 3D kitten silhouette is immediately recognizable.
+      this.mat.uniforms.uFade.value = outgoingRoot ? 0 : 0.95;
     } else {
       this.phase = 'loading';
       this.phaseTimer = 0;
@@ -728,27 +788,54 @@ export class ParticleMorphLoader {
     }
   }
 
-  /** Hot-swap in target's pre-baked character particle silhouette if it finished fetching 2ms after start. */
-  setTargetProxyCloud(cloud: SampledSurfaceCloud): void {
+  /** Hot-swap in target's pre-baked character particle silhouette. */
+  setTargetProxyCloud(cloud: SampledSurfaceCloud, immediate = false): void {
     if (cloud.count !== this.count) return;
     this.aProxyPos.array.set(cloud.positions);
     this.aProxyColor.array.set(cloud.colors);
     this.aProxyPos.needsUpdate = true;
     this.aProxyColor.needsUpdate = true;
     this.hasProxyCloud = true;
-    this.mat.uniforms.uHasProxy.value = 1;
+    if (immediate) {
+      this.proxyBlend = 1;
+      this.mat.uniforms.uHasProxy.value = 1;
+    }
   }
 
-  /** Target model is loaded & posed: sample its surface and coalesce every particle onto it! */
+  /**
+   * Target model is loaded & posed: coalesce every particle onto it.
+   * When a pre-baked silhouette cloud is available, reuse it directly aligned to the stage floor
+   * (<0.25ms) instead of synchronously skinning & sampling 10,000 mesh triangles on the main thread
+   * (which caused a 40-100ms hitch right as the solid character appeared).
+   */
   coalesceIntoTarget(
     targetRoot: THREE.Object3D,
     themeColorA: string,
     themeColorB: string,
+    prebakedCloud?: SampledSurfaceCloud | null,
   ): void {
-    sampleObjectSurfaceCloud(targetRoot, themeColorA, themeColorB, this.count,
-      this.aToPos.array as Float32Array, this.aToColor.array as Float32Array);
-    this.aToPos.needsUpdate = true;
-    this.aToColor.needsUpdate = true;
+    if (prebakedCloud && prebakedCloud.count === this.count) {
+      const dstPos = this.aToPos.array as Float32Array;
+      const srcPos = prebakedCloud.positions;
+      const fy = this.floorY;
+      for (let i = 0; i < this.count; i++) {
+        const o3 = i * 3;
+        dstPos[o3] = srcPos[o3];
+        dstPos[o3 + 1] = srcPos[o3 + 1] + fy;
+        dstPos[o3 + 2] = srcPos[o3 + 2];
+      }
+      this.aToColor.array.set(prebakedCloud.colors);
+      this.aToPos.needsUpdate = true;
+      this.aToColor.needsUpdate = true;
+      if (!this.hasProxyCloud) {
+        this.setTargetProxyCloud(prebakedCloud, true);
+      }
+    } else {
+      sampleObjectSurfaceCloud(targetRoot, themeColorA, themeColorB, this.count,
+        this.aToPos.array as Float32Array, this.aToColor.array as Float32Array);
+      this.aToPos.needsUpdate = true;
+      this.aToColor.needsUpdate = true;
+    }
 
     this.mat.uniforms.uColorA.value.set(themeColorA);
     this.mat.uniforms.uColorB.value.set(themeColorB);
@@ -781,39 +868,44 @@ export class ParticleMorphLoader {
     }
 
     this.phaseTimer += dt;
+    if (this.hasProxyCloud && this.proxyBlend < 1) {
+      this.proxyBlend = Math.min(1, this.proxyBlend + dt / 0.22);
+      this.mat.uniforms.uHasProxy.value = this.proxyBlend * this.proxyBlend * (3 - 2 * this.proxyBlend);
+    }
 
     if (this.phase === 'scatter') {
       const u = THREE.MathUtils.clamp(this.phaseTimer / this.scatterDuration, 0, 1);
       const eased = u * u * (3 - 2 * u);
       this.mat.uniforms.uScatter.value = eased;
       this.mat.uniforms.uCoalesce.value = 0;
-      this.mat.uniforms.uFade.value = THREE.MathUtils.smoothstep(u, 0, 0.24);
+      this.mat.uniforms.uFade.value = THREE.MathUtils.smoothstep(u, 0, 0.22);
       if (u >= 1) {
         this.phase = 'loading';
         this.phaseTimer = 0;
       }
-      return { phase: this.phase, materializeFactor: 0, spinBoost: 0.35 * (1 - u) };
+      return { phase: this.phase, materializeFactor: 0, spinBoost: (this.hasProxyCloud ? 0.16 : 0.28) * (1 - u) };
     }
 
     if (this.phase === 'loading') {
       this.mat.uniforms.uScatter.value = 1;
       this.mat.uniforms.uCoalesce.value = 0;
       this.mat.uniforms.uFade.value = 0.92 + 0.08 * Math.sin(this.phaseTimer * 4.0);
-      return { phase: 'loading', materializeFactor: 0, spinBoost: this.hasProxyCloud ? 0.08 : 0.22 };
+      return { phase: 'loading', materializeFactor: 0, spinBoost: this.hasProxyCloud ? 0.05 : 0.14 };
     }
 
     if (this.phase === 'coalesce') {
-      const u = THREE.MathUtils.clamp(this.phaseTimer / this.coalesceDuration, 0, 1);
+      const dur = this.hasProxyCloud ? this.coalesceDuration : 0.68;
+      const u = THREE.MathUtils.clamp(this.phaseTimer / dur, 0, 1);
       const co = 1 - Math.pow(1 - u, 3);
       this.mat.uniforms.uCoalesce.value = co;
-      const materializeFactor = THREE.MathUtils.smoothstep(u, this.hasProxyCloud ? 0.25 : 0.50, 0.92);
-      const fadeOut = 1 - THREE.MathUtils.smoothstep(u, 0.68, 1.0);
+      const materializeFactor = THREE.MathUtils.smoothstep(u, this.hasProxyCloud ? 0.06 : 0.28, this.hasProxyCloud ? 0.84 : 0.90);
+      const fadeOut = 1 - THREE.MathUtils.smoothstep(u, this.hasProxyCloud ? 0.35 : 0.58, 1.0);
       this.mat.uniforms.uFade.value = fadeOut;
       if (u >= 1) {
         this.hide();
         return { phase: 'idle', materializeFactor: 1, spinBoost: 0 };
       }
-      return { phase: 'coalesce', materializeFactor, spinBoost: (this.hasProxyCloud ? 0.14 : 0.45) * (1 - u) };
+      return { phase: 'coalesce', materializeFactor, spinBoost: (this.hasProxyCloud ? 0.06 : 0.28) * (1 - u) };
     }
 
     return { phase: 'idle', materializeFactor: 1, spinBoost: 0 };

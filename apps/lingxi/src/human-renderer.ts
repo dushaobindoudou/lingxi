@@ -327,7 +327,7 @@ export function createHumanRenderer(
     nextBundle: HumanCharacterBundle,
     nextAnim: HumanRigAnimator,
     nextGrounding: GroundContact,
-    viaMorph: boolean,
+    viaMorph: boolean | 'deferred',
     cachedMetrics?: { modelHeight: number; modelWidth: number; centerOffset: THREE.Vector3 },
   ): void {
     bundle = nextBundle;
@@ -338,7 +338,7 @@ export function createHumanRenderer(
     pivot.add(bundle.root);
     pivot.position.set(0, 0, 0);
     pivot.rotation.set(0, 0, 0);
-    bundle.root.visible = true;
+    bundle.root.visible = !viaMorph;
 
     let centerOffset: THREE.Vector3;
     if (cachedMetrics) {
@@ -369,7 +369,7 @@ export function createHumanRenderer(
       modelWidth = 0.74;
     }
 
-    if (viaMorph) morph?.attach(bundle);
+    if (viaMorph === true) morph?.attach(bundle);
     stageFx.entrance(nextAnim);
     previousContact=null; footOffset=0;
     locomotion.reset(pos);
@@ -400,19 +400,33 @@ export function createHumanRenderer(
     const token = ++loadToken;
     stageFx.clear();
 
-    // Re-opening a cached character: swap synchronously (no GLB parse, decode, repair, rig rebuild or compile).
+    // Re-opening a cached character: skip GLB decode/compile, and play the smooth GPU starlight morph!
     const cached = !disposed ? bundleCache.get(id) : undefined;
     if (cached && cached.bundle !== bundle) {
       const prevBundle = bundle;
       try {
-        morph?.cancel();
         morph?.prepare(cached.bundle);
-        if (prevBundle) pivot.remove(prevBundle.root);
-        applyLoadedBundle(cached.bundle, cached.animator, cached.grounding, false, {
-          modelHeight: cached.modelHeight,
-          modelWidth: cached.modelWidth,
-          centerOffset: cached.centerOffset,
-        });
+        if (morph && prevBundle && prevBundle.root.parent === pivot) {
+          morph.prepare(prevBundle);
+          applyLoadedBundle(cached.bundle, cached.animator, cached.grounding, 'deferred', {
+            modelHeight: cached.modelHeight,
+            modelWidth: cached.modelWidth,
+            centerOffset: cached.centerOffset,
+          });
+          morph.morphToCached(id, cached.bundle, prevBundle, () => {
+            if (bundle !== prevBundle && prevBundle.root.parent === pivot) {
+              pivot.remove(prevBundle.root);
+            }
+          });
+        } else {
+          if (prevBundle) pivot.remove(prevBundle.root);
+          applyLoadedBundle(cached.bundle, cached.animator, cached.grounding, morph ? 'deferred' : false, {
+            modelHeight: cached.modelHeight,
+            modelWidth: cached.modelWidth,
+            centerOffset: cached.centerOffset,
+          });
+          if (morph) morph.morphToCached(id, cached.bundle, null);
+        }
         return Promise.resolve();
       } catch (error) {
         console.warn('[lingxi-human-renderer] cached bundle unusable, reloading', id, error);

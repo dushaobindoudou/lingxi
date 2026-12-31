@@ -16,6 +16,13 @@
     "fiber.png",
     "floral.png",
     "jacquard.png",
-    "mesh-knit.png"
+    "mesh-knit.png",
+    "clouds/keqing.pcloud",
+    "clouds/huangquan.pcloud",
+    "clouds/jinliu.pcloud",
+    "clouds/yaemiko.pcloud",
+    "clouds/raiden.pcloud",
+    "clouds/furina.pcloud",
+    "clouds/kitten.pcloud"
   ]
 }

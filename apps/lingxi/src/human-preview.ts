@@ -359,20 +359,45 @@ export class HumanPreview {
     },
   ): boolean {
     try {
+      const prevBundle = this.currentBundle;
       this.cancelGesture();
       this.fabric = new FabricPullSpring();
       this.currentId = model;
       ++this.token; // invalidate any in-flight load for another character
-      this.morph?.cancel();
       this.stageFx.clear();
       this.container.classList.remove('is-swapping');
       const { bundle } = entry;
-      bundle.root.visible = true;
       this.morph?.prepare(bundle);
       bundle.applyLook(this.currentLooks);
-      this.attachCachedEntry(entry);
-      this.pivot.rotation.y = 0;
-      this.contact?.alignAndMeasure(this.pivot, bundle.root, -this.modelSize.y * .505);
+
+      if (this.morph && prevBundle !== bundle) {
+        // Keep outgoing mesh visible briefly while it dissolves into particles, then detach it.
+        const shouldKeepPrev = Boolean(prevBundle && prevBundle.root.parent === this.pivot);
+        if (shouldKeepPrev && prevBundle) {
+          this.morph.prepare(prevBundle);
+        }
+        this.attachCachedEntry(entry, shouldKeepPrev);
+        this.pivot.rotation.y = 0;
+        this.contact?.alignAndMeasure(this.pivot, bundle.root, -this.modelSize.y * .505);
+        this.morph.morphToCached(
+          model,
+          bundle,
+          shouldKeepPrev ? prevBundle : null,
+          shouldKeepPrev && prevBundle
+            ? () => {
+                if (this.currentBundle !== prevBundle && prevBundle.root.parent === this.pivot) {
+                  this.pivot.remove(prevBundle.root);
+                }
+              }
+            : undefined,
+        );
+      } else {
+        this.morph?.cancel();
+        bundle.root.visible = true;
+        this.attachCachedEntry(entry, false);
+        this.pivot.rotation.y = 0;
+        this.contact?.alignAndMeasure(this.pivot, bundle.root, -this.modelSize.y * .505);
+      }
       this.setStatus('ready');
       this.wake();
       return true;
@@ -541,14 +566,14 @@ export class HumanPreview {
     contact: GroundContact;
     modelSize: THREE.Vector3;
     centerOffset: THREE.Vector3;
-  }): void {
+  }, keepPrev = false): void {
     const { bundle, animator, contact, modelSize, centerOffset } = entry;
-    if (this.currentBundle && this.currentBundle !== bundle) {
+    if (!keepPrev && this.currentBundle && this.currentBundle !== bundle) {
       this.pivot.remove(this.currentBundle.root);
     }
     animator.resetForReuse();
     bundle.root.position.copy(centerOffset);
-    bundle.root.visible = true;
+    bundle.root.visible = !keepPrev;
     animator.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
     bundle.root.updateMatrixWorld(true);
     this.modelSize.copy(modelSize);

@@ -46,7 +46,8 @@ install_into "$HOME/.codex/skills"   "Codex (user)" codex
 # WorkBuddy reads the same `<dir>/<skill-name>/SKILL.md` layout. Its MCP half is a separate step
 # (the host gates it behind a config-hash approval) - see integrations/hosts/workbuddy/install.sh.
 install_into "$HOME/.workbuddy/skills" "WorkBuddy (user)" workbuddy
-install_into "$HOME/.cursor/skills" "Cursor (user)" cursor
+# Cursor loads rules/skills/hooks/MCP from a native local plugin, not ~/.cursor/skills;
+# its installer below is the only place that writes the plugin directory.
 if [ -d "$HOME/.gemini" ]; then
   install_into "$HOME/.gemini/skills" "Antigravity / Gemini (user)"
   if [ -d "$REPO/integrations/hosts/agy/plugin/skills/lingxi-agy" ]; then
@@ -99,9 +100,9 @@ skill above IS the integration. For the typed tool path plus the badge:
   $REPO/integrations/hosts/workbuddy/install.sh
   then click 信任 on lingxi in the connector management page (it gates MCP servers by config hash)
 
-Cursor - user hooks are the deterministic half; the installer also writes MCP and the skill:
+Cursor - native local plugin (always-apply rule + skills + hooks + bundled MCP):
   $REPO/integrations/hosts/cursor/install.sh
-  then allow the lingxi MCP server when Cursor asks, and start a new Agent chat
+  then Developer: Reload Window in Cursor and trust the lingxi MCP server once
 
 Done. Check with:
   lingxi health        # is the cat running, where is its token

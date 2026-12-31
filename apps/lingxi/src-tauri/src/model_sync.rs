@@ -447,7 +447,7 @@ fn prioritize_pack_files<'a>(
     if pack == "human-models" {
         items.sort_by(|(a_rel, a_ent), (b_rel, b_ent)| {
             let rank = |rel: &str| -> u8 {
-                if rel.starts_with("avatars/") {
+                if rel.starts_with("avatars/") || rel.starts_with("clouds/") {
                     0
                 } else if !rel.ends_with(".glb") {
                     1

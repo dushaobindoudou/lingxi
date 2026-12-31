@@ -1,5 +1,12 @@
 import { tearsOf } from './human-fabric.ts';
-import { initModelAssets, onModelsSynced, resolveModelAssetUrl } from './model-assets.ts';
+import {
+  getModelSyncStatus,
+  initModelAssets,
+  onModelsSynced,
+  resolveModelAssetUrl,
+  triggerModelSyncNow,
+  type ModelSyncStatus,
+} from './model-assets.ts';
 import { resetSharedWardrobeAtlases } from './silk/wardrobe.ts';
 import { resetSharedMeshKnitTexture } from './human-toon-shader.ts';
 // Management window ("主界面"): the tray's primary entry point. Talks to the same
@@ -775,7 +782,7 @@ function renderHomeModelSwitcher() {
   partnerGroup.className = 'roster-group roster-group-partners';
   const partnerLabel = document.createElement('span');
   partnerLabel.className = 'roster-group-label';
-  partnerLabel.textContent = '小伙伴';
+  partnerLabel.textContent = `小伙伴（共 ${HUMAN_MODELS.length} 位）`;
   const partnerGrid = document.createElement('div');
   partnerGrid.className = 'roster-partner-grid';
 
@@ -787,7 +794,19 @@ function renderHomeModelSwitcher() {
     const isActive = companionForm === 'human' && model.id === activeHumanModel;
     btn.classList.toggle('active', isActive);
     btn.style.setProperty('--chip-accent', model.theme.accent);
-    btn.innerHTML = `<img src="${resolveModelAssetUrl(model.avatar)}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(humanNames[model.id] || model.name)}</b><small>${escapeHtml(humanNames[model.id] ? model.name : model.title)}</small></span>`;
+    const avatarImg = document.createElement('img');
+    avatarImg.src = resolveModelAssetUrl(model.avatar);
+    avatarImg.alt = model.name;
+    avatarImg.addEventListener('error', () => {
+      const badge = document.createElement('span');
+      badge.className = 'roster-avatar-fallback';
+      badge.textContent = (humanNames[model.id] || model.name).slice(0, 1);
+      avatarImg.replaceWith(badge);
+    }, { once: true });
+    const copy = document.createElement('span');
+    copy.className = 'roster-copy';
+    copy.innerHTML = `<b>${escapeHtml(humanNames[model.id] || model.name)}</b><small>${escapeHtml(humanNames[model.id] ? model.name : model.title)}</small>`;
+    btn.append(avatarImg, copy);
     btn.addEventListener('click', () => selectHumanModel(model.id));
     return btn;
   });
@@ -1501,6 +1520,72 @@ function pickOutfit(target: LookTarget | 'outfit' | 'lining') {
   notify(target==='shoes' ? next.label : group.label+' · '+next.label);
 }
 
+let homePreviewErrorModel: HumanModelId | null = null;
+
+function renderModelSyncUi(status: ModelSyncStatus | null = getModelSyncStatus()) {
+  const banner = document.getElementById('model-sync-banner');
+  const bannerText = document.getElementById('model-sync-banner-text');
+  const retryBtn = document.getElementById('model-sync-retry') as HTMLButtonElement | null;
+  const overlay = document.getElementById('model-sync-overlay');
+  const overlayBadge = document.getElementById('model-sync-overlay-badge');
+  const overlayTitle = document.getElementById('model-sync-overlay-title');
+  const overlayDesc = document.getElementById('model-sync-overlay-desc');
+  const overlayRetry = document.getElementById('model-overlay-retry') as HTMLButtonElement | null;
+
+  const humanPack = status?.packs?.['human-models'];
+  const syncedGlbCount = (humanPack?.localFiles ?? []).filter((f) => f.endsWith('.glb')).length;
+  const isSyncing = status?.state === 'syncing';
+  const hasError = status?.state === 'error' || Boolean(humanPack?.error) || homePreviewErrorModel !== null;
+
+  if (banner && bannerText) {
+    if (isSyncing) {
+      banner.hidden = false;
+      banner.dataset.state = 'syncing';
+      const progress = humanPack && humanPack.totalFiles > 0
+        ? `（${humanPack.syncedFiles}/${humanPack.totalFiles}）`
+        : '';
+      bannerText.textContent = `正在从云端同步 ${HUMAN_MODELS.length} 位伙伴模型${progress}…`;
+      if (retryBtn) { retryBtn.hidden = true; retryBtn.disabled = true; }
+    } else if (hasError) {
+      banner.hidden = false;
+      banner.dataset.state = 'error';
+      const readyHint = syncedGlbCount > 0 ? `已同步 ${syncedGlbCount}/${HUMAN_MODELS.length} 位` : `共 ${HUMAN_MODELS.length} 位伙伴待同步`;
+      bannerText.textContent = `云端模型同步未完成（${readyHint}），请检查网络后重试`;
+      if (retryBtn) { retryBtn.hidden = false; retryBtn.disabled = false; }
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  if (overlay && overlayTitle && overlayDesc) {
+    const showOverlay = companionForm === 'human' && homePreviewErrorModel === activeHumanModel;
+    overlay.hidden = !showOverlay;
+    if (showOverlay) {
+      const model = currentHuman();
+      overlay.style.setProperty('--overlay-accent', model.theme.accent);
+      if (overlayBadge) overlayBadge.textContent = (humanNames[model.id] || model.name).slice(0, 1);
+      if (isSyncing) {
+        overlayTitle.textContent = `正在同步「${humanNames[model.id] || model.name}」的模型…`;
+        overlayDesc.textContent = `共有 ${HUMAN_MODELS.length} 位真人伙伴与 3D 灵犀猫，当前正在从 lingxi.vyagent.com 自动下载，完成后会自动显示。`;
+        if (overlayRetry) { overlayRetry.disabled = true; overlayRetry.textContent = '同步中…'; }
+      } else {
+        overlayTitle.textContent = `「${humanNames[model.id] || model.name}」模型暂未同步到本地`;
+        const reason = humanPack?.error || status?.error;
+        overlayDesc.textContent = reason
+          ? `共有 ${HUMAN_MODELS.length} 位真人伙伴可随时切换。同步失败（${reason}），可点击重试或先切换其他伙伴。`
+          : `共有 ${HUMAN_MODELS.length} 位真人伙伴可随时切换。请检查网络后点击下方按钮从云端同步模型。`;
+        if (overlayRetry) { overlayRetry.disabled = false; overlayRetry.textContent = '重新同步模型'; }
+      }
+    }
+  }
+}
+
+function handleManualModelSync() {
+  notify('正在从云端同步伙伴模型…');
+  void triggerModelSyncNow().then((s) => renderModelSyncUi(s));
+  for (const preview of humanPreviews.values()) preview.retryIfError();
+}
+
 function syncHumanPreviews() {
   const slots: Array<{ id: string; sway: boolean; initialFocus: 'full' | 'upper' | 'legs' }> = [
     { id: 'home-portrait-stage', sway: true, initialFocus: 'full' },
@@ -1523,8 +1608,15 @@ function syncHumanPreviews() {
         onFury(line) {
           void invoke('say', { text: line }).catch(() => {});
         },
-        onStatus(status) {
-          if (status === 'error') notify('模型加载失败，请检查本地资源');
+        onStatus(status, model) {
+          if (slot.id === 'home-portrait-stage') {
+            homePreviewErrorModel = status === 'error' ? model : null;
+            renderModelSyncUi();
+          }
+          if (status === 'error') {
+            const syncing = getModelSyncStatus()?.state === 'syncing';
+            notify(syncing ? '正在从云端同步模型，完成后自动显示…' : '模型同步未完成，可点击「重新同步模型」重试');
+          }
           if (slot.id !== 'home-portrait-stage' || status !== 'loading') return;
           document.querySelectorAll<HTMLElement>('[data-stage-focus]').forEach(b =>
             b.classList.toggle('active', b.dataset.stageFocus === 'full'));
@@ -1728,6 +1820,7 @@ function renderCompanionForm() {
   renderBrand();
   renderHomeHero();
   renderHomeModelSwitcher();
+  renderModelSyncUi();
   renderAppearanceTabs();
   renderHumanPanel();
   renderHumanActionGrid();
@@ -3272,10 +3365,19 @@ async function main() {
   );
 
   startPerceptionPolling();
-  onModelsSynced(({ addedPaths }) => {
+  document.getElementById('model-sync-retry')?.addEventListener('click', handleManualModelSync);
+  document.getElementById('model-overlay-retry')?.addEventListener('click', handleManualModelSync);
+  document.getElementById('model-overlay-cat')?.addEventListener('click', () => {
+    homePreviewErrorModel = null;
+    selectCompanionForm('cat');
+    renderModelSyncUi();
+  });
+  renderModelSyncUi();
+  onModelsSynced(({ status, addedPaths }) => {
+    renderModelSyncUi(status);
     if (!addedPaths.length) return;
     if (addedPaths.some((p) => p.startsWith('human-models/avatars/'))) {
-      const homeSwitcher = document.getElementById('home-model-switcher');
+      const homeSwitcher = document.getElementById('home-style-switcher');
       if (homeSwitcher) delete homeSwitcher.dataset.rosterSignature;
       renderBrand();
       renderHomeModelSwitcher();
