@@ -188,7 +188,7 @@ state installed "$TARGET"
 # developer's machine - would make a second instance fail to bind and put two cats on screen. The
 # user decides which one lives; the new install takes over once the other is quit.
 if [ "$OPEN" = 1 ] && [ "$WAS_RUNNING" = 0 ] && lx_bridge_up; then
-  RUNNING_AT="$(ps -axo command= | grep -o '/[^ ]*\.app/Contents/MacOS/lingxi' | sed -n 1p)"
+  RUNNING_AT="$(ps -axo command= | grep -o '/[^ ]*\.app/Contents/MacOS/lingxi' | sed -n 1p || true)"
   say "  已经有一个灵犀在运行${RUNNING_AT:+（${RUNNING_AT%/Contents/MacOS/lingxi}）}，没有再打开一个；退出它之后新装的这份会接管"
   OPEN=0
 fi
