@@ -1,0 +1,83 @@
+name: Windows build
+# Builds a Windows NSIS installer on a GitHub-hosted Windows runner.
+# Download it from the workflow run's Artifacts section (it is not attached to a GitHub release).
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CI: "true"
+      # Ignore the root rust-toolchain.toml target list (it only names the two Apple targets);
+      # the runner's preinstalled stable toolchain builds the host Windows target.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/lingxi/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install app dependencies
+        working-directory: apps/lingxi
+        run: npm ci --ignore-scripts
+
+      - name: Show the toolchain actually in use
+        run: rustc --version && cargo --version
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/lingxi/src-tauri/target
+          key: windows-cargo-${{ hashFiles('apps/lingxi/src-tauri/Cargo.lock', 'apps/lingxi/src-tauri/rust-toolchain.toml') }}
+          restore-keys: windows-cargo-
+
+      # Fail early with a clear message if the verified model assets cannot be fetched,
+      # instead of failing halfway through the Tauri beforeBuildCommand.
+      - name: Prepare verified model assets
+        run: |
+          node scripts/prepare-kitten-pack-assets.mjs
+          node scripts/prepare-human-models.mjs
+
+      - name: Build NSIS installer
+        working-directory: apps/lingxi
+        run: npm run tauri -- build --bundles nsis
+
+      - name: Show built installer
+        run: Get-ChildItem apps/lingxi/src-tauri/target/release/bundle/nsis
+
+      # NSIS outputs a file named after the Chinese productName; stage an ASCII-named copy so
+      # the artifact zip and browser download stay portable.
+      - name: Stage installer
+        run: |
+          $exe = Get-ChildItem apps/lingxi/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          if (-not $exe) { throw "No NSIS installer was produced" }
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item $exe.FullName "dist-windows/lingxi-windows-${{ github.ref_name }}-setup.exe"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: lingxi-windows-${{ github.ref_name }}
+          path: dist-windows/*.exe
+          if-no-files-found: error
+          retention-days: 14

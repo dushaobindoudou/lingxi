@@ -17,7 +17,9 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+#[cfg(target_os = "macos")]
 use objc2::rc::autoreleasepool;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -7945,8 +7947,29 @@ fn spawn_cursor_poller(app: tauri::AppHandle, screen_height_points: f64, scale_f
 }
 
 #[cfg(not(target_os = "macos"))]
-fn spawn_cursor_poller(_app: tauri::AppHandle, _screen_height_points: f64, _scale_factor: f64) {
-    eprintln!("[lingxi-desktop] global cursor polling is only implemented for macOS so far");
+fn spawn_cursor_poller(app: tauri::AppHandle, _screen_height_points: f64, _scale_factor: f64) {
+    // Windows/Linux: ask Tauri for the global cursor position (physical pixels, top-left of the
+    // primary monitor) instead of AppKit's NSEvent.mouseLocation.
+    thread::spawn(move || {
+        let power = app.state::<PowerState>();
+        let mut last = (i32::MIN, i32::MIN);
+        let mut last_moved = std::time::Instant::now();
+        loop {
+            if power.park_while(|p| p.away != 0 || p.tier == TIER_DORMANT) {
+                last = (i32::MIN, i32::MIN);
+            }
+            if let Ok(pos) = app.cursor_position() {
+                let x = pos.x.round() as i32;
+                let y = pos.y.round() as i32;
+                if (x, y) != last {
+                    last = (x, y);
+                    last_moved = std::time::Instant::now();
+                    let _ = app.emit_to("companion", "global-cursor", CursorPayload { x, y });
+                }
+            }
+            thread::sleep(power.cursor_interval(last_moved.elapsed()));
+        }
+    });
 }
 
 fn build_tray(app: &tauri::AppHandle, settings_path: Option<PathBuf>) -> tauri::Result<TrayState> {
@@ -8685,6 +8708,7 @@ pub fn run() {
             // macOS Dock icon click (LaunchServices "reopen"): clicking the Dock icon both
             // ensures the pet is visible if it was hidden AND opens/focuses the main management
             // window ("主界面") so the user has an immediate one-click way back into settings.
+            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 let state = app.state::<TrayState>();
                 if !state.visible.load(Ordering::SeqCst) {
@@ -8977,6 +9001,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_skills_install_upgrade_and_never_overwrite_an_edit() {
         let root = std::env::temp_dir().join(format!("lingxi-skill-test-{}", std::process::id()));

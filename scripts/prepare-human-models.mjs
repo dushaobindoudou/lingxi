@@ -9,7 +9,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,7 +51,11 @@ function curlToFile(url, output) {
 function syncFromSite() {
   const site = config.site;
   if (!site?.baseUrl || !site?.manifest) return false;
-  const staging = mkdtempSync(join(tmpdir(), 'lingxi-human-models-'));
+  // Stage beside the destination (same volume): on Windows the OS temp dir is often on C:
+  // while the checkout is on D:, and renameSync across volumes fails with EXDEV.
+  const parent = dirname(target);
+  mkdirSync(parent, { recursive: true });
+  const staging = mkdtempSync(join(parent, '.lingxi-human-models-'));
   try {
     const manifestPath = join(staging, 'manifest.json');
     console.log(`Fetching human models manifest from ${site.manifest}…`);

@@ -14,11 +14,29 @@ use std::{
 use tauri::Manager;
 use tiny_http::{Header, Method, Request, Response, Server};
 
-const CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PACK: &str = "kitten-v2";
 const INDEX: &str = include_str!("kitten-pack.json");
 const INDEX_LEGACY: &str = include_str!("kitten-pack-legacy.json");
 const PLAYER: &str = include_str!("kitten-player.js");
+
+/// Where the local Chrome used for the opt-in WebGPU pack renderer lives.
+fn chrome_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let candidates = vec![PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")];
+    #[cfg(target_os = "windows")]
+    let candidates = {
+        let mut list = Vec::new();
+        for var in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+            if let Ok(base) = std::env::var(var) {
+                list.push(PathBuf::from(base).join("Google/Chrome/Application/chrome.exe"));
+            }
+        }
+        list
+    };
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let candidates = Vec::<PathBuf>::new();
+    candidates.into_iter().find(|path| path.is_file())
+}
 
 // Zero-copy slice adapter so tiny_http streams Arc<Vec<u8>> directly without cloning 18 MB per GET.
 struct ArcBytes(Arc<Vec<u8>>);
@@ -108,7 +126,7 @@ pub fn availability(app: &tauri::AppHandle) -> &'static str {
     };
     if !dir.join("catb/assets/cat.bin").is_file() {
         "missing-pack"
-    } else if !Path::new(CHROME).is_file() {
+    } else if chrome_path().is_none() {
         "missing-chrome"
     } else {
         "available"
@@ -263,7 +281,8 @@ impl Session {
             (tmp, false)
         };
         let query = query_for_model(model);
-        let child = Command::new(CHROME)
+        let chrome = chrome_path().ok_or_else(|| "未找到 Chrome（奶猫渲染需要本机安装 Google Chrome）".to_string())?;
+        let child = Command::new(chrome)
             .args([
                 "--headless=new",
                 "--disable-field-trial-config",
