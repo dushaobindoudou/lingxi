@@ -428,7 +428,7 @@ else
     fi
   else
     python3 - "${WB_SETTINGS}" "${HOOK_CMD}" "${GUARD_CMD}" <<'PY'
-import json, sys
+import json, os, sys
 
 path, cmd, guard_cmd = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else '')
 # 两条命令同属 lingxi，卸载时一起认领；用户自己装的 hook 一律不碰。
@@ -442,10 +442,15 @@ def owned(group):
                for m in MARKS)
 
 
-with open(path, encoding='utf-8') as f:
-    data = json.load(f)
+if os.path.exists(path):
+    with open(path, encoding='utf-8') as f:
+        raw = f.read().strip()
+        data = json.loads(raw) if raw else {}
     if not isinstance(data, dict):
         raise SystemExit(f'✗ {path} 的顶层不是一个对象')
+else:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {}
 # 五个事件，三种性质：
 #   UserPromptSubmit / Stop   会话生命周期——一轮开始与结束。
 #   Notification / PermissionRequest  "弹出问题"——agent 在等用户（权限提示、提问），

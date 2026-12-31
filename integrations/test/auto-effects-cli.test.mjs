@@ -25,7 +25,7 @@ test('the real CLI obeys opt-in and cooldown, and labels explicit manual request
       policy=disabled;await run();assert.deepEqual(posted,[]);
     }
     policy={enabled:true,remainingCooldownMs:0};await run();
-    assert.deepEqual(posted.pop(),{perform:'zoomies',performAutomatic:true,priority:'flavour',agent:'codex'});
+    assert.deepEqual(posted.pop(),{perform:'zoomies',performAutomatic:true,priority:'ambient',agent:'codex'});
     policy={enabled:false};await run('--manual');
     assert.deepEqual(posted.pop(),{perform:'zoomies',performAutomatic:false,priority:'report',agent:'codex'});
     policy=undefined;await run('--manual');

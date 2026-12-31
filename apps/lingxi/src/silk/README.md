@@ -1,6 +1,6 @@
 # 灵犀的织物与雨滴渲染
 
-移植基线为 [LcL-SilkAndShade 773b9191](https://github.com/csdjk/LcL-SilkAndShade/tree/773b9191a9df2763b46e134e3028ae04369e994e)，原作者 Li ChangLong (csdjk)。[MIT 许可](LICENSE.txt) 随构建复制到 human-models/SilkAndShade-LICENSE.txt。上游的[第三方说明](https://github.com/csdjk/LcL-SilkAndShade/blob/773b9191a9df2763b46e134e3028ae04369e994e/THIRD_PARTY_NOTICES.md)单独说明了角色、录音及美术素材的权利归属。此模块移植代码与公开织物图集，读取项目现有 GLB。
+移植基线为 [LcL-SilkAndShade 773b9191](https://github.com/csdjk/LcL-SilkAndShade/tree/773b9191a9df2763b46e134e3028ae04369e994e)，原作者 Li ChangLong (csdjk)。此模块移植代码与公开织物图集，读取项目现有 GLB。
 
 | 上游文件 | 灵犀实现 | 适配范围 |
 | --- | --- | --- |

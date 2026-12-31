@@ -87,6 +87,9 @@ async function handle(request) {
     case 'tools/call': {
       const tool = toolsByName.get(params?.name);
       if (!tool) return replyError(id, -32602, `Unknown tool: ${params?.name}`);
+      if (params?.arguments !== undefined && (params.arguments === null || typeof params.arguments !== 'object' || Array.isArray(params.arguments))) {
+        return replyError(id, -32602, 'Invalid params: arguments must be a JSON object');
+      }
       try {
         const result = await tool.run(params.arguments ?? {});
         return reply(id, {
@@ -163,6 +166,10 @@ lines.on('line', (line) => {
   // Batches (allowed by the 2024-11-05 spec this server declares) run the same dispatch per
   // element; the defined replies go back as one bare array, per the spec.
   if (Array.isArray(request)) {
+    if (request.length === 0) {
+      send(replyError(null, -32600, 'Invalid request: empty batch'));
+      return;
+    }
     Promise.all(request.map((entry) => Promise.resolve(dispatch(entry)).catch(() => undefined)))
       .then((replies) => {
         const defined = replies.filter((entry) => entry !== undefined);

@@ -73,11 +73,9 @@ assets/characters/**/v5-calib/
 # only. index.local.html + unpacked/ are derived local copies; never commit them.
 characters-lab/
 
-# --- third-party character data -----------------------------------------------------------
+# --- local character models ---------------------------------------------------------------
 # Character GLBs (keqing / furina / raiden / yaemiko / jinliu / huangquan), their avatars and
-# extracted SFX belong to their original rights holders. They are local development material:
-# not in git, not in the repository, and excluded from release builds by default
-# (vite.config.ts skips them unless LINGXI_INCLUDE_THIRD_PARTY=1). See ASSETS-LICENSE.md.
+# SFX are kept on this machine and restored with scripts/sync-local-assets.mjs.
 apps/lingxi/public/human-models/
 apps/lingxi/public/kitten-coats/
 

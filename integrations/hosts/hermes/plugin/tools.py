@@ -30,7 +30,7 @@ TOKEN_PATH = (
     / "bridge-token"
 )
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_REGISTERED = False
+_REGISTERED_STARTED_AT: Optional[str] = None
 
 
 class BridgeUnavailable(RuntimeError):
@@ -54,13 +54,20 @@ def _token() -> str:
         return ""
 
 
-def _health() -> bool:
+def _health_started_at() -> Optional[str]:
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{_port()}/health")
         with OPENER.open(req, timeout=1.2) as resp:
-            return 200 <= resp.status < 300
+            if not (200 <= resp.status < 300):
+                return None
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+            return str(data.get("startedAt") or "up")
     except Exception:
-        return False
+        return None
+
+
+def _health() -> bool:
+    return _health_started_at() is not None
 
 
 def _try_start_app() -> None:
@@ -99,7 +106,7 @@ def _try_start_app() -> None:
 
 def request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Any:
     """Call the local bridge; opens the app once if it is not running."""
-    global _REGISTERED
+    global _REGISTERED_STARTED_AT
     for attempt in range(2):
         url = f"http://127.0.0.1:{_port()}{path}"
         data = None
@@ -120,10 +127,11 @@ def request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> An
                     parsed = json.loads(raw) if raw.strip() else {"ok": True}
                 except json.JSONDecodeError:
                     parsed = {"ok": True, "raw": raw[:400]}
-                if method != "GET" and "say" in str(path) or method != "GET":
-                    _REGISTERED = True
                 return parsed
         except urllib.error.HTTPError as err:
+            if err.code == 401 and attempt == 0:
+                _REGISTERED_STARTED_AT = None
+                continue
             raw = err.read().decode("utf-8", "replace")
             try:
                 parsed = json.loads(raw)
@@ -134,6 +142,7 @@ def request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> An
                 parsed.setdefault("status", err.code)
             return parsed
         except Exception as err:  # connection refused / timeout
+            _REGISTERED_STARTED_AT = None
             if attempt == 0:
                 _try_start_app()
                 continue
@@ -144,11 +153,12 @@ def request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> An
 
 
 def ensure_identity() -> None:
-    global _REGISTERED
-    if _REGISTERED:
+    global _REGISTERED_STARTED_AT
+    started_at = _health_started_at()
+    if started_at and _REGISTERED_STARTED_AT == started_at:
         return
     try:
-        request(
+        res = request(
             "POST",
             "/agents",
             {
@@ -158,7 +168,8 @@ def ensure_identity() -> None:
                 "color": AGENT_COLOR,
             },
         )
-        _REGISTERED = True
+        if isinstance(res, dict) and res.get("ok", True):
+            _REGISTERED_STARTED_AT = started_at or _health_started_at()
     except Exception:
         pass
 
@@ -327,7 +338,7 @@ def call_tool(name: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any
             "taskId": args["taskId"],
             "summary": args["summary"],
         }
-        for key in ("kind", "mood", "progress", "session"):
+        for key in ("kind", "mood", "progress", "session", "action"):
             if args.get(key) is not None:
                 payload[key] = args[key]
         return request("POST", "/task-event", payload)
@@ -415,10 +426,10 @@ TOOL_SPECS = [
     },
     {
         "name": "lingxi_play",
-        "description": "放下或收走玩具：yarn/feather/laser/petting/none。用户明显累了时适合，一天最多一次，正在拖猫或已有玩具时不要抢。",
+        "description": "放下或收走玩具：yarn/feather/laser/pet/petting/none。用户明显累了时适合，一天最多一次，正在拖猫或已有玩具时不要抢。",
         "parameters": {
             "type": "object",
-            "properties": {"toy": {"type": "string", "enum": ["yarn", "feather", "laser", "petting", "none"]}, "priority": {"type": "string", "enum": PRIORITIES}},
+            "properties": {"toy": {"type": "string", "enum": ["yarn", "feather", "laser", "pet", "petting", "none"]}, "priority": {"type": "string", "enum": PRIORITIES}},
             "required": ["toy"],
         },
     },
@@ -551,6 +562,7 @@ TOOL_SPECS = [
                 "taskId": {"type": "string"},
                 "session": {"type": "string"},
                 "progress": {"type": "number"},
+                "action": {"type": "string"},
             },
             "required": ["state", "taskId", "summary"],
         },

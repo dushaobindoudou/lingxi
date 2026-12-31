@@ -29,7 +29,7 @@ const STATES = ['queued', 'running', 'blocked', 'needs_input', 'needs_approval',
 const KINDS = ['build', 'test', 'deploy', 'review', 'search', 'write', 'chat', 'other'];
 const MOODS = ['focused', 'proud', 'tender', 'sad', 'frustrated', 'anxious', 'weary', 'playful', 'curious'];
 const PRIORITIES = ['ambient', 'status', 'report', 'alert'];
-const TOYS = ['yarn', 'feather', 'laser', 'petting', 'none'];
+const TOYS = ['yarn', 'feather', 'laser', 'pet', 'petting', 'none'];
 const WELLNESS = ['calm_down', 'hydrate', 'stand_stretch', 'walk_around', 'eye_rest', 'wind_down'];
 
 const port = () => Number(process.env.LINGXI_PORT) || 47811;
@@ -228,7 +228,7 @@ export function buildTools() {
         const bad = missing(args, ['text']);
         if (bad) return bad;
         return withIdentity(() => {
-          const body = { say: args.text.slice(0, 140), agent: AGENT_ID, priority: priorityOf(args, 'status') };
+          const body = { say: args.text, agent: AGENT_ID, priority: priorityOf(args, 'status') };
           if (args.seconds) body.sayMs = Math.round(args.seconds * 1000);
           return call('POST', '/control', body);
         });

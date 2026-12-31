@@ -32,7 +32,7 @@ node scripts/sync-local-assets.mjs --check  # 只检查，不下载
 清单是 `scripts/local-assets.json`，包放在私有仓库的固定 Release 上；离线副本可用
 `--from <含 tar.gz 的目录>`，`--force` 可覆盖已有目录。缺少这些资产时仓库检查、构建与
 其余测试照常运行，依赖它们的测试会自动跳过；只有 `LINGXI_INCLUDE_THIRD_PARTY=1` 的
-构建需要 `human-models`。许可边界见 [ASSETS-LICENSE.md](ASSETS-LICENSE.md)。
+构建需要 `human-models`。
 
 开发服务器提供 `app-harness.html`、`debug.html` 与 `probe-*.html`，用于渲染、动作、投影和足底接触检查。这些页面不进入正式构建。
 
@@ -59,13 +59,3 @@ node scripts/sync-local-assets.mjs --check  # 只检查，不下载
 新增资产要记录来源和版本。外部模型、贴图和脚本按不可信输入处理。普通皮肤包不能运行任意 Python 或 JavaScript。
 
 社区行为见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。漏洞见 [SECURITY.md](SECURITY.md)，不要开公开 issue。
-
-## 许可与贡献者协议（CLA）
-
-本项目以 PolyForm Noncommercial 1.0.0 发布，商业授权由项目所有者另行签发。为了让项目所有者保留变更许可与签发商业授权的能力，提交 Pull Request 即表示你确认：
-
-- 你对贡献内容拥有全部权利，或已获得必要授权；
-- 你授予项目所有者对该贡献的永久性、全世界、可转授权的使用、修改、再许可与商业授权权利；
-- 贡献不附带额外的许可限制或第三方素材，除非在 PR 说明中明确标注并获得维护者接受。
-
-首次贡献的较大改动，维护者可能请你在提交中附签名声明（`git commit -s`，DCO 风格的 `Signed-off-by:`）。

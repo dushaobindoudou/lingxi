@@ -7,6 +7,9 @@
 // an ActivitySummary out, pushed to Rust periodically so a local AI driver can poll it -
 // see packages/perception-contract and docs/16-desktop-shell-prototype.md.
 import './styles.css';
+import { initModelAssets, onModelsSynced, resolveModelAssetUrl } from './model-assets.ts';
+import { resetSharedWardrobeAtlases } from './silk/wardrobe.ts';
+import { resetSharedMeshKnitTexture } from './human-toon-shader.ts';
 import { createTauriDesktopHost } from './desktop-host.ts';
 import {
   DEFAULT_KITTEN_COAT,
@@ -174,7 +177,10 @@ async function main() {
 
   // Query Rust's authoritative settings BEFORE creating the renderer so the companion boots
   // directly into the user's saved character (3D cat or Silk & Shade humanoid companion).
-  const initialStatus = await invoke<HostStatus>('get_status').catch(() => null);
+  const [initialStatus] = await Promise.all([
+    invoke<HostStatus>('get_status').catch(() => null),
+    initModelAssets(),
+  ]);
   const hasModelE = initialStatus?.kittenModelE !== false;
   const preview = await import('./kitten-renderer.ts');
   let currentForm: 'cat' | 'human' = import.meta.env.LINGXI_PRIVATE_MODELS && initialStatus?.form === 'human' ? 'human' : 'cat';
@@ -411,7 +417,8 @@ async function main() {
     if (!id) return;
     try {
       const portrait = new Image();
-      portrait.src = findHumanModel(id).avatar;
+      portrait.crossOrigin = 'anonymous';
+      portrait.src = resolveModelAssetUrl(findHumanModel(id).avatar);
       await portrait.decode();
       if (trayModel !== id) return;
       const canvas = document.createElement('canvas');
@@ -442,6 +449,26 @@ async function main() {
     }));
   }
   syncBubbleTheme();
+  onModelsSynced(({ addedPaths }) => {
+    if (!addedPaths.length) return;
+    if (addedPaths.some((p) => p.startsWith('human-models/avatars/'))) {
+      trayModel = '';
+      void syncTrayPortrait();
+    }
+    if (addedPaths.some((p) => p === 'human-models/mesh-knit.png')) {
+      resetSharedMeshKnitTexture();
+    }
+    if (
+      addedPaths.some((p) =>
+        ['human-models/fiber.png', 'human-models/floral.png', 'human-models/jacquard.png', 'human-models/mesh-knit.png'].includes(p),
+      )
+    ) {
+      resetSharedWardrobeAtlases();
+    }
+    if (currentForm === 'human' && addedPaths.includes(`human-models/${currentHumanModel}.glb`)) {
+      renderer.setHumanModel?.(currentHumanModel);
+    }
+  });
   window.addEventListener('storage', event => {
     if (event.key === sceneKey || event.key === null) syncBubbleTheme();
   });
@@ -995,7 +1022,8 @@ async function main() {
     renderer.setHumanLooks?.(currentHumanLooks);
     syncBubbleTheme();
     if (currentForm === 'human') {
-      lockForAppearanceSwitch(1200, false);
+      // Revisiting a cached companion swaps almost instantly; a long movement lock reads as lag.
+      lockForAppearanceSwitch(600, false);
       renderer.playAction?.('wave');
       syncMargins();
       publishCapabilities();

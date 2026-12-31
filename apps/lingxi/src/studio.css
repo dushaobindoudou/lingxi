@@ -47,10 +47,10 @@ html[data-appearance="dark"] {
 
   /* Scene-Adapted Ink (Atelier: crisp deep graphite on crystal glass) */
   --ink: #0f1218;
-  --muted: rgba(15, 18, 24, 0.72);
-  --faint: rgba(15, 18, 24, 0.50);
+  --muted: rgba(15, 18, 24, 0.78);
+  --faint: rgba(15, 18, 24, 0.62);
   --ink-glass: #0d1015;
-  --ink-glass-muted: rgba(13, 16, 21, 0.78);
+  --ink-glass-muted: rgba(13, 16, 21, 0.84);
   --ink-glass-shadow: 0 .5px 1px rgba(255,255,255,.48);
 
   /* Light scene surfaces */
@@ -102,7 +102,9 @@ html[data-appearance="dark"] {
   isolation: isolate;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  /* clip (not hidden): the app shell must never be programmatically scrolled by focus/scrollIntoView
+     when a decorative layer (e.g. the 2D cat canvas) extends past the right edge. */
+  overflow: clip;
   overscroll-behavior: none;
   background: var(--scene-bg) var(--scene) center var(--scene-pos-y, 68%) / cover no-repeat;
   color: var(--ink);
@@ -1154,13 +1156,21 @@ html[data-appearance="dark"] {
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: var(--radius-pill);
-  border: 0;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: var(--lg-popover-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.88);
   font-size: 11.5px;
   font-weight: 550;
   color: var(--ink);
   z-index: 12;
   pointer-events: none;
   animation: popover-center-in 160ms ease-out;
+}
+.studio[data-appearance="dark"] #notice {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 /* ── 9. Right-Side Slide-Out Crystal Liquid Glass Sheet (`main.glass`) ───── */
@@ -2556,45 +2566,48 @@ html[data-appearance="dark"] {
 
 /* Right-side drawer & frosted popovers: rich frosted-glass texture with crisp legibility over 3D companion. */
 .studio[data-scene] {
-  --plate: rgba(255, 253, 249, 0.34);
-  --pane: linear-gradient(160deg, rgba(255, 254, 251, 0.88) 0%, rgba(246, 249, 255, 0.82) 100%);
+  --plate: rgba(255, 253, 249, 0.64);
+  --pane: linear-gradient(160deg, rgba(255, 254, 251, 0.92) 0%, rgba(246, 249, 255, 0.88) 100%);
   --lg-sheet-bg: var(--pane);
-  --lg-sheet-bar: rgba(255, 255, 255, 0.46);
-  --lg-card-bg: rgba(255, 255, 255, 0.66);
-  --lg-control-bg: rgba(255, 255, 255, 0.72);
-  --lg-control-hover: rgba(255, 255, 255, 0.94);
+  --lg-sheet-bar: rgba(255, 255, 255, 0.56);
+  --lg-card-bg: rgba(255, 255, 255, 0.72);
+  --lg-control-bg: rgba(255, 255, 255, 0.78);
+  --lg-control-hover: rgba(255, 255, 255, 0.96);
   --lg-sheet-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
     inset 1px 0 0 rgba(255, 255, 255, 0.36),
     inset -1px 0 0 rgba(255, 255, 255, 0.22),
     inset 0 -1px 0 rgba(255, 255, 255, 0.40),
-    0 0 0 0.5px rgba(16, 20, 28, 0.09),
-    0 2px 6px rgba(23, 33, 52, 0.08),
-    0 16px 40px rgba(23, 33, 52, 0.16);
-  --lg-popover-card-bg: rgba(255, 255, 255, 0.70);
-  --lg-popover-card-hover: rgba(255, 255, 255, 0.94);
-  --lg-popover-bg: linear-gradient(160deg, rgba(255, 254, 252, 0.90) 0%, rgba(246, 250, 255, 0.85) 100%);
+    0 0 0 0.75px rgba(16, 20, 28, 0.14),
+    0 2px 6px rgba(23, 33, 52, 0.10),
+    0 16px 40px rgba(23, 33, 52, 0.18);
+  --lg-popover-card-bg: rgba(255, 255, 255, 0.76);
+  --lg-popover-card-hover: rgba(255, 255, 255, 0.96);
+  --lg-popover-bg: linear-gradient(160deg, rgba(255, 254, 252, 0.94) 0%, rgba(246, 250, 255, 0.90) 100%);
 }
 .studio[data-scene="mist"] {
-  --pane: linear-gradient(160deg, rgba(244, 251, 255, 0.89) 0%, rgba(236, 247, 253, 0.83) 100%);
-  --plate: rgba(242, 251, 255, 0.36);
-  --muted: #283d44;
-  --ink-glass-muted: #142e35;
-  --lg-popover-bg: linear-gradient(160deg, rgba(245, 252, 255, 0.91) 0%, rgba(237, 248, 254, 0.86) 100%);
+  --pane: linear-gradient(160deg, rgba(244, 251, 255, 0.92) 0%, rgba(236, 247, 253, 0.88) 100%);
+  --plate: rgba(242, 251, 255, 0.64);
+  --muted: #1e353c;
+  --faint: rgba(15, 35, 42, 0.62);
+  --ink-glass-muted: #0e2830;
+  --lg-popover-bg: linear-gradient(160deg, rgba(245, 252, 255, 0.94) 0%, rgba(237, 248, 254, 0.90) 100%);
 }
 .studio[data-scene="dusk"] {
-  --pane: linear-gradient(160deg, rgba(255, 248, 252, 0.89) 0%, rgba(249, 242, 252, 0.83) 100%);
-  --plate: rgba(255, 249, 252, 0.36);
-  --muted: #382940;
-  --ink-glass-muted: #25192d;
-  --lg-popover-bg: linear-gradient(160deg, rgba(255, 249, 253, 0.91) 0%, rgba(250, 243, 253, 0.86) 100%);
+  --pane: linear-gradient(160deg, rgba(255, 248, 252, 0.92) 0%, rgba(249, 242, 252, 0.88) 100%);
+  --plate: rgba(255, 249, 252, 0.64);
+  --muted: #2d1e36;
+  --faint: rgba(30, 22, 38, 0.62);
+  --ink-glass-muted: #1e1326;
+  --lg-popover-bg: linear-gradient(160deg, rgba(255, 249, 253, 0.94) 0%, rgba(250, 243, 253, 0.90) 100%);
 }
 .studio[data-scene="guofeng"] {
-  --pane: linear-gradient(160deg, rgba(252, 249, 241, 0.90) 0%, rgba(245, 241, 232, 0.85) 100%);
-  --plate: rgba(249, 246, 238, 0.42);
-  --muted: rgba(28, 27, 23, 0.68);
-  --ink-glass-muted: rgba(24, 23, 19, 0.78);
-  --lg-popover-bg: linear-gradient(160deg, rgba(253, 250, 242, 0.92) 0%, rgba(246, 242, 233, 0.87) 100%);
+  --pane: linear-gradient(160deg, rgba(252, 249, 241, 0.93) 0%, rgba(245, 241, 232, 0.89) 100%);
+  --plate: rgba(249, 246, 238, 0.68);
+  --muted: rgba(28, 27, 23, 0.78);
+  --faint: rgba(28, 27, 23, 0.62);
+  --ink-glass-muted: rgba(24, 23, 19, 0.84);
+  --lg-popover-bg: linear-gradient(160deg, rgba(253, 250, 242, 0.94) 0%, rgba(246, 242, 233, 0.90) 100%);
 }
 .studio[data-appearance="dark"] {
   --plate: rgba(14, 22, 40, 0.42);
@@ -2659,6 +2672,10 @@ html[data-appearance="dark"] {
 .studio :is(.scene-bar .pill-btn, #showcase .step, .dock, #scene-tools).lg-refractive {
   background:var(--plate);
   text-shadow:var(--ink-glass-shadow);
+  box-shadow: 0 1px 3px rgba(16, 22, 34, 0.14), 0 4px 12px rgba(16, 22, 34, 0.08), 0 0 0 0.75px rgba(16, 22, 34, 0.14);
+}
+.studio[data-appearance="dark"] :is(.scene-bar .pill-btn, #showcase .step, .dock, #scene-tools).lg-refractive {
+  box-shadow: 0 1px 3px #0106123b, 0 5px 12px #0002, 0 0 0 0.5px #ffffff21;
 }
 .studio .dock .nav-item { text-shadow:var(--ink-glass-shadow); }
 .studio .home-action-pill, .studio .hp-stage .grip-hint:not([hidden]),

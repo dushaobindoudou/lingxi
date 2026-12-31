@@ -32,7 +32,7 @@ LINGXI_TASK_ID=weekly-report lingxi task completed write proud "周报已整理�
 
 | 时刻 | 猫知道的 |
 |---|---|
-| 用户提交一条消息（`UserPromptSubmit`） | 这个会话开始了一轮（气泡上用用户这句话当会话名） |
+| 用户提交一条消息（`UserPromptSubmit`） | 这个会话开始了一轮（不采集用户原话，仅用工作区名作轻量标签） |
 | 你调提问工具（`PreToolUse`，如 `interaction.ask`、`interaction_ask`） | 在等用户回答，能读到问题就附上问题 |
 | 用户回答完（`PostToolUse`） | 这一轮继续跑 |
 | 这一轮结束（`Stop`） | 从 `last_assistant_message` 报完成：末尾是问句就算在等你回答；取不到回复时只换表情，不播固定话术 |

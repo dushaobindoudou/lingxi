@@ -1,4 +1,4 @@
-// Three.js adaptation of LcL-SilkAndShade BarefootMesh.cs (see LICENSE.txt).
+// Three.js adaptation of LcL-SilkAndShade BarefootMesh.cs.
 // Build in the posed character frame and map each vertex back through its
 // own inverse skin transform. The original exported bind poses vary by mesh.
 import * as T from 'three';

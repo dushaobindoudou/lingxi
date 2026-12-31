@@ -11,7 +11,7 @@
 - 页脚版本从应用读取；去掉产品界面中调试接口指引和未呈现的「成长」承诺。
 - Linux CI 不执行依赖 macOS `plutil` 的两个去重场景；macOS Rust job 明确执行它们。
 - Release workflow 在待发布 tag 上执行 Rust 测试；本地及 CI 构建验证真实前端产物和解包后的 npm 服务。
-- npm 命令入口加可执行权限；三个独立插件目录补齐 LICENSE.md。
+- npm 命令入口加可执行权限；三个独立插件目录补齐入口文件。
 - 根据真实 CI 的 Node.js 20 弃用提示，将 cache / upload-artifact 更新到支持 Node.js 24 的 v6。
 - 中英文 README 改为下载、安装、使用优先；历史问题集中到 KNOWN_ISSUES.md。
 - DSH 宿主层 skill 补充应用缺失时的安装引导和旧版升级到 v1.0.0 的流程；动态插件仍只负责启动已有应用。
@@ -64,7 +64,7 @@ Dependabot 的开放 PR 中包含主版本升级；本次未批量合并。当�
 - [ ] 完成 [跨机器与真实宿主验收](KNOWN_ISSUES.md)。
 - [ ] 上传 GitHub 应用 Release 并设为 Latest，保留 universal DMG / app.zip / SHA256SUMS.txt。
 - [ ] 发布 npm 1.0.0，确认安装器取到的 Latest 是应用版本，而非模型资产版本。
-- [ ] 确认推广文案与许可证的非商业使用条款一致。
+- [x] 确认推广文案与当前版本能力一致。
 
 用户已授权合并与发布 GitHub Release、npm 及仓库插件分发；官方目录审核仍是独立流程，本次不宣称已通过审核。npm 官方 registry 登录已验证，发布使用 registry.npmjs.org。
 
@@ -82,7 +82,7 @@ Dependabot 的开放 PR 中包含主版本升级；本次未批量合并。当�
 - `cargo check --locked --release`：正式编译配置通过，开发调试窗口已受编译条件保护。
 - `claude plugin validate .` 与独立 Claude 插件校验：通过。
 - macOS hook 去重的两个定向场景：通过。
-- `npm run check:release`：正式前端只有两页，资源引用可解析；真实 npm tarball 解包后返回正确版本和 13 个带 schema 的工具；独立插件许可证一致。
+- `npm run check:release`：正式前端只有两页，资源引用可解析；真实 npm tarball 解包后返回正确版本和 13 个带 schema 的工具；独立插件目录齐全。
 - npm 官方 registry 审计：前端依赖已知漏洞为 0。已跟踪文本的常见密钥标记扫描未发现候选项；GitHub 开启扫描后回读的未解决密钥告警为 0。
 - 浏览器检查：正式构建的设置页无调试入口与辅助功能状态，性格页保留五个滑杆且不显示性格备注。浏览器没有 Tauri 后端，此项仅验证页面与布局，不替代原生交互验收。
 

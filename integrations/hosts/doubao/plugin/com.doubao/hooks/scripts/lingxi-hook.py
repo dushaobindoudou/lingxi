@@ -184,13 +184,14 @@ def clean_session(value):
     return cleaned or None
 
 
-def prompt_label(prompt):
-    if not isinstance(prompt, str):
-        return None
-    for raw in prompt.splitlines():
-        line = re.sub(r"^@\S+\s*", "", raw.strip())
-        if line:
-            return line[:LABEL_MAX]
+def workspace_label(payload):
+    # Never forward raw user prompt text (privacy boundary); derive a short label from workspace dir only.
+    for key in ("cwd", "workspace", "project"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            name = os.path.basename(val.rstrip("/\\"))
+            if name:
+                return name[:LABEL_MAX]
     return None
 
 
@@ -272,7 +273,7 @@ def handle(payload):
     if not session:
         return
     if event == "UserPromptSubmit":
-        report(session, "running", "新一轮对话开始", label=prompt_label(payload.get("prompt")))
+        report(session, "running", "新一轮对话开始", label=workspace_label(payload))
     elif event == "PreToolUse":
         if is_ask_tool(payload):
             report(session, "needs_input", "豆包在等你回答", result=question_from(payload))

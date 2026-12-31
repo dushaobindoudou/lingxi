@@ -70,6 +70,16 @@ export const tools = [
         toys: caps.toys ?? [],
         cameras: (caps.cameras ?? []).map((c) => c.id),
         skins: (caps.skins ?? []).map((s) => ({ id: s.id, name: s.name, source: s.source })),
+        ...(caps.autoEffects !== undefined ? { autoEffects: caps.autoEffects } : {}),
+        ...(caps.humanLines !== undefined ? { humanLines: caps.humanLines } : {}),
+        ...(caps.style !== undefined ? { style: caps.style } : {}),
+        ...(caps.form !== undefined ? { form: caps.form } : {}),
+        ...(caps.model !== undefined ? { model: caps.model } : {}),
+        ...(caps.coat !== undefined ? { coat: caps.coat } : {}),
+        ...(caps.expectedForm !== undefined ? { expectedForm: caps.expectedForm } : {}),
+        ...(caps.expectedHumanModel !== undefined ? { expectedHumanModel: caps.expectedHumanModel } : {}),
+        ...(caps.stale !== undefined ? { stale: caps.stale } : {}),
+        ...(caps.accessories !== undefined ? { accessories: caps.accessories } : {}),
       });
     },
   },
@@ -175,13 +185,15 @@ export const tools = [
         expression: { type: 'string', description: 'Expression name, e.g. 开心 / 认真 / 不爽.' },
         action: { type: 'string', description: 'Action clip id, e.g. paw-wave / stretch-front.' },
         seconds: { type: 'number', description: 'How long to hold the expression.' },
+        holdMs: { type: 'number', description: 'Optional hold duration in milliseconds (alternative to seconds).' },
         priority: PRIORITY,
       },
     },
-    async run({ expression, action, seconds, priority }) {
+    async run({ expression, action, seconds, holdMs, priority }) {
       if (!expression && !action) throw new Error('Give an expression, an action, or both.');
+      const resolvedHoldMs = Number.isFinite(holdMs) ? Math.round(holdMs) : Math.round((seconds ?? 4) * 1000);
       const result = await bridge.control({
-        ...(expression ? { expression, holdMs: Math.round((seconds ?? 4) * 1000) } : {}),
+        ...(expression ? { expression, holdMs: resolvedHoldMs } : {}),
         ...(action ? { action } : {}),
         priority: priority ?? 'status',
       });
@@ -214,7 +226,7 @@ export const tools = [
       }
       const result = await bridge.control({ perform: id,
         ...(policy ? { performAutomatic: automatic } : {}),
-        priority: priority ?? (automatic ? 'flavour' : 'report') });
+        priority: priority ?? (automatic ? 'ambient' : 'report') });
       return ok(attributed(result.queued ? `Queued ${id}.` : `Requested ${id}.`), result);
     },
   },
@@ -227,7 +239,7 @@ export const tools = [
     inputSchema: {
       type: 'object',
       properties: {
-        toy: { type: 'string', enum: ['yarn', 'feather', 'laser', 'petting', 'none'] },
+        toy: { type: 'string', enum: ['yarn', 'feather', 'laser', 'pet', 'petting', 'none'] },
         priority: PRIORITY,
       },
       required: ['toy'],
@@ -304,6 +316,9 @@ export const tools = [
     },
     async run({ text, inMinutes, dueAt, mood, repeatEveryMinutes }) {
       if (inMinutes == null && dueAt == null) throw new Error('Give inMinutes or dueAt.');
+      if (inMinutes != null && !Number.isFinite(inMinutes)) throw new Error('inMinutes must be a finite number.');
+      if (dueAt != null && !Number.isFinite(dueAt)) throw new Error('dueAt must be a finite unix timestamp in ms.');
+      if (repeatEveryMinutes != null && !Number.isFinite(repeatEveryMinutes)) throw new Error('repeatEveryMinutes must be a finite number.');
       const when = dueAt != null ? { dueAt } : { inMinutes };
       const extra = {
         ...(mood ? { mood } : {}),
@@ -431,18 +446,20 @@ export const tools = [
           type: 'object',
           description: 'Wardrobe & appearance detail overrides merged onto the active humanoid character (e.g. hosiery, hosieryPreset, knitPattern, cuffDesign, hosieryDenier, hosieryGloss, shoes, outfit, hair, raindrops, wind, or custom keys).',
         },
+        humanName: { type: 'string', description: 'Custom display name for the active humanoid character.' },
         kittenModel: { type: 'string', description: '3D cat body id (lingxi, a, b, c, e).' },
         kittenCoat: { type: 'string', description: '3D cat coat id (lingxi, original, or 0..35).' },
         accessory: { type: 'string', description: 'Accessory id (bell-collar, ribbon, scarf, sprout, flower, none).' },
       },
     },
-    async run({ camera, skin, form, humanModel, humanLooks, kittenModel, kittenCoat, accessory }) {
+    async run({ camera, skin, form, humanModel, humanLooks, humanName, kittenModel, kittenCoat, accessory }) {
       const patch = {
         ...(camera ? { camera } : {}),
         ...(skin ? { skin } : {}),
         ...(form ? { form } : {}),
         ...(humanModel ? { humanModel } : {}),
         ...(humanLooks ? { humanLooks } : {}),
+        ...(humanName ? { humanName } : {}),
         ...(kittenModel ? { kittenModel } : {}),
         ...(kittenCoat ? { kittenCoat } : {}),
         ...(accessory ? { accessory } : {}),
@@ -592,6 +609,7 @@ export const tools = [
         taskId: { type: 'string', minLength: 1, description: 'Stable internal id; reuse it from running through terminal state. Never show it to the user.' },
         session: { type: 'string', maxLength: 128, description: 'Actual host session/thread id, when known. Matches lifecycle hooks to this report; omit when unknown and never borrow another session id.' },
         summary: { type: 'string', maxLength: 140, description: 'Concrete task and result or exact question, in the user\'s language. Up to 140 characters; do not pre-truncate to a slogan.' },
+        progress: { type: 'number', minimum: 0, maximum: 1, description: 'Optional 0..1 completion ratio for long-running tasks.' },
         action: {
           type: 'string',
           maxLength: 64,
@@ -605,7 +623,7 @@ export const tools = [
       },
       required: ['state', 'taskId', 'summary'],
     },
-    async run({ state, kind, mood, taskId, session, summary, action, agent }) {
+    async run({ state, kind, mood, taskId, session, summary, progress, action, agent }) {
       const who = agent ?? bridge.agentId();
       const result = await bridge.taskEvent({
         state,
@@ -614,6 +632,7 @@ export const tools = [
         taskId,
         session,
         summary,
+        ...(Number.isFinite(progress) ? { progress } : {}),
         ...(action ? { action } : {}),
         agent,
         provider: who ?? 'mcp',

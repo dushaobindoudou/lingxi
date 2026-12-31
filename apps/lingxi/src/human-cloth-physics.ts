@@ -134,6 +134,7 @@ const _mRootInv = new THREE.Matrix4();
 const _qRoot = new THREE.Quaternion();
 const _qRootInv = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
+const _qLocalDelta = new THREE.Quaternion();
 const _qDelta = new THREE.Quaternion();
 const _qLift = new THREE.Quaternion();
 const _qId = new THREE.Quaternion();
@@ -773,6 +774,20 @@ export class HumanClothPhysics {
     }
   }
 
+  /** Clear simulation velocities and re-seed positions on next step (used when reusing a cached bundle). */
+  reset(): void {
+    this.resetSecondaryBones();
+    this.skirtInitialized = false;
+    this.ribbonInitialized = false;
+    for (const strip of this.ribbons) {
+      for (const v of strip.vel) v.set(0, 0, 0);
+    }
+    for (const ch of this.chains) {
+      ch.initialized = false;
+      ch.vel.set(0, 0, 0);
+    }
+  }
+
   step(input: ClothStepInput): void {
     const dt = clamp(input.dt, 0, 0.05);
     const wind = sampleClothWind(input.time, input.windStrength, input.windYaw);
@@ -995,8 +1010,8 @@ export class HumanClothPhysics {
           const ang = 2 * Math.acos(clamp(Math.abs(_qDelta.w), 0, 1));
           if (ang > 0.95) _qDelta.slerp(_qId, 1 - 0.95 / ang);
           sn.bone.parent.getWorldQuaternion(_qParent).premultiply(_qRootInv);
-          const localDelta = _qParent.clone().invert().multiply(_qDelta).multiply(_qParent);
-          sn.bone.quaternion.copy(sn.restLocalQuat).premultiply(localDelta).normalize();
+          _qLocalDelta.copy(_qParent).invert().multiply(_qDelta).multiply(_qParent);
+          sn.bone.quaternion.copy(sn.restLocalQuat).premultiply(_qLocalDelta).normalize();
         }
       }
     }
@@ -1096,7 +1111,8 @@ export class HumanClothPhysics {
       for (let i = 0; i < m - 1; i++) {
         const bone = strip.bones[i];
         const child = strip.bones[i + 1];
-        bone.updateMatrixWorld(true);
+        bone.updateMatrixWorld(false);
+        child.updateMatrixWorld(false);
         const bp = bone.getWorldPosition(_vA).applyMatrix4(_mRootInv);
         const cp = child.getWorldPosition(_vB).applyMatrix4(_mRootInv);
         _vC.subVectors(cp, bp);
@@ -1107,9 +1123,9 @@ export class HumanClothPhysics {
           _qDelta.setFromUnitVectors(_vC, _vD);
           if (bone.parent) {
             bone.parent.getWorldQuaternion(_qParent).premultiply(_qRootInv);
-            const localDelta = _qParent.clone().invert().multiply(_qDelta).multiply(_qParent);
-            bone.quaternion.premultiply(localDelta).normalize();
-            bone.updateMatrixWorld(true);
+            _qLocalDelta.copy(_qParent).invert().multiply(_qDelta).multiply(_qParent);
+            bone.quaternion.premultiply(_qLocalDelta).normalize();
+            bone.updateMatrixWorld(false);
           }
         }
       }
@@ -1181,7 +1197,9 @@ export class HumanClothPhysics {
     const legMotion = Math.max(input.walk, input.danceActive ? 1 : 0);
 
     for (const ch of this.chains) {
-      ch.bone.updateMatrixWorld(true);
+      // Chains are ordered shallow->deep, and root.updateMatrixWorld(true) ran at step start,
+      // so refreshing only the current bone's world matrix avoids O(depth^2) recursive traversals.
+      ch.bone.updateMatrixWorld(false);
       ch.bone.getWorldPosition(_vBoneRoot).applyMatrix4(_mRootInv);
       _vOrigTip.copy(ch.restDirLocal).multiplyScalar(ch.tipLen);
       ch.bone.localToWorld(_vOrigTip).applyMatrix4(_mRootInv);
@@ -1328,9 +1346,9 @@ export class HumanClothPhysics {
       if (ang > chainConeCap) _qDelta.slerp(_qId, 1 - chainConeCap / ang);
       if (ch.bone.parent) {
         ch.bone.parent.getWorldQuaternion(_qParent).premultiply(_qRootInv);
-        const localDelta = _qParent.clone().invert().multiply(_qDelta).multiply(_qParent);
-        ch.bone.quaternion.premultiply(localDelta).normalize();
-        ch.bone.updateMatrixWorld(true);
+        _qLocalDelta.copy(_qParent).invert().multiply(_qDelta).multiply(_qParent);
+        ch.bone.quaternion.premultiply(_qLocalDelta).normalize();
+        ch.bone.updateMatrixWorld(false);
       }
       // Keep position state coupled to the cone-clamped bone orientation so spring never winds up
       _vC.copy(_vB).applyQuaternion(_qDelta);

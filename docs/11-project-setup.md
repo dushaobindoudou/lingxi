@@ -45,7 +45,6 @@ node scripts/sync-local-assets.mjs --check   # 只检查，不下载
 本地已有匹配的奶猫包会优先复用；应用启动时若用户配置目录中的旧包损坏或不兼容，会自动回退到内置包。
 官网目录由 `apps/site` 的 `npm run deploy`（`scripts/prepare-site-model-assets.mjs`）自动镜像 55 个模型文件与
 `manifest.json` 到 Cloudflare 静态资源 `models/kitten-v2/`，镜像目录本身同样不入 git。
-第三方素材不得进入公开产物，边界见 [ASSETS-LICENSE.md](../ASSETS-LICENSE.md)。
 
 ## 用户目标与证据边界
 

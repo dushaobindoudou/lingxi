@@ -27,10 +27,8 @@ export function loadPrebakedParticleCloud(
   const key = JSON.stringify([id, url, targetCount]);
   const cached = prebakedCloudCache.get(key);
   if (cached) return cached;
-  const pending = fetchCloud(url, targetCount).then(cloud => {
-    if (!cloud) prebakedCloudCache.delete(key);
-    return cloud;
-  });
+  // Cache misses (missing optional .pcloud) too, so every later switch doesn't refetch a 404.
+  const pending = fetchCloud(url, targetCount);
   prebakedCloudCache.set(key, pending);
   return pending;
 }
@@ -91,6 +89,14 @@ const _vAB = new THREE.Vector3();
 const _vAC = new THREE.Vector3();
 const _vCross = new THREE.Vector3();
 const _cTmp = new THREE.Color();
+const _m4a = new THREE.Matrix4();
+const _m4b = new THREE.Matrix4();
+const _m4c = new THREE.Matrix4();
+const _p0 = new Float32Array(3);
+const _p1 = new Float32Array(3);
+const _p2 = new Float32Array(3);
+
+type VertexSampler = (vi: number, out: Float32Array) => void;
 
 interface MeshSampleBucket {
   mesh: THREE.Mesh;
@@ -100,6 +106,98 @@ interface MeshSampleBucket {
   totalArea: number;
   tint: THREE.Color;
   worldMatrix: THREE.Matrix4;
+  /** 12-float row-major 3x4 world affine (fast static path). */
+  affine: Float32Array | null;
+  /** Present when vertices can be read straight from typed arrays (fast skinned path). */
+  sampler: VertexSampler | null;
+}
+
+/** Row-major 3x4 affine of a Matrix4, matching the scalar fast paths below. */
+function affineOf(m: THREE.Matrix4, out: Float32Array): Float32Array {
+  const e = m.elements;
+  out[0] = e[0]; out[1] = e[4]; out[2] = e[8]; out[3] = e[12];
+  out[4] = e[1]; out[5] = e[5]; out[6] = e[9]; out[7] = e[13];
+  out[8] = e[2]; out[9] = e[6]; out[10] = e[10]; out[11] = e[14];
+  return out;
+}
+
+/**
+ * Per-bone affine = world * bindInverse * (bone.matrixWorld * boneInverse) * bind.
+ * Equivalent to three's applyBoneTransform + matrixWorld, but with one 3x4
+ * multiply-add per weighted bone instead of allocating a Matrix4 pair per bone.
+ */
+function buildSkinnedAffine(skinned: THREE.SkinnedMesh): Float32Array | null {
+  const skeleton = skinned.skeleton;
+  const bones = skeleton?.bones;
+  const inverses = skeleton?.boneInverses;
+  if (!bones || !inverses || bones.length === 0 || bones.length !== inverses.length) return null;
+  const count = bones.length;
+  const out = new Float32Array(count * 12);
+  _m4a.multiplyMatrices(skinned.matrixWorld, skinned.bindMatrixInverse);
+  for (let i = 0; i < count; i++) {
+    const bone = bones[i];
+    if (!bone) continue;
+    _m4b.multiplyMatrices(bone.matrixWorld, inverses[i]);
+    _m4c.multiplyMatrices(_m4a, _m4b).multiply(skinned.bindMatrix);
+    affineOf(_m4c, out.subarray(i * 12, i * 12 + 12));
+  }
+  return out;
+}
+
+function makeSkinnedSampler(
+  pos: THREE.BufferAttribute,
+  skinIndex: THREE.BufferAttribute,
+  skinWeight: THREE.BufferAttribute,
+  affine: Float32Array,
+): VertexSampler | null {
+  if ((pos as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) return null;
+  if ((skinIndex as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) return null;
+  if ((skinWeight as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) return null;
+  if (pos.normalized || skinIndex.normalized || skinWeight.normalized) return null;
+  if (pos.itemSize !== 3 || skinIndex.itemSize !== 4 || skinWeight.itemSize !== 4) return null;
+  const pa = pos.array as Float32Array;
+  const ia = skinIndex.array as Uint8Array | Uint16Array | Uint32Array | Float32Array;
+  const wa = skinWeight.array as Float32Array;
+  if (!(pa instanceof Float32Array) || !(wa instanceof Float32Array)) return null;
+  if (!(ia instanceof Uint8Array || ia instanceof Uint16Array || ia instanceof Uint32Array)) return null;
+  if (wa.length < pos.count * 4 || ia.length < pos.count * 4) return null;
+  const last = affine.length / 12 - 1;
+  return (vi: number, out: Float32Array) => {
+    const p3 = vi * 3;
+    const x = pa[p3], y = pa[p3 + 1], z = pa[p3 + 2];
+    const i4 = vi * 4;
+    let ox = 0, oy = 0, oz = 0;
+    for (let k = 0; k < 4; k++) {
+      const w = wa[i4 + k];
+      if (w === 0) continue;
+      let b = ia[i4 + k];
+      if (b > last) b = 0;
+      const o = b * 12;
+      ox += w * (affine[o] * x + affine[o + 1] * y + affine[o + 2] * z + affine[o + 3]);
+      oy += w * (affine[o + 4] * x + affine[o + 5] * y + affine[o + 6] * z + affine[o + 7]);
+      oz += w * (affine[o + 8] * x + affine[o + 9] * y + affine[o + 10] * z + affine[o + 11]);
+    }
+    out[0] = ox;
+    out[1] = oy;
+    out[2] = oz;
+  };
+}
+
+function makeStaticSampler(pos: THREE.BufferAttribute, affine: Float32Array): VertexSampler | null {
+  if ((pos as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) return null;
+  if (pos.normalized || pos.itemSize !== 3) return null;
+  const pa = pos.array as Float32Array;
+  if (!(pa instanceof Float32Array)) return null;
+  const a0 = affine[0], a1 = affine[1], a2 = affine[2], a3 = affine[3];
+  const a4 = affine[4], a5 = affine[5], a6 = affine[6], a7 = affine[7];
+  const a8 = affine[8], a9 = affine[9], a10 = affine[10], a11 = affine[11];
+  return (vi: number, out: Float32Array) => {
+    const p3 = vi * 3;
+    const x = pa[p3], y = pa[p3 + 1], z = pa[p3 + 2];
+    out[0] = a0 * x + a1 * y + a2 * z + a3;
+    out[1] = a4 * x + a5 * y + a6 * z + a7;
+    out[2] = a8 * x + a9 * y + a10 * z + a11;
+  };
 }
 
 function guessMeshTint(mesh: THREE.Mesh, fallbackA: THREE.Color, fallbackB: THREE.Color): THREE.Color {
@@ -169,19 +267,61 @@ export function sampleObjectSurfaceCloud(
     let areaSum = 0;
     const matWorld = mesh.matrixWorld;
     const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null;
+    let sampler: VertexSampler | null = null;
+    let affine: Float32Array | null = null;
+    if (skinned) {
+      const skinIndex = geo.attributes.skinIndex as THREE.BufferAttribute | undefined;
+      const skinWeight = geo.attributes.skinWeight as THREE.BufferAttribute | undefined;
+      if (skinIndex && skinWeight) {
+        const boneAffine = buildSkinnedAffine(skinned);
+        if (boneAffine) {
+          sampler = makeSkinnedSampler(pos, skinIndex, skinWeight, boneAffine);
+          if (sampler) affine = boneAffine;
+        }
+      }
+    } else {
+      affine = affineOf(matWorld, new Float32Array(12));
+      sampler = makeStaticSampler(pos, affine);
+      if (!sampler) affine = null;
+    }
+    // Area weights are measured in world space, exactly like the sampling step below.
+    const pa = affine && sampler && !skinned ? (pos.array as Float32Array) : null;
+    let a0 = 0, a1 = 0, a2 = 0, a4 = 0, a5 = 0, a6 = 0, a8 = 0, a9 = 0, a10 = 0;
+    if (pa && affine) {
+      a0 = affine[0]; a1 = affine[1]; a2 = affine[2];
+      a4 = affine[4]; a5 = affine[5]; a6 = affine[6];
+      a8 = affine[8]; a9 = affine[9]; a10 = affine[10];
+    }
 
     for (let s = 0; s < sampledTris; s++) {
       const t = s * stride;
       const i0 = idx ? idx.getX(t * 3) : t * 3;
       const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
       const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-      _vA.fromBufferAttribute(pos, i0).applyMatrix4(matWorld);
-      _vB.fromBufferAttribute(pos, i1).applyMatrix4(matWorld);
-      _vC.fromBufferAttribute(pos, i2).applyMatrix4(matWorld);
-      _vAB.subVectors(_vB, _vA);
-      _vAC.subVectors(_vC, _vA);
-      _vCross.crossVectors(_vAB, _vAC);
-      const area = Math.max(1e-7, 0.5 * _vCross.length());
+      let area: number;
+      if (pa) {
+        const x0 = pa[i0 * 3], y0 = pa[i0 * 3 + 1], z0 = pa[i0 * 3 + 2];
+        const x1 = pa[i1 * 3], y1 = pa[i1 * 3 + 1], z1 = pa[i1 * 3 + 2];
+        const x2 = pa[i2 * 3], y2 = pa[i2 * 3 + 1], z2 = pa[i2 * 3 + 2];
+        const ux = (x1 - x0) * a0 + (y1 - y0) * a1 + (z1 - z0) * a2;
+        const uy = (x1 - x0) * a4 + (y1 - y0) * a5 + (z1 - z0) * a6;
+        const uz = (x1 - x0) * a8 + (y1 - y0) * a9 + (z1 - z0) * a10;
+        const vx = (x2 - x0) * a0 + (y2 - y0) * a1 + (z2 - z0) * a2;
+        const vy = (x2 - x0) * a4 + (y2 - y0) * a5 + (z2 - z0) * a6;
+        const vz = (x2 - x0) * a8 + (y2 - y0) * a9 + (z2 - z0) * a10;
+        const cx = uy * vz - uz * vy;
+        const cy = uz * vx - ux * vz;
+        const cz = ux * vy - uy * vx;
+        area = Math.max(1e-7, 0.5 * Math.sqrt(cx * cx + cy * cy + cz * cz));
+      } else {
+        _vA.fromBufferAttribute(pos, i0).applyMatrix4(matWorld);
+        _vB.fromBufferAttribute(pos, i1).applyMatrix4(matWorld);
+        _vC.fromBufferAttribute(pos, i2).applyMatrix4(matWorld);
+        _vAB.subVectors(_vB, _vA);
+        _vAC.subVectors(_vC, _vA);
+        _vCross.crossVectors(_vAB, _vAC);
+        area = Math.max(1e-7, 0.5 * _vCross.length());
+      }
       areaSum += area;
       cdf[s] = areaSum;
     }
@@ -196,6 +336,8 @@ export function sampleObjectSurfaceCloud(
       totalArea: areaSum,
       tint: guessMeshTint(mesh, cA, cB),
       worldMatrix: matWorld,
+      affine,
+      sampler,
     });
   });
 
@@ -247,30 +389,42 @@ export function sampleObjectSurfaceCloud(
       }
       const r0 = 1 - r1 - r2;
 
-      if (b.skinned) {
-        b.skinned.getVertexPosition(i0, _vA);
-        b.skinned.getVertexPosition(i1, _vB);
-        b.skinned.getVertexPosition(i2, _vC);
+      let px: number, py: number, pz: number;
+      if (b.sampler) {
+        b.sampler(i0, _p0);
+        b.sampler(i1, _p1);
+        b.sampler(i2, _p2);
+        px = _p0[0] * r0 + _p1[0] * r1 + _p2[0] * r2;
+        py = _p0[1] * r0 + _p1[1] * r1 + _p2[1] * r2;
+        pz = _p0[2] * r0 + _p1[2] * r1 + _p2[2] * r2;
       } else {
-        _vA.fromBufferAttribute(pos, i0);
-        _vB.fromBufferAttribute(pos, i1);
-        _vC.fromBufferAttribute(pos, i2);
+        if (b.skinned) {
+          b.skinned.getVertexPosition(i0, _vA);
+          b.skinned.getVertexPosition(i1, _vB);
+          b.skinned.getVertexPosition(i2, _vC);
+        } else {
+          _vA.fromBufferAttribute(pos, i0);
+          _vB.fromBufferAttribute(pos, i1);
+          _vC.fromBufferAttribute(pos, i2);
+        }
+        _vPos
+          .set(0, 0, 0)
+          .addScaledVector(_vA, r0)
+          .addScaledVector(_vB, r1)
+          .addScaledVector(_vC, r2)
+          .applyMatrix4(b.worldMatrix);
+        px = _vPos.x;
+        py = _vPos.y;
+        pz = _vPos.z;
       }
 
-      _vPos
-        .set(0, 0, 0)
-        .addScaledVector(_vA, r0)
-        .addScaledVector(_vB, r1)
-        .addScaledVector(_vC, r2)
-        .applyMatrix4(b.worldMatrix);
-
-      if (_vPos.y < minY) minY = _vPos.y;
-      if (_vPos.y > maxY) maxY = _vPos.y;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
 
       const o3 = written * 3;
-      positions[o3] = _vPos.x;
-      positions[o3 + 1] = _vPos.y;
-      positions[o3 + 2] = _vPos.z;
+      positions[o3] = px;
+      positions[o3 + 1] = py;
+      positions[o3 + 2] = pz;
 
       if (colAttr) {
         _cTmp.setRGB(
@@ -280,7 +434,7 @@ export function sampleObjectSurfaceCloud(
         );
         _cTmp.lerp(b.tint, 0.35);
       } else {
-        const yMix = THREE.MathUtils.clamp(_vPos.y / 1.65, 0, 1);
+        const yMix = THREE.MathUtils.clamp(py / 1.65, 0, 1);
         _cTmp.copy(b.tint).lerp(cB, yMix * 0.28);
       }
 

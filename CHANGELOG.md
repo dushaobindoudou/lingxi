@@ -6,8 +6,13 @@
 
 ## [Unreleased]
 
-- 模型资源新增官网目录源：`lingxi.vyagent.com/models/kitten-v2/` 托管经校验的奶猫模型文件与 `manifest.json`，官网 `npm run deploy` 自动镜像发布。
-- 构建准备脚本优先从官网目录逐文件校验同步模型包，官网不可用时回退到 GitHub Release 固定归档；桌面安装包仍内置已验证模型包，离线稳定加载。
+## [2.2.1] - 2026-12-31
+
+- 模型托管与安装后自动增量同步：`https://lingxi.vyagent.com/models/` 托管全部 `kitten-v2`（含 Model E）与 `human-models`（6 个真人伙伴 GLB、织物图集、头像、丝袜与音效）及 SHA-256 `manifest.json`；桌面应用启动后后台增量校验同步到本地 `app_config_dir` 并通过 `lingxi-models://` 协议无感热加载。
+- 首次初始化与触发 Skill 自动完整性适配：补全全部 8 个受支持 Agent（Claude Code、Codex、Cursor、Antigravity、WorkBuddy、豆包、Hermes、DSH）的 skill/MCP/插件自动安装；本地桥新增 `GET/POST /bootstrap` 与 `GET/POST /models/sync`，CLI（`lingxi up` / `lingxi ensure-setup` / `lingxi connect --all`）和 MCP 会话在触发时自动检查完整度，发现缺失自动离线触发应用内置安装适配。
+- 3D 渲染、切换与猫咪加载性能优化：共享织物贴图避免重复加载与显存泄漏，修复角色复用腿部缩放叠加，优化布料物理矩阵与动画缓存、非激活窗口降频与隐藏停帧、动态预览分辨率与 Chrome 持久着色器缓存、零拷贝 HTTP 流式服务。
+- 浅色屏幕 / 浅色场景可读性修复：提升桌面气泡、右键菜单、Studio 浮层、通知条、拖拽提示与灯箱在浅色背景下的文字与边框对比度。
+- 全套 Skill 与 MCP 审计修复：修复提醒删除 URL 解码与权限校验、写接口自动身份注册、8 宿主安装器边界问题与多处文档契约漂移。
 
 ## [2.2.0] - 2026-12-30
 
@@ -22,7 +27,7 @@
 
 - 新增健康计划和可选的健康助手。支持五个日常休息时段，保留用户自定义提醒。
 - 统一使用 WebGPU 奶猫，支持 38 种毛色和按资源包显示的模型选项。移除方块猫入口和旧版回退。
-- 调整模型关节、材质、物理和点击检测。公开安装包不含外部角色资源。
+- 调整模型关节、材质、物理和点击检测。
 - 窗口标题简化为「灵犀」，新增英文界面选项。官网和中英文指南同步更新截图与演示。
 - 同步 MCP 和插件版本，安装脚本兼容两套已校验的模型包清单。
 

@@ -5,7 +5,7 @@ description: Drive the 灵犀 desktop cat on macOS through its MCP tools - repor
 
 # 灵犀 · 通过 MCP 驱动桌面上的猫
 
-你在 WorkBuddy 里，面对的是灵犀连接器：**十三个 MCP 工具，没有 shell 客户端，也没有 hooks**。
+你在 WorkBuddy 里，面对的是灵犀连接器：**十八个 MCP 工具，没有 shell 客户端，也没有 hooks**。
 
 - 用户机器上要装着 **macOS 版灵犀应用**（免费，从 GitHub Releases 下载）。应用负责那只猫，这个连接器只是它的远端。
 - 应用没装或没开时，工具会以 `isError: true` 返回一句可读的说明。**照它说的做，不要自己想办法装。**
@@ -42,22 +42,28 @@ lingxi_task({ state: "completed", kind: "write", mood: "proud",   taskId: "login
 
 卡在权限弹窗或等你确认时，报 `needs_approval`——这是唯一能表达「现在就被你挡着」的状态。
 
-## 十三个工具
+## 十八个工具
 
 | 工具 | 用途 | 关键点 |
 |---|---|---|
-| `lingxi_capabilities` | 列出全部动作、表情、皮肤 | 调用任何 id 之前先查 |
+| `lingxi_capabilities` | 列出全部动作、表情、皮肤与自动特效开关 | 调用任何 id 之前先查 |
 | `lingxi_state` | 猫现在在做什么、在哪、朝向 | 动手前查一次，见「预算」 |
-| `lingxi_task` | 上报任务状态 | 主通道，见上 |
+| `lingxi_task` | 上报任务状态、进度、心情与重点动作 | 主通道，见上 |
+| `lingxi_act` | 一步组合动作（含中英文别名）、表情、说话与移动 | 复合编排时使用 |
 | `lingxi_express` | 设表情 / 播一个动作 | 大多数反应的默认选择 |
 | `lingxi_say` | 头顶气泡说一句短话 | 一句，不排比，不解释自己 |
-| `lingxi_perform` | 全屏特效（跑酷、速度线等） | 稀罕物，见「预算」 |
-| `lingxi_play` | 放/收一个玩具 | 猫会放下手头的事去玩 |
+| `lingxi_perform` | 全屏特效（跑酷、速度线等） | 稀罕物，遵守自动特效开关与冷却 |
+| `lingxi_play` | 放/收一个玩具（`yarn`/`feather`/`laser`/`pet`/`none`） | 猫会放下手头的事去玩 |
 | `lingxi_remind` | 让猫之后主动提一件事 | `inMinutes`（几分钟后）或 `dueAt`（毫秒时间戳），二选一 |
+| `lingxi_reminders` | 查看全部待触发提醒及 id | 新建或调整提醒前先查，避免重复 |
+| `lingxi_cancel_reminder` | 按 id 取消一条提醒 | 用于清理旧计划或健康项 |
+| `lingxi_wellness` | 读取 AI 使用负荷与健康建议，`nudge: true` 触发内置健康关怀 | 内置 25 分钟冷却；`force: true` 仅用户明示且需 trusted |
 | `lingxi_remember` | 记一条关于用户的观察 | 具体、会被本人看到 |
 | `lingxi_recall` | 读回所有记忆和统计 | 需要上下文时用 |
-| `lingxi_look` | 改镜头角度 / 主题 | 纯外观 |
+| `lingxi_look` | 改镜头角度 / 主题 / 形态 / 角色外观 | 仅在用户明确要求时调用 |
+| `lingxi_configure` | 读取或修改全部设置（含 `healthPlan` / `humanLines` / `scene` 等） | 不传参读取当前完整设置 |
 | `lingxi_register` | 给自己登记名字、徽章、颜色 | 只在用户问「这猫是谁」时 |
+| `lingxi_reload_assets` | 改完用户目录自定义 JSON 后重新加载并校验 | 修改前先查 `source: "custom"` |
 | `lingxi_reload_assets` | 用户改了 JSON 后重新加载 | `actions.json` / `expressions.json` 是**整体替换** |
 
 ## 预算：安静是默认值

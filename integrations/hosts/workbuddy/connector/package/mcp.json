@@ -3,7 +3,7 @@
     "lingxi": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "lingxi-mcp@1.2.2"],
+      "args": ["-y", "lingxi-mcp@2.1.0"],
       "runtime": {
         "type": "node",
         "version": "22"

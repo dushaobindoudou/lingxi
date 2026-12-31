@@ -18,6 +18,7 @@ import {
 } from './data/hosiery-presets.ts';
 // Three.js rig, wardrobe, lighting and shadow integration. See silk/README.md.
 import * as THREE from 'three';
+import { resolveModelAssetUrl } from './model-assets.ts';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export type HumanLightMood = 'daylight' | 'warm' | 'moonlight' | 'starlight';
@@ -79,6 +80,8 @@ export interface BindPoseLocal {
 export interface HumanCharacterBundle {
   pickSurface: SurfacePicker;
   preparePicking(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void;
+  /** Non-blocking picker prewarm (KHR_parallel_shader_compile when available). */
+  preparePickingAsync(renderer: THREE.WebGLRenderer, camera: THREE.Camera): Promise<void>;
   root: THREE.Group;
   characterId: string;
   toonMaterials: THREE.ShaderMaterial[];
@@ -146,10 +149,15 @@ const DEFAULT_LIGHTMAP_TEX = (() => {
 
 // Shared authentic Silk & Shade MeshKnit 512x512 stocking weave texture
 let sharedMeshKnitTex: THREE.Texture | null = null;
+export function resetSharedMeshKnitTexture(): void {
+  if (!sharedMeshKnitTex) return;
+  sharedMeshKnitTex.dispose();
+  sharedMeshKnitTex = null;
+}
 function getMeshKnitTexture(): THREE.Texture {
   if (sharedMeshKnitTex) return sharedMeshKnitTex;
   const loader = new THREE.TextureLoader();
-  const tex = loader.load('/human-models/mesh-knit.png');
+  const tex = loader.load(resolveModelAssetUrl('/human-models/mesh-knit.png'));
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.NoColorSpace;
@@ -1698,13 +1706,15 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
   }
 
   if (charExtras?.variants) {
-    for (const [key, idx] of Object.entries(charExtras.variants)) {
-      const tex = await loadGltfTexture(gltf, idx, true);
-      if (tex) {
-        variantTextures[key] = await albedo(idx, tex);
-        ownedTextures.add(variantTextures[key]);
-      }
-    }
+    await Promise.all(
+      Object.entries(charExtras.variants).map(async ([key, idx]) => {
+        const tex = await loadGltfTexture(gltf, idx, true);
+        if (tex) {
+          variantTextures[key] = await albedo(idx, tex);
+          ownedTextures.add(variantTextures[key]);
+        }
+      }),
+    );
   }
 
   const meshesToUpgrade: THREE.Mesh[] = [];
@@ -1862,10 +1872,16 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
     const kind = extra.kind ?? (orig.name.toLowerCase().includes('face') ? 'genshin_face' : 'genshin_body');
     const kindCode = shaderKindCode(kind);
 
-    let baseMap: THREE.Texture | null = std.map ?? null;
-    if (!baseMap && extra.baseTex != null) {
-      baseMap = await loadGltfTexture(gltf, extra.baseTex, true);
-    }
+    const laceCfg = kind === 'lining' ? extra.textures?._LaceBorder : null;
+    const [loadedBase, lightMap, rampMap, faceMap, metalMap, laceBorder] = await Promise.all([
+      !std.map && extra.baseTex != null ? loadGltfTexture(gltf, extra.baseTex, true) : Promise.resolve(std.map ?? null),
+      loadGltfTexture(gltf, extra.lightMap, false),
+      loadGltfTexture(gltf, extra.rampMap, true, true),
+      loadGltfTexture(gltf, extra.faceMap, false, true),
+      loadGltfTexture(gltf, extra.metalMap, true),
+      laceCfg ? loadGltfTexture(gltf, laceCfg.index, laceCfg.srgb !== false) : Promise.resolve(null),
+    ]);
+    let baseMap: THREE.Texture | null = loadedBase;
     if (baseMap) {
       if (extra.baseTex != null) baseMap = await albedo(extra.baseTex, baseMap);
       baseMap.colorSpace = THREE.SRGBColorSpace;
@@ -1874,25 +1890,16 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
       ownedTextures.add(baseMap);
     }
 
-    const lightMap = await loadGltfTexture(gltf, extra.lightMap, false);
-    const rampMap = await loadGltfTexture(gltf, extra.rampMap, true, true);
-    const faceMap = await loadGltfTexture(gltf, extra.faceMap, false, true);
-    const metalMap = await loadGltfTexture(gltf, extra.metalMap, true);
     for (const t of [lightMap, rampMap, faceMap, metalMap]) {
       if (t) ownedTextures.add(t);
     }
 
     // Lining.shader embroidered lace sheet (tiles around the hips: repeat wrap).
-    const laceCfg = kind === 'lining' ? extra.textures?._LaceBorder : null;
-    let laceBorder: THREE.Texture | null = null;
-    if (laceCfg) {
-      laceBorder = await loadGltfTexture(gltf, laceCfg.index, laceCfg.srgb !== false);
-      if (laceBorder) {
-        laceBorder.wrapS = THREE.RepeatWrapping;
-        laceBorder.wrapT = THREE.RepeatWrapping;
-        laceBorder.needsUpdate = true;
-        ownedTextures.add(laceBorder);
-      }
+    if (laceBorder) {
+      laceBorder.wrapS = THREE.RepeatWrapping;
+      laceBorder.wrapT = THREE.RepeatWrapping;
+      laceBorder.needsUpdate = true;
+      ownedTextures.add(laceBorder);
     }
 
     const cols = extra.colors ?? {};
@@ -2931,25 +2938,31 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
     footShadowR.mat.uniforms.uOpacity.value = opR;
   }
 
+  const _knitRtSize = new THREE.Vector2();
+  const _knitPrevClear = new THREE.Color();
   function renderKnitTransfer(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     if (!knitDrag.rendering || !knitMaskMeshes.length) {
       knitTransferUniforms.uKnitTransferActive.value = 0;
       return;
     }
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const size = renderer.getDrawingBufferSize(_knitRtSize);
     if (size.x < 2 || size.y < 2) {
       knitTransferUniforms.uKnitTransferActive.value = 0;
       return;
     }
+    // Half-resolution offscreen mask cuts knit-transfer fill cost by 75% while keeping
+    // uKnitTransferSize in full drawing-buffer coordinates for SCREEN_PIXEL lookup.
+    const rtW = Math.max(2, Math.round(size.x * 0.5));
+    const rtH = Math.max(2, Math.round(size.y * 0.5));
     if (!knitTransferTarget) {
-      knitTransferTarget = new THREE.WebGLRenderTarget(size.x, size.y, {
+      knitTransferTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
         depthBuffer: false,
         stencilBuffer: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
       });
-    } else if (knitTransferTarget.width !== size.x || knitTransferTarget.height !== size.y) {
-      knitTransferTarget.setSize(size.x, size.y);
+    } else if (knitTransferTarget.width !== rtW || knitTransferTarget.height !== rtH) {
+      knitTransferTarget.setSize(rtW, rtH);
     }
     knitTransferUniforms.uKnitTransferSize.value.copy(size);
 
@@ -2964,7 +2977,7 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
       }
     });
     const prevTarget = renderer.getRenderTarget();
-    const prevClear = renderer.getClearColor(new THREE.Color());
+    const prevClear = renderer.getClearColor(_knitPrevClear);
     const prevAlpha = renderer.getClearAlpha();
     renderer.setRenderTarget(knitTransferTarget);
     renderer.setClearColor(0x000000, 0);
@@ -3022,6 +3035,7 @@ export async function upgradeGltfToAnimeToon(gltf: GLTF, characterId: string): P
     renderKnitTransfer,
     pickSurface: picker.pick,
     preparePicking: picker.prepare,
+    preparePickingAsync: picker.prepareAsync,
     setHoseHem,
     animateHoseHem,
     getHoseHem,

@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { resolve, dirname, relative } from 'node:path';
+import { basename, resolve, dirname, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateSkin, validatePersonality } from '../packages/contracts/src/index.mjs';
 import { currentVersion } from './version.mjs';
@@ -68,12 +68,49 @@ for(const p of (await files(root)).filter((f)=>!tracked||tracked.has(f))) {
    if(p.includes('/presets/personalities/'))validatePersonality(v);
   } catch(error) { problems.push(`${relative(root,p)}: ${error.message}`); }
  }
- if(p.endsWith('.md')) for(const m of (await readFile(p,'utf8')).matchAll(/\]\(([^)]+)\)/g)) {
-  const link=m[1]; if(/^[a-z]+:|^#|^<|\$\{/.test(link))continue;
-  const target=resolve(dirname(p),decodeURIComponent(link.split('#')[0]));
-  try { await stat(target); }
-  catch { missing.push({ doc:relative(root,p), link, rel:relative(root,target) }); }
+ if(p.endsWith('.md')) {
+  const md = await readFile(p,'utf8');
+  if(basename(p)==='SKILL.md' && relative(root,p).startsWith('integrations/')) {
+   const fm = md.match(/^---\n([\s\S]*?)\n---/);
+   if(!fm) {
+    problems.push(`${relative(root,p)}: missing YAML frontmatter`);
+   } else {
+    const nameMatch = fm[1].match(/^name:\s*(.+)$/m);
+    const descMatch = fm[1].match(/^description:\s*(.+)$/m);
+    const dirName = basename(dirname(p));
+    const skillName = nameMatch ? nameMatch[1].trim().replace(/^['"]|['"]$/g,'') : '';
+    if(!skillName) problems.push(`${relative(root,p)}: missing frontmatter name`);
+    else if(skillName !== dirName) problems.push(`${relative(root,p)}: frontmatter name "${skillName}" !== directory "${dirName}"`);
+    if(!descMatch) problems.push(`${relative(root,p)}: missing frontmatter description`);
+   }
+  }
+  for(const m of md.matchAll(/\]\(([^)]+)\)/g)) {
+   const link=m[1]; if(/^[a-z]+:|^#|^<|\$\{/.test(link))continue;
+   const target=resolve(dirname(p),decodeURIComponent(link.split('#')[0]));
+   try { await stat(target); }
+   catch { missing.push({ doc:relative(root,p), link, rel:relative(root,target) }); }
+  }
  }
+}
+
+// Marketplace manifests must agree with the plugin.json they point at.
+for (const marketRel of ['.codebuddy-plugin/marketplace.json', '.claude-plugin/marketplace.json']) {
+ try {
+  const market = JSON.parse(await readFile(resolve(root, marketRel), 'utf8'));
+  for (const entry of market.plugins ?? []) {
+   if (!entry?.source || !entry?.version) continue;
+   for (const sub of ['.codebuddy-plugin/plugin.json', '.claude-plugin/plugin.json', 'plugin.json']) {
+    const pPath = resolve(root, entry.source, sub);
+    try {
+     const pluginJson = JSON.parse(await readFile(pPath, 'utf8'));
+     if (pluginJson.version && pluginJson.version !== entry.version) {
+      problems.push(`${marketRel}: plugin "${entry.name}" version ${entry.version} !== ${relative(root, pPath)} version ${pluginJson.version}`);
+     }
+     break;
+    } catch { /* try next manifest path */ }
+   }
+  }
+ } catch { /* optional marketplace file */ }
 }
 
 // One version, everywhere: a release tag, the bundle's "About" and the crate must not disagree.

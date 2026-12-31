@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex, OnceLock},
@@ -20,9 +20,17 @@ const INDEX: &str = include_str!("kitten-pack.json");
 const INDEX_LEGACY: &str = include_str!("kitten-pack-legacy.json");
 const PLAYER: &str = include_str!("kitten-player.js");
 
-// In-memory cache of SHA-256 verified pack files so switching models never
-// re-reads or re-hashes ~35 MB from disk.
-static VERIFIED_PACK_CACHE: OnceLock<Mutex<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+// Zero-copy slice adapter so tiny_http streams Arc<Vec<u8>> directly without cloning 18 MB per GET.
+struct ArcBytes(Arc<Vec<u8>>);
+impl AsRef<[u8]> for ArcBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+// In-memory cache of SHA-256 verified pack files (zero-copy Arc) so switching models never
+// re-reads, re-hashes, or re-clones ~35 MB from disk.
+static VERIFIED_PACK_CACHE: OnceLock<Mutex<BTreeMap<String, Arc<Vec<u8>>>>> = OnceLock::new();
 
 fn normalize_model(raw: Option<&str>) -> &'static str {
     match raw {
@@ -129,28 +137,29 @@ fn pick_manifest(dir: &Path, model: &str) -> Result<(&'static str, BTreeMap<Stri
     Ok(("v2", current))
 }
 
-fn load_verified_file(dir: &Path, tag: &str, name: &str, hash: &str) -> Result<Vec<u8>, String> {
+fn load_verified_file(dir: &Path, tag: &str, name: &str, hash: &str) -> Result<Arc<Vec<u8>>, String> {
     let cache_key = format!("{}::{tag}::{name}", dir.display());
     let cache = VERIFIED_PACK_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(guard) = cache.lock() {
         if let Some(bytes) = guard.get(&cache_key) {
-            return Ok(bytes.clone());
+            return Ok(Arc::clone(bytes));
         }
     }
     let data = fs::read(dir.join(name)).map_err(|_| format!("缺少奶猫资源 {name}"))?;
     if format!("{:x}", Sha256::digest(&data)) != hash {
         return Err(format!("奶猫资源版本不匹配 {name}"));
     }
+    let arc = Arc::new(data);
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(cache_key, data.clone());
+        guard.insert(cache_key, Arc::clone(&arc));
     }
-    Ok(data)
+    Ok(arc)
 }
 
 fn load_model_files(
     dir: &Path,
     model: &str,
-    shared: &Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    shared: &Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
 ) -> Result<(), String> {
     let (tag, manifest) = pick_manifest(dir, model)?;
     let mut additions = BTreeMap::new();
@@ -167,11 +176,15 @@ fn load_model_files(
         if existing_keys.iter().any(|k| k == &name) {
             continue;
         }
-        let mut data = load_verified_file(dir, tag, &name, &hash)?;
-        if name == "index.html" {
-            data.extend_from_slice(br#"<script type="module" src="./lingxi-player.js"></script>"#);
-        }
-        additions.insert(name, data);
+        let data = load_verified_file(dir, tag, &name, &hash)?;
+        let entry = if name == "index.html" {
+            let mut html = (*data).clone();
+            html.extend_from_slice(br#"<script type="module" src="./lingxi-player.js"></script>"#);
+            Arc::new(html)
+        } else {
+            data
+        };
+        additions.insert(name, entry);
     }
     let mut guard = shared.lock().map_err(|_| "资源表不可用".to_string())?;
     for (k, v) in additions {
@@ -179,7 +192,7 @@ fn load_model_files(
     }
     guard
         .entry("lingxi-player.js".into())
-        .or_insert_with(|| PLAYER.as_bytes().to_vec());
+        .or_insert_with(|| Arc::new(PLAYER.as_bytes().to_vec()));
     if !guard.contains_key("index.html") {
         return Err("缺少入口".into());
     }
@@ -189,9 +202,10 @@ fn load_model_files(
 struct Session {
     model: String,
     dir: PathBuf,
-    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    files: Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
     child: Child,
     profile: PathBuf,
+    persistent_profile: bool,
     server: Arc<Server>,
     requests: mpsc::Receiver<Request>,
     pending: Option<Request>,
@@ -207,11 +221,18 @@ impl Drop for Session {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.profile);
+        if !self.persistent_profile {
+            let _ = fs::remove_dir_all(&self.profile);
+        } else {
+            // Remove Chrome singleton lock files on shutdown while keeping Dawn/Metal GPU shader cache intact.
+            for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+                let _ = fs::remove_file(self.profile.join(lock));
+            }
+        }
     }
 }
 impl Session {
-    fn start(dir: PathBuf, model: &str) -> Result<Self, String> {
+    fn start(dir: PathBuf, model: &str, persistent_profile_dir: Option<PathBuf>) -> Result<Self, String> {
         // Cold shader compilation for two cats at once can stall WebGPU.
         // Serialize only startup. Each window then owns an independent frame queue.
         static COLD_START: Mutex<()> = Mutex::new(());
@@ -223,8 +244,24 @@ impl Session {
         let host = server.server_addr().to_string();
         let key = super::mint_token();
         let prefix = format!("/{key}/");
-        let profile = std::env::temp_dir().join(format!("lingxi-render-{}", super::mint_token()));
-        fs::create_dir(&profile).map_err(|e| e.to_string())?;
+        // Reuse a dedicated per-slot profile directory inside app_cache_dir so Chrome persists its
+        // Dawn/Metal WebGPU shader cache across restarts instead of recompiling WGSL every boot.
+        let (profile, persistent_profile) = if let Some(cache_dir) = persistent_profile_dir {
+            if fs::create_dir_all(&cache_dir).is_ok() {
+                for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+                    let _ = fs::remove_file(cache_dir.join(lock));
+                }
+                (cache_dir, true)
+            } else {
+                let tmp = std::env::temp_dir().join(format!("lingxi-render-{}", super::mint_token()));
+                fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+                (tmp, false)
+            }
+        } else {
+            let tmp = std::env::temp_dir().join(format!("lingxi-render-{}", super::mint_token()));
+            fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+            (tmp, false)
+        };
         let query = query_for_model(model);
         let child = Command::new(CHROME)
             .args([
@@ -253,7 +290,9 @@ impl Session {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| {
-                let _ = fs::remove_dir_all(&profile);
+                if !persistent_profile {
+                    let _ = fs::remove_dir_all(&profile);
+                }
                 format!("启动 Chrome 失败 {e}")
             })?;
         let (tx, requests) = mpsc::sync_channel(1);
@@ -306,16 +345,28 @@ impl Session {
                         "avif" => "image/avif",
                         _ => "application/octet-stream",
                     };
-                    let response = Response::from_data(data)
-                        .with_header(Header::from_bytes("Content-Type", mime).unwrap())
-                        .with_header(Header::from_bytes("Referrer-Policy", "no-referrer").unwrap())
-                        .with_header(
+                    let len = data.len();
+                    let cache_header = if name == "index.html" {
+                        "no-cache"
+                    } else {
+                        "public, max-age=31536000, immutable"
+                    };
+                    let response = Response::new(
+                        tiny_http::StatusCode(200),
+                        vec![
+                            Header::from_bytes("Content-Type", mime).unwrap(),
+                            Header::from_bytes("Cache-Control", cache_header).unwrap(),
+                            Header::from_bytes("Referrer-Policy", "no-referrer").unwrap(),
                             Header::from_bytes(
                                 "Content-Security-Policy",
                                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self'",
                             )
                             .unwrap(),
-                        );
+                        ],
+                        Cursor::new(ArcBytes(data)),
+                        Some(len),
+                        None,
+                    );
                     let _ = req.respond(response);
                 }
             });
@@ -326,6 +377,7 @@ impl Session {
             files,
             child,
             profile,
+            persistent_profile,
             server,
             requests,
             pending: None,
@@ -387,12 +439,12 @@ impl Session {
         let mut data = Vec::new();
         response
             .as_reader()
-            .take(2_000_000)
+            .take(4_000_000)
             .read_to_end(&mut data)
             .map_err(|e| e.to_string())?;
         let is_png = data.starts_with(b"\x89PNG\r\n\x1a\n");
         let is_webp = data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP";
-        if (!is_png && !is_webp) || data.len() >= 2_000_000 {
+        if (!is_png && !is_webp) || data.len() >= 4_000_000 {
             return Err(format!(
                 "奶猫渲染失败 {}",
                 String::from_utf8_lossy(&data[..data.len().min(180)])
@@ -447,6 +499,13 @@ pub async fn kitten_frame(
     let dir = root(&app).ok_or("未安装奶猫模型包")?;
     let wanted_model = normalize_model(input.get("model").and_then(|v| v.as_str()));
     let preview = window.label() == "management";
+    let profile_dir = app.path().app_cache_dir().ok().map(|d| {
+        d.join(if preview {
+            "kitten-chrome-preview"
+        } else {
+            "kitten-chrome-desktop"
+        })
+    });
     let current = if preview {
         &state.preview
     } else {
@@ -467,7 +526,7 @@ pub async fn kitten_frame(
             }
         }
         if need_start {
-            *slot = Some(Session::start(dir, wanted_model)?);
+            *slot = Some(Session::start(dir, wanted_model, profile_dir)?);
             let weak = Arc::downgrade(&current);
             let pid = slot.as_ref().unwrap().child.id();
             thread::spawn(move || loop {
@@ -484,7 +543,7 @@ pub async fn kitten_frame(
                 if s.child.id() != pid {
                     break;
                 }
-                if s.last.elapsed() > Duration::from_secs(if preview { 15 } else { 120 }) {
+                if s.last.elapsed() > Duration::from_secs(if preview { 90 } else { 150 }) {
                     guard.take();
                     break;
                 }
@@ -538,8 +597,8 @@ mod tests {
     #[ignore = "requires local pack and Chrome with WebGPU"]
     fn render_local_kitten() {
         let path = std::env::var("LINGXI_WARDROBE").unwrap();
-        let mut desktop = Session::start(path.clone().into(), "lingxi").unwrap();
-        let mut preview = Session::start(path.into(), "lingxi").unwrap();
+        let mut desktop = Session::start(path.clone().into(), "lingxi", None).unwrap();
+        let mut preview = Session::start(path.into(), "lingxi", None).unwrap();
         for i in 0..3 {
             for (session, is_preview, width) in
                 [(&mut desktop, false, 576), (&mut preview, true, 1296)]

@@ -288,8 +288,33 @@ if [ "$DRY_RUN" = 0 ]; then
     log "config.toml: 保留现有 notify 包装器（已转发到灵犀 fanout）"
   elif grep -qE '^[[:space:]]*notify[[:space:]]*=' "$CONFIG"; then
     if ! grep -qF "$NEW_NOTIFY_LINE" "$CONFIG"; then
-      REPLACEMENT="$(printf '%s' "$NEW_NOTIFY_LINE" | sed 's/[&|]/\\&/g')"
-      sed -i '' -E "s|^([[:space:]]*notify[[:space:]]*=[[:space:]]*).*$|$REPLACEMENT|" "$CONFIG"
+      python3 - "$CONFIG" "$NEW_NOTIFY_LINE" <<'PYEOF'
+import re, sys
+
+path, replacement = sys.argv[1], sys.argv[2]
+lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+out = []
+i = 0
+replaced = False
+while i < len(lines):
+    if not replaced and re.match(r"^[ \t]*notify[ \t]*=", lines[i]):
+        # Consume a single-line or multi-line TOML array assignment `notify = [...]`.
+        buf = lines[i]
+        i += 1
+        if "[" in buf:
+            depth = buf.count("[") - buf.count("]")
+            while depth > 0 and i < len(lines):
+                depth += lines[i].count("[") - lines[i].count("]")
+                i += 1
+        out.append(replacement + "\n")
+        replaced = True
+        continue
+    out.append(lines[i])
+    i += 1
+if not replaced:
+    out.append("\n" + replacement + "\n")
+open(path, "w", encoding="utf-8").write("".join(out))
+PYEOF
       log "config.toml: notify 指向 fanout"
     fi
   else

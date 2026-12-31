@@ -1,4 +1,5 @@
 import { HumanLoading } from './fx/human-loading.ts';
+import { prewarmHumanBundle } from './human-prewarm.ts';
 import { HumanStageFx } from './fx/human-stage.ts';
 import { HumanBodyRain3D } from './fx/human-body-rain.ts';
 import { HumanUltimateFx3D } from './fx/human-ultimate-fx.ts';
@@ -24,6 +25,7 @@ import {
   type HumanLookState,
 } from './human-toon-shader.ts';
 import { HumanRigAnimator } from './human-rig-animator.ts';
+import { resolveModelAssetUrl } from './model-assets.ts';
 
 export type HumanPreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -70,11 +72,34 @@ export class HumanPreview {
   private shadows: HTMLElement[] = [];
   private currentId: HumanModelId | null = null;
   private currentBundle: HumanCharacterBundle | null = null;
+  /**
+   * Upgraded character bundles paired with their initialized animator, grounding sampler and
+   * measured framing box. Keeping all 6 companions hot makes roster cycling instantaneous and
+   * avoids re-running HumanRigAnimator (which previously compounded Keqing's leg scaling and
+   * captured mid-pose bones as restQuats) or recompiling shaders.
+   */
+  private readonly bundleCache = new Map<
+    HumanModelId,
+    {
+      bundle: HumanCharacterBundle;
+      animator: HumanRigAnimator;
+      contact: GroundContact;
+      modelSize: THREE.Vector3;
+      centerOffset: THREE.Vector3;
+    }
+  >();
+  private static readonly BUNDLE_CACHE_LIMIT = 6;
   private currentAnimator: HumanRigAnimator | null = null;
   private currentLooks: HumanLookState = {};
+  private cachedRainParams = rainParamsFromLooks({});
   private status: HumanPreviewStatus = 'idle';
   private token = 0;
   private raf = 0;
+  private windowFocused = typeof document !== 'undefined' ? document.hasFocus() : true;
+  private lastRenderAt = 0;
+  private readonly intersectionObserver: IntersectionObserver | null = null;
+  private readonly visibilityObserver: MutationObserver | null = null;
+  private inViewport = true;
   private time = 0;
   private lastFrame = 0;
   private yaw = 0;
@@ -90,6 +115,8 @@ export class HumanPreview {
   private gazeY = 0;
   private dragging = false;
   private fabric = new FabricPullSpring();
+  private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly localPull = new THREE.Vector3();
   private zoneEscalator = new InteractionEscalator(6500);
   private hit: ReturnType<typeof pickHumanZone> = null;
   private clickTimer: ReturnType<typeof setTimeout> | null = null;
@@ -99,7 +126,9 @@ export class HumanPreview {
   private readonly gripHint = document.createElement('span');
   private readonly morph: HumanLoading | null = null;
   private readonly loader = document.createElement('div');
-  private readonly onBlur=()=>this.cancelGesture();
+  private readonly onBlur=()=>{ this.windowFocused = false; this.cancelGesture(); };
+  private readonly onFocus=()=>{ this.windowFocused = true; this.wake(); };
+  private readonly onVisibilityChange=()=>{ if (!document.hidden) this.wake(); else this.sleep(); };
   private cancelGesture() {
     this.gesture?.finish(true);
     this.fabric.cancel();
@@ -148,6 +177,7 @@ export class HumanPreview {
         powerPreference: 'high-performance',
       });
       renderer.setClearColor(0x000000, 0);
+      renderer.debug.checkShaderErrors = import.meta.env.DEV && import.meta.env.VITE_SHADER_DEBUG !== '0';
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NoToneMapping;
@@ -180,22 +210,63 @@ export class HumanPreview {
     }
 
     this.resizeObserver = new ResizeObserver(() => {
-      if (!this.disposed) this.resize();
+      if (!this.disposed) {
+        this.resize();
+        if (this.isVisible()) this.wake();
+      }
     });
     this.resizeObserver.observe(this.container);
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.intersectionObserver = new IntersectionObserver((entries) => {
+        this.inViewport = entries.some((e) => e.isIntersecting);
+        if (this.inViewport && this.isVisible()) this.wake();
+        else if (!this.inViewport) this.sleep();
+      });
+      this.intersectionObserver.observe(this.container);
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      this.visibilityObserver = new MutationObserver(() => {
+        if (this.isVisible()) this.wake();
+        else this.sleep();
+      });
+      this.visibilityObserver.observe(this.container, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+    }
+    window.addEventListener('focus', this.onFocus);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     if (this.options.interactive) this.attachPointerControls();
+    this.wake();
+  }
+
+  private wake(): void {
+    if (this.disposed || this.raf || !this.renderer) return;
+    if (!this.isVisible()) return;
+    this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private sleep(): void {
+    if (!this.raf) return;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
   }
 
   /** Load (or keep) the given character and apply its current look options. */
   show(model: HumanModelId, looks?: HumanLookState, force = false): void {
     if (this.disposed || !this.renderer) return;
-    if (looks) this.currentLooks = { ...looks };
+    if (looks) {
+      this.currentLooks = { ...looks };
+      this.cachedRainParams = rainParamsFromLooks(this.currentLooks);
+    }
+    this.wake();
     if (!force && this.currentId === model && (this.status === 'ready' || this.status === 'loading')) {
       if (this.currentBundle && looks) this.currentBundle.applyLook(this.currentLooks);
       return;
     }
+    // Re-opening a cached character: swap synchronously, no network / decode / repair / compile.
+    const cached = !force ? this.bundleCache.get(model) : undefined;
+    if (cached && this.tryShowCached(model, cached)) return;
     this.cancelGesture();
     this.fabric = new FabricPullSpring();
     this.currentId = model;
@@ -206,7 +277,7 @@ export class HumanPreview {
     if (!this.morph) this.container.classList.add('is-swapping');
 
     loader.load(
-      HUMAN_MODEL_URL[model],
+      resolveModelAssetUrl(HUMAN_MODEL_URL[model]),
       async (gltf) => {
         if (this.disposed || token !== this.token) return;
         try {
@@ -216,6 +287,16 @@ export class HumanPreview {
             return;
           }
           bundle.applyLook(this.currentLooks);
+          // Patch + prewarm shaders while the particle state is on screen so the
+          // particle -> solid handoff never stalls on program links / pick variants.
+          this.morph?.prepare(bundle);
+          if (this.renderer && this.camera) {
+            await prewarmHumanBundle(this.renderer, this.camera, bundle, Boolean(this.options.interactive));
+          }
+          if (this.disposed || token !== this.token) {
+            bundle.dispose();
+            return;
+          }
           this.attachBundle(bundle);
           if (this.morph) {
             this.pivot.rotation.y = 0;
@@ -224,6 +305,7 @@ export class HumanPreview {
           }
           this.container.classList.remove('is-swapping');
           this.setStatus('ready');
+          this.wake();
         } catch (err) {
           if (this.disposed || token !== this.token) return;
           console.warn('[lingxi-human-preview] toon upgrade failed', model, err);
@@ -243,10 +325,72 @@ export class HumanPreview {
     );
   }
 
+  /** Retry loading if the current character previously failed (e.g. while cloud sync was in flight). */
+  retryIfError(): void {
+    if (this.disposed || !this.currentId || this.status !== 'error') return;
+    this.show(this.currentId, this.currentLooks, true);
+  }
+
+  /** Invalidate cached bundle for a freshly synced model and reload it if currently active & errored. */
+  handleSyncedModel(model: HumanModelId): void {
+    if (this.disposed) return;
+    const cached = this.bundleCache.get(model);
+    if (cached && this.currentId !== model) {
+      try { cached.bundle.dispose(); } catch { /* ignore */ }
+      this.bundleCache.delete(model);
+    }
+    if (this.currentId === model && this.status === 'error') {
+      this.show(model, this.currentLooks, true);
+    }
+  }
+
+  /**
+   * Synchronously display an already-upgraded bundle + animator + grounding entry.
+   * Returns false if the cached entry is unusable (caller falls back to normal GLB load).
+   */
+  private tryShowCached(
+    model: HumanModelId,
+    entry: {
+      bundle: HumanCharacterBundle;
+      animator: HumanRigAnimator;
+      contact: GroundContact;
+      modelSize: THREE.Vector3;
+      centerOffset: THREE.Vector3;
+    },
+  ): boolean {
+    try {
+      this.cancelGesture();
+      this.fabric = new FabricPullSpring();
+      this.currentId = model;
+      ++this.token; // invalidate any in-flight load for another character
+      this.morph?.cancel();
+      this.stageFx.clear();
+      this.container.classList.remove('is-swapping');
+      const { bundle } = entry;
+      bundle.root.visible = true;
+      this.morph?.prepare(bundle);
+      bundle.applyLook(this.currentLooks);
+      this.attachCachedEntry(entry);
+      this.pivot.rotation.y = 0;
+      this.contact?.alignAndMeasure(this.pivot, bundle.root, -this.modelSize.y * .505);
+      this.setStatus('ready');
+      this.wake();
+      return true;
+    } catch (err) {
+      console.warn('[lingxi-human-preview] cached bundle unusable, reloading', model, err);
+      if (this.currentBundle !== entry.bundle && this.bundleCache.get(model) === entry) {
+        this.bundleCache.delete(model);
+        try { entry.bundle.dispose(); } catch { /* already broken */ }
+      }
+      return false;
+    }
+  }
+
   applyLooks(looks: HumanLookState): void {
     const prev = this.currentLooks;
     const initial = Object.keys(prev).length === 0;
     this.currentLooks = { ...looks };
+    this.cachedRainParams = rainParamsFromLooks(this.currentLooks);
     this.currentBundle?.applyLook(this.currentLooks);
     if (initial || !this.currentAnimator) return;
     const prevHose = prev.hosiery ?? 'black';
@@ -328,12 +472,16 @@ export class HumanPreview {
     this.cancelGesture();
     this.disposed = true;
     window.removeEventListener('blur',this.onBlur);
-    cancelAnimationFrame(this.raf);
+    window.removeEventListener('focus',this.onFocus);
+    document.removeEventListener('visibilitychange',this.onVisibilityChange);
+    this.sleep();
     if (this.clickTimer) {
       clearTimeout(this.clickTimer);
       this.clickTimer = null;
     }
     this.resizeObserver.disconnect();
+    this.intersectionObserver?.disconnect();
+    this.visibilityObserver?.disconnect();
     this.rain?.dispose();
     this.rain = null;
     this.bodyRain3D?.dispose();
@@ -341,7 +489,13 @@ export class HumanPreview {
     this.ultimateFx3D?.dispose();
     this.ultimateFx3D = null;
     this.morph?.dispose();
-    this.currentBundle?.dispose();
+    const cachedBundles = new Set<HumanCharacterBundle>();
+    for (const entry of this.bundleCache.values()) cachedBundles.add(entry.bundle);
+    this.bundleCache.clear();
+    if (this.currentBundle) cachedBundles.add(this.currentBundle);
+    for (const bundle of cachedBundles) {
+      try { bundle.dispose(); } catch { /* already disposed */ }
+    }
     this.currentBundle = null;
     this.currentAnimator = null;
     this.renderer?.dispose();
@@ -363,11 +517,68 @@ export class HumanPreview {
     if (this.currentId) this.options.onStatus?.(status, this.currentId);
   }
 
-  private attachBundle(bundle: HumanCharacterBundle): void {
-    if (this.currentBundle) {
-      this.pivot.remove(this.currentBundle.root);
-      this.currentBundle.dispose();
+  private rememberBundle(entry: {
+    bundle: HumanCharacterBundle;
+    animator: HumanRigAnimator;
+    contact: GroundContact;
+    modelSize: THREE.Vector3;
+    centerOffset: THREE.Vector3;
+  }): void {
+    const id = entry.bundle.characterId as HumanModelId;
+    this.bundleCache.delete(id);
+    this.bundleCache.set(id, entry);
+    for (const [key, item] of this.bundleCache) {
+      if (this.bundleCache.size <= HumanPreview.BUNDLE_CACHE_LIMIT) break;
+      if (item.bundle === this.currentBundle) continue;
+      this.bundleCache.delete(key);
+      try { item.bundle.dispose(); } catch { /* stale GPU resources */ }
     }
+  }
+
+  private attachCachedEntry(entry: {
+    bundle: HumanCharacterBundle;
+    animator: HumanRigAnimator;
+    contact: GroundContact;
+    modelSize: THREE.Vector3;
+    centerOffset: THREE.Vector3;
+  }): void {
+    const { bundle, animator, contact, modelSize, centerOffset } = entry;
+    if (this.currentBundle && this.currentBundle !== bundle) {
+      this.pivot.remove(this.currentBundle.root);
+    }
+    animator.resetForReuse();
+    bundle.root.position.copy(centerOffset);
+    bundle.root.visible = true;
+    animator.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
+    bundle.root.updateMatrixWorld(true);
+    this.modelSize.copy(modelSize);
+    this.pivot.add(bundle.root);
+    this.contact = contact;
+    this.currentBundle = bundle;
+    this.currentAnimator = animator;
+    this.rememberBundle(entry);
+    if (this.options.interactive && this.renderer && this.camera) bundle.preparePicking(this.renderer, this.camera);
+    this.stageFx.entrance(animator);
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.resize();
+    if (this.options.initialFocus && this.options.initialFocus !== 'full') {
+      this.focusPortrait(this.options.initialFocus, true);
+    } else {
+      this.zoom = 1;
+      this.targetZoom = 1;
+      this.panY = 0;
+      this.targetPanY = 0;
+    }
+  }
+
+  private attachBundle(bundle: HumanCharacterBundle): void {
+    if (this.currentBundle && this.currentBundle !== bundle) {
+      this.pivot.remove(this.currentBundle.root);
+    }
+    // A cached bundle keeps the centering offset from its previous attach; re-measure from 0.
+    bundle.root.position.set(0, 0, 0);
+    bundle.root.visible = true;
     const animator = new HumanRigAnimator(bundle);
     // Run one zero-dt update so relaxed bind-pose (e.g. Keqing) is factored into the bounding box
     animator.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
@@ -388,7 +599,8 @@ export class HumanPreview {
 
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    bundle.root.position.set(-center.x, -center.y, -center.z);
+    const centerOffset = new THREE.Vector3(-center.x, -center.y, -center.z);
+    bundle.root.position.copy(centerOffset);
     this.modelSize.set(
       Math.max(0.45, Math.min(1.15, size.x)),
       Math.max(1.25, Math.min(2.05, size.y)),
@@ -397,8 +609,16 @@ export class HumanPreview {
     this.pivot.add(bundle.root);
     const disc = bundle.root.getObjectByName('contact_shadow_disc');
     if (disc) disc.visible = false;
-    this.contact = new GroundContact(bundle.root);
+    const contact = new GroundContact(bundle.root);
+    this.contact = contact;
     this.currentBundle = bundle;
+    this.rememberBundle({
+      bundle,
+      animator,
+      contact,
+      modelSize: this.modelSize.clone(),
+      centerOffset,
+    });
     if (this.options.interactive && this.renderer && this.camera) bundle.preparePicking(this.renderer,this.camera);
     this.currentAnimator = animator;
     this.stageFx.entrance(animator);
@@ -438,6 +658,8 @@ export class HumanPreview {
   private isVisible(): boolean {
     return (
       !document.hidden &&
+      this.inViewport &&
+      !this.container.hidden &&
       this.container.offsetParent !== null &&
       this.container.clientWidth > 1 &&
       this.container.clientHeight > 1
@@ -562,7 +784,6 @@ export class HumanPreview {
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     el.addEventListener('lostpointercapture',end);
-    window.addEventListener('blur',this.onBlur);
     el.addEventListener('wheel', (event) => {
       event.preventDefault();
       const delta = event.deltaY > 0 ? 0.08 : -0.08;
@@ -611,13 +832,17 @@ export class HumanPreview {
   }
 
   private readonly tick = (now: number): void => {
+    this.raf = 0;
     if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.tick);
-    if (!this.renderer || !this.scene || !this.camera || (!this.currentBundle && !this.morph?.active)) return;
     if (!this.isVisible()) {
       this.lastFrame = now;
       return;
     }
+    this.raf = requestAnimationFrame(this.tick);
+    if (!this.renderer || !this.scene || !this.camera || (!this.currentBundle && !this.morph?.active)) return;
+    // Throttle background unfocused Studio window to ~20fps so it does not compete with desktop rendering.
+    if (!this.windowFocused && !this.morph?.active && now - this.lastRenderAt < 50) return;
+    this.lastRenderAt = now;
     const elapsed=Math.min(.25,Math.max(0,(now-this.lastFrame)/1000))||0;
     const dt=Math.min(.05,elapsed);
     this.lastFrame = now;
@@ -643,7 +868,7 @@ export class HumanPreview {
     const windStrength = windU <= 0.04 ? 0 : windU * windU * 1.45;
 
     const pull = this.fabric.step(dt);
-    const delta = pull.displacement.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-this.pivot.rotation.y);
+    const delta = this.localPull.copy(pull.displacement).applyAxisAngle(this.upAxis, -this.pivot.rotation.y);
     this.currentBundle?.setFabricPull(pull.origin,delta,pull.strength, this.fabric.zone === 'hosiery' ? this.fabric.leg : 0, this.fabric.active);
     this.currentAnimator?.update({
       petHeadAmount: this.hit?.zone==='head'?0.85:0,
@@ -667,7 +892,7 @@ export class HumanPreview {
       this.idleYaw += (target - this.idleYaw) * (1 - Math.exp(-dt * 6));
     }
     const rainOn = rainEnabled(this.currentLooks);
-    const rainParams = rainParamsFromLooks(this.currentLooks);
+    const rainParams = this.cachedRainParams;
     this.rain?.setParams(rainParams);
     this.rain?.update(this.paused ? 0 : dt, rainOn);
     const spinExtra = this.currentAnimator?.extraRootYaw ?? 0;

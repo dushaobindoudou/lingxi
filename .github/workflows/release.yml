@@ -65,11 +65,12 @@ jobs:
           npm ci --ignore-scripts
           (cd apps/lingxi && npm ci --ignore-scripts)
 
-      - name: Prepare verified production cat assets
+      - name: Prepare verified production models (cat + humanoid)
         if: steps.gate.outputs.skip != 'true'
         run: |
           node scripts/prepare-realcat-assets.mjs
           node scripts/prepare-kitten-pack-assets.mjs
+          node scripts/prepare-human-models.mjs
 
       # Validate the tagged commit itself; a green main build does not prove this tag passed.
       - name: Contracts and behaviour tests

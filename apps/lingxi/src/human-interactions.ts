@@ -6,6 +6,7 @@ import { selectGarment } from './garment-pick.ts';
 //   - Character-specific persona lines & responses for all 6 partners (zero cat meow/purr leaks!)
 //   - Dedicated humanoid desktop prop modes replacing cat toys (butterfly / breeze / rain / touch)
 import * as THREE from 'three';
+import { resolveModelAssetUrl } from './model-assets.ts';
 import type { HumanModelId } from './data/human-catalogue.ts';
 import type { HumanActionId, HumanExpressionName } from './human-rig-animator.ts';
 
@@ -439,7 +440,7 @@ class SilkSfxPlayer {
     if (!ctx) return null;
     this.loading.add(name);
     try {
-      const res = await fetch(`/human-models/sfx/${name}.wav`);
+      const res = await fetch(resolveModelAssetUrl(`/human-models/sfx/${name}.wav`));
       if (!res.ok) return null;
       const arr = await res.arrayBuffer();
       const buf = await ctx.decodeAudioData(arr);

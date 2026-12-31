@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Dict
 
 from . import tools as lx
 
 logger = logging.getLogger(__name__)
+_LAST_PRE_CALL: Dict[str, float] = {}
 
 
-def _short(text: Any, limit: int = 110) -> str:
-    collapsed = " ".join(str(text or "").split())
-    return collapsed[:limit]
+def _clip_result(text: Any, limit: int = 4000) -> str:
+    raw = str(text or "").strip()
+    if len(raw) <= limit:
+        return raw
+    head = limit // 2
+    tail = limit - head - 3
+    return f"{raw[:head]}...{raw[-tail:]}"
 
 
 def _session_task_id(session_id: Any) -> str:
@@ -53,19 +59,26 @@ def register(ctx):
         lx.ensure_identity()
 
     def pre_llm_call(session_id=None, user_message=None, **kwargs):
-        del kwargs
+        del kwargs, user_message
+        task_id = _session_task_id(session_id)
+        now = time.monotonic()
+        # Deduplicate repeated LLM calls inside one multi-tool turn.
+        if now - _LAST_PRE_CALL.get(task_id, 0.0) < 4.0:
+            return None
+        _LAST_PRE_CALL[task_id] = now
         lx.ensure_identity()
         try:
             lx.request(
                 "POST",
                 "/task-event",
                 {
+                    "agent": lx.AGENT_ID,
                     "provider": lx.AGENT_ID,
+                    "origin": "hook",
                     "state": "running",
                     "kind": "chat",
-                    "mood": "focused",
-                    "taskId": _session_task_id(session_id),
-                    "summary": "Hermes 正在处理用户请求",
+                    "taskId": task_id,
+                    "summary": "Hermes 正在处理请求",
                     **({"session": str(session_id)[:128]} if session_id else {}),
                 },
             )
@@ -75,20 +88,24 @@ def register(ctx):
 
     def post_llm_call(session_id=None, assistant_response=None, **kwargs):
         del kwargs
-        summary = _short(assistant_response)
-        if not summary:
+        result_text = _clip_result(assistant_response)
+        if not result_text:
             return None
+        task_id = _session_task_id(session_id)
+        _LAST_PRE_CALL.pop(task_id, None)
         try:
             lx.request(
                 "POST",
                 "/task-event",
                 {
+                    "agent": lx.AGENT_ID,
                     "provider": lx.AGENT_ID,
+                    "origin": "hook",
                     "state": "completed",
                     "kind": "chat",
-                    "mood": "proud",
-                    "taskId": _session_task_id(session_id),
-                    "summary": summary,
+                    "taskId": task_id,
+                    "summary": "本轮回复结束",
+                    "result": result_text,
                     **({"session": str(session_id)[:128]} if session_id else {}),
                 },
             )

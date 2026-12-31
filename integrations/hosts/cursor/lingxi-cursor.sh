@@ -23,7 +23,7 @@ esac
 
 (
   if [ "${EVENT}" = "sessionStart" ]; then
-    lx_up() { curl -s -m 1 --noproxy '*' -o /dev/null http://127.0.0.1:47811/health; }
+    lx_up() { curl -s -m 1 --noproxy '*' -o /dev/null "http://127.0.0.1:${LINGXI_PORT:-47811}/health"; }
     lx_up || {
       case "${LINGXI_AUTOSTART:-1}" in
         0|false|no) exit 0 ;;

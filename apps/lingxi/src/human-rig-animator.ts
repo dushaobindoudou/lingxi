@@ -288,6 +288,7 @@ export class HumanRigAnimator {
   readonly legLength: number;
   private readonly legs: {leg:LimbChain;arm?:LimbChain;left:boolean}[]=[];
   private readonly coreBones: THREE.Object3D[] = [];
+  private readonly symBones = new Set<THREE.Object3D>();
 
   private time = 0;
   private gazeYaw = 0;
@@ -358,7 +359,9 @@ export class HumanRigAnimator {
     this.armLeftSign = leftSign;
 
     // Reference silhouette: the skirt hem and legs are narrower than the raw bind pose.
-    if (this.isKeqingBindPose) {
+    // Guard with a flag on root.userData so reusing a cached bundle can never compound scales.
+    if (this.isKeqingBindPose && !bundle.root.userData.__lxKeqingSlimmed) {
+      bundle.root.userData.__lxKeqingSlimmed = true;
       const hemGrid = byNorm.get(normBoneKey('HemGrid'));
       if (hemGrid) hemGrid.scale.set(hemGrid.scale.x * 0.94, hemGrid.scale.y, hemGrid.scale.z);
       const legSlim = 0.92;
@@ -418,6 +421,18 @@ export class HumanRigAnimator {
     ];
     for (const b of coreOrdered) {
       if (b) this.coreBones.push(b);
+    }
+    for (const b of [
+      this.bones.hips,
+      this.bones.spine,
+      this.bones.thighL,
+      this.bones.thighR,
+      this.bones.calfL,
+      this.bones.calfR,
+      this.bones.footL,
+      this.bones.footR,
+    ]) {
+      if (b) this.symBones.add(b);
     }
 
     const allTrackedSet = new Set<THREE.Object3D>(this.coreBones);
@@ -533,13 +548,39 @@ export class HumanRigAnimator {
     return this.spinExtraYaw;
   }
 
+  /** Reset pose, expression, active actions and cloth simulation when reusing a cached bundle. */
+  resetForReuse(): void {
+    this.time = 0;
+    this.gazeYaw = 0;
+    this.gazePitch = 0;
+    this.blinkTimer = 2.4;
+    this.blinkProgress = -1;
+    this.activeAction = null;
+    this.activeMicro = null;
+    this.lastMicro = undefined;
+    this.nextMicroIn = 2.8;
+    this.expression = { name: '安然', holdUntil: 0 };
+    this.blushLevel = 0;
+    this.spinExtraYaw = 0;
+    this.petHeadSmooth = 0;
+    this.hasPrevFrame = false;
+    this.resetTrackedBones(0);
+    for (const [b, q] of this.restQuats) this.prevQuats.get(b)?.copy(q);
+    for (const [b, p] of this.restPos) this.prevPos.get(b)?.copy(p);
+    this.clothPhysics.reset();
+    this.bundle.root.updateMatrixWorld(true);
+  }
+
   getHeadWorldPosition(out = new THREE.Vector3()): THREE.Vector3 {
     if (this.bones.head) {
       this.bones.head.getWorldPosition(_tmpHeadPos);
-      return out.copy(_tmpHeadPos).add(new THREE.Vector3(0, 0.24, 0));
+      out.copy(_tmpHeadPos);
+      out.y += 0.24;
+      return out;
     }
     this.bundle.root.getWorldPosition(out);
-    return out.add(new THREE.Vector3(0, 1.55, 0));
+    out.y += 1.55;
+    return out;
   }
 
   getFeetRootLocalPositions(leftOut: THREE.Vector3, rightOut: THREE.Vector3): boolean {
@@ -554,19 +595,9 @@ export class HumanRigAnimator {
   private resetTrackedBones(symBlend: number): void {
     // Only blend lower body + pelvis into symmetrical bind pose while walking/running so showcase
     // asymmetry never causes limping, while keeping upper-body showcase elegance natural!
-    const symBones = new Set<THREE.Object3D | undefined>([
-      this.bones.hips,
-      this.bones.spine,
-      this.bones.thighL,
-      this.bones.thighR,
-      this.bones.calfL,
-      this.bones.calfR,
-      this.bones.footL,
-      this.bones.footR,
-    ]);
     for (const [b, q] of this.restQuats) {
       b.quaternion.copy(q);
-      if (symBlend > 0.005 && symBones.has(b)) {
+      if (symBlend > 0.005 && this.symBones.has(b)) {
         const bq = this.bindQuats.get(b);
         if (bq) b.quaternion.slerp(bq, symBlend);
       }

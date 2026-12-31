@@ -17,6 +17,7 @@ const COPIES = {
     'integrations/hosts/claude/scripts/lib.sh',
     'integrations/hosts/codex/plugin/scripts/lib.sh',
     'integrations/hosts/doubao/plugin/scripts/lib.sh',
+    'integrations/hosts/dsh/plugin/scripts/lib.sh',
     'integrations/hosts/workbuddy/plugin/scripts/lib.sh',
     'packages/mcp-server/scripts/lib.sh',
     'integrations/hosts/workbuddy/marketplace/lingxi-desktop-cat/scripts/lib.sh',
@@ -25,6 +26,7 @@ const COPIES = {
     'integrations/hosts/claude/scripts/install-app.sh',
     'integrations/hosts/codex/plugin/scripts/install-app.sh',
     'integrations/hosts/doubao/plugin/scripts/install-app.sh',
+    'integrations/hosts/dsh/plugin/scripts/install-app.sh',
     'integrations/hosts/workbuddy/plugin/scripts/install-app.sh',
     'packages/mcp-server/scripts/install-app.sh',
     'integrations/hosts/workbuddy/marketplace/lingxi-desktop-cat/scripts/install-app.sh',
@@ -40,11 +42,12 @@ const COPIES = {
     'integrations/hosts/doubao/scripts/lingxi-cli',
     'packages/mcp-server/bin/lingxi',
   ],
-  // The npm package is published without the repository: it must carry the licence it is under.
-  'LICENSE.md': ['packages/mcp-server/LICENSE.md', 'integrations/hosts/claude/LICENSE.md',
-    'integrations/hosts/codex/plugin/LICENSE.md', 'integrations/hosts/workbuddy/plugin/LICENSE.md'],
   'integrations/skills/lingxi/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi/SKILL.md'],
-  'integrations/skills/lingxi-authoring/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi-authoring/SKILL.md'],
+  'integrations/skills/lingxi-authoring/SKILL.md': [
+    'integrations/hosts/claude/skills/lingxi-authoring/SKILL.md',
+    'integrations/hosts/codex/plugin/skills/lingxi-authoring/SKILL.md',
+    'integrations/hosts/workbuddy/plugin/skills/lingxi-authoring/SKILL.md',
+  ],
   'integrations/hosts/codex/skills/lingxi-codex/SKILL.md': ['integrations/hosts/codex/plugin/skills/lingxi-codex/SKILL.md'],
   'integrations/skills/lingxi-health/SKILL.md': [
     'integrations/hosts/claude/skills/lingxi-health/SKILL.md',
@@ -81,11 +84,13 @@ test('copies of executables stay executable', () => {
   }
 });
 
-test('the Codex plugin carries every module of the MCP server, unchanged', () => {
+test('the Codex and AGY plugins carry every module of the MCP server, unchanged', () => {
   const source = 'packages/mcp-server/src/';
-  for (const file of readdirSync(join(REPO, source)).filter((f) => f.endsWith('.mjs'))) {
-    assert.equal(read(`integrations/hosts/codex/plugin/mcp/${file}`), read(source + file),
-      `run: cp packages/mcp-server/src/*.mjs integrations/hosts/codex/plugin/mcp/`);
+  for (const dest of ['integrations/hosts/codex/plugin/mcp/', 'integrations/hosts/agy/plugin/mcp/']) {
+    for (const file of readdirSync(join(REPO, source)).filter((f) => f.endsWith('.mjs'))) {
+      assert.equal(read(`${dest}${file}`), read(source + file),
+        `run: cp packages/mcp-server/src/*.mjs ${dest}`);
+    }
   }
 });
 

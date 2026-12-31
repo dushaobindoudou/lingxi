@@ -205,7 +205,7 @@ install_skill() {
     note "会软链 ${dest} → ${src}"
     return 0
   fi
-  rm -f "${dest}"
+  rm -rf "${dest}"
   ln -s "${src}" "${dest}"
   log "${dest} → ${src}"
 }

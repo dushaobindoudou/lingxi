@@ -13,7 +13,8 @@
 # file the app writes on first run, so there is nothing to configure.
 #
 # Usage:
-#   lingxi up                                  # THE CHECK: running? if not, start it and wait
+#   lingxi up                                  # THE CHECK: running? if not, start it and auto-verify setup
+#   lingxi ensure-setup [--force]              # check skills/adapters for all installed agents & auto-install missing ones
 #   lingxi update                              # replace the installed app with the latest GitHub release
 #   lingxi health                              # is it running, where is the token (never starts it)
 #   lingxi capabilities                        # every action / expression / theme, with source
@@ -50,6 +51,8 @@
 #   lingxi recall
 #   lingxi remind <minutes|HH:MM> <text> [--mood M] [--every <minutes>]
 #   lingxi reminders                      # what is set, with ids for unremind
+#   lingxi unremind <id>                  # cancel a reminder by id
+#   lingxi activity                       # recent activity summary
 #   lingxi wellness [--ack <kind>]        # live AI duration/frequency & healthy behavior recommendations
 #   lingxi wellness --nudge [--kind <kind>] [--text "..."] [--force]
 #       # 真正驱动桌面伙伴内置健康提醒（气泡/表情/动作/系统通知，来源「健康关怀」并写入冷却）
@@ -68,6 +71,7 @@
 #   LINGXI_TOKEN_FILE  overrides where the token is read from
 #   LINGXI_AGENT       default `agent` value sent with control calls
 #   LINGXI_AUTOSTART   0 to never start the app for you (default: start it if it is not running)
+#   LINGXI_AUTO_BOOTSTRAP  0 to skip automatic skill/agent completeness check on `lingxi up`
 #
 # Identity otherwise comes from ~/.lingxi/agent.json - see `agent_id` below.
 set -euo pipefail
@@ -505,7 +509,8 @@ host_connected() {
                  "$HOME"/.workbuddy/plugins/*/hooks/hooks.json "$HOME"/.workbuddy/plugins/*/*/hooks/hooks.json ;;
     doubao) [ -f "$HOME/Library/LaunchAgents/com.dushaobin.lingxi.doubao-watch.plist" ] ;;
     agy)    [ -f "$HOME/.gemini/config/plugins/lingxi/plugin.json" ] \
-              || grep -qs 'lingxi' "$HOME/.gemini/antigravity/mcp_config.json" "$HOME/.gemini/antigravity-cli/mcp_config.json" 2>/dev/null ;;
+              || grep -qs 'lingxi' "$HOME/.gemini/config/mcp_config.json" \
+                 "$HOME/.gemini/antigravity/mcp_config.json" "$HOME/.gemini/antigravity-cli/mcp_config.json" 2>/dev/null ;;
     dsh)    grep -qs '"dsh-lingxi"[[:space:]]*:[[:space:]]*"link:' "$HOME"/.dsh/profiles/*/package.json 2>/dev/null ;;
     hermes) [ -f "$HOME/.hermes/plugins/lingxi/plugin.yaml" ] \
               && grep -qsE '^[[:space:]]*-[[:space:]]*lingxi[[:space:]]*$' "$HOME/.hermes/config.yaml" ;;
@@ -608,6 +613,79 @@ connect_scan() {
   printf '\nOFFER: yes %s\n' "$available"
 }
 
+# Check installation completeness across every supported AI host on this machine via the
+# running desktop app's /bootstrap endpoint. When incomplete (or force=1), trigger the app's
+# built-in non-destructive auto-bootstrap so global skills, MCP configs, and host plugins are
+# installed automatically without needing a git checkout or GitHub download.
+auto_ensure_bootstrap() {
+  local force="${1:-0}" verbose="${2:-0}" tok hdr status_json need_run=0 result_json
+  tok="$(token 2>/dev/null || true)"
+  hdr="$(write_headers "$tok")"
+  status_json="$(curl -fsS "${NOPROXY[@]}" --max-time 3 -K "$hdr" "$BASE/bootstrap" 2>/dev/null || true)"
+  if [ -z "$status_json" ]; then
+    rm -f "$hdr"
+    [ "$verbose" = 1 ] && echo "灵犀 /bootstrap 接口暂不可用（可能是旧版应用或桥接未就绪）" >&2
+    return 1
+  fi
+  if [ "$force" = 1 ]; then
+    need_run=1
+  elif command -v python3 >/dev/null 2>&1; then
+    need_run="$(printf '%s' "$status_json" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    print("1" if d.get("complete") is False else "0")
+except Exception:
+    print("0")
+' 2>/dev/null || echo 0)"
+  elif command -v node >/dev/null 2>&1; then
+    need_run="$(printf '%s' "$status_json" | node -e '
+const chunks = [];
+process.stdin.on("data", c => chunks.push(c));
+process.stdin.on("end", () => {
+  try {
+    const d = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    process.stdout.write(d.complete === false ? "1" : "0");
+  } catch { process.stdout.write("0"); }
+});
+' 2>/dev/null || echo 0)"
+  elif printf '%s' "$status_json" | grep -q '"complete":[[:space:]]*false'; then
+    need_run=1
+  fi
+
+  result_json="$status_json"
+  if [ "$need_run" = 1 ]; then
+    result_json="$(curl -fsS "${NOPROXY[@]}" --max-time 25 -K "$hdr" -X POST \
+      -H 'Content-Type: application/json' --data '{}' "$BASE/bootstrap" 2>/dev/null || true)"
+    [ -n "$result_json" ] || result_json="$status_json"
+  fi
+  rm -f "$hdr"
+
+  if [ "$verbose" = 1 ]; then
+    if command -v python3 >/dev/null 2>&1; then
+      printf '%s' "$result_json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+complete = d.get("complete", False)
+repaired = sys.argv[1] == "1"
+prefix = "已自动补全所有支持 Agent 的 skill 与适配" if repaired else "所有已安装 Agent 的 skill 与适配已完整"
+if not complete:
+    prefix = "已执行自动适配，仍有部分宿主需要手动确认"
+print(f"灵犀安装自检：{prefix}（{d.get(\"configuredHostCount\", 0)}/{d.get(\"detectedHostCount\", 0)}）")
+for h in d.get("hosts", []):
+    if not h.get("detected"):
+        continue
+    ok = h.get("skillsInstalled") and (h.get("mcpConfigured") or h.get("id") == "doubao")
+    mark = "✓" if ok else "!"
+    print(f"  {mark} {h.get(\"name\")}  {h.get(\"detail\", \"\")}")
+' "$need_run" 2>/dev/null || printf '%s\n' "$result_json"
+    else
+      printf '%s\n' "$result_json"
+    fi
+  fi
+  return 0
+}
+
 connect_main() {
   local dry=0 all=0 hosts="" id failed=0
   mkdir -p "$CONNECT_DIR"
@@ -629,6 +707,11 @@ connect_main() {
   if [ "$all" = 0 ] && [ -z "$hosts" ]; then connect_scan; return 0; fi
   [ "$(uname -s)" = Darwin ] || die "灵犀只支持 macOS"
   if [ "$all" = 1 ]; then
+    # Run in-app auto-bootstrap first so every detected host gets its skills, MCP config, and
+    # bundled Hermes/DSH plugins offline before falling back to plugin CLIs or GitHub tarballs.
+    if [ "$dry" = 0 ] && bridge_is_up; then
+      auto_ensure_bootstrap 1 >/dev/null 2>&1 || true
+    fi
     for id in $CONNECT_HOSTS; do host_present "$id" && ! host_connected "$id" && hosts="$hosts $id"; done
   fi
   hosts="${hosts# }"
@@ -695,7 +778,8 @@ case "$cmd" in
     printf '\n权限\n'
     if bridge_is_up; then
       who="${ident:-anonymous}"
-      tier="$(curl -s "${NOPROXY[@]}" --max-time 3 -H "Authorization: Bearer $(token 2>/dev/null)" "$BASE/agents" 2>/dev/null \
+      hdr="$(write_headers "$(token 2>/dev/null || true)")"
+      tier="$(curl -s "${NOPROXY[@]}" --max-time 3 -K "$hdr" "$BASE/agents" 2>/dev/null \
         | python3 -c '
 import json,sys
 try: data=json.load(sys.stdin)
@@ -706,6 +790,7 @@ if isinstance(rows, list):
         if isinstance(row, dict) and row.get("id") == sys.argv[1]:
             print(row.get("permission", "")); break
 ' "$who" 2>/dev/null || true)"
+      rm -f "$hdr"
       case "$tier" in
         trusted)   ok "「${who}」是 trusted —— 表演、记忆、提醒、改设置都可以" ;;
         performer) ok "「${who}」是 performer（默认）—— 能表演，不能写记忆/提醒/设置"
@@ -721,7 +806,9 @@ if isinstance(rows, list):
     # Two layers per host (integrations/hosts/PLUGIN-STANDARD.md, 六): the shared lingxi skill and
     # the host's own lingxi-<id>. The system layer alone leaves the model guessing its identity.
     for entry in "Claude Code|$HOME/.claude/skills|claude" "Codex|$HOME/.codex/skills|codex" \
-                 "WorkBuddy|$HOME/.workbuddy/skills|workbuddy" "Cursor|$HOME/.cursor/skills|cursor"; do
+                 "WorkBuddy|$HOME/.workbuddy/skills|workbuddy" "Cursor|$HOME/.cursor/skills|cursor" \
+                 "Antigravity|$HOME/.gemini/skills|agy" "豆包|$HOME/.agents/skills|doubao" \
+                 "Hermes|$HOME/.hermes/skills|hermes" "DSH|$HOME/.dsh/skills|dsh"; do
       host="${entry%%|*}"; rest="${entry#*|}"; dir="${rest%%|*}"; id="${rest#*|}"
       if [ -e "$dir/lingxi" ] && [ -e "$dir/lingxi-$id" ]; then ok "${host}  skill 已装（lingxi + lingxi-${id}）"
       elif [ -e "$dir/lingxi" ]; then note "${host}  只有系统层 lingxi，缺宿主层 lingxi-${id}"
@@ -759,9 +846,34 @@ if isinstance(rows, list):
     # a skill's first step, a hook, an install script. Idempotent: a running app is left alone,
     # a closed one is started without taking focus, and the answer is in the exit code. Every
     # other subcommand already does this on its own; this is for when nothing else needs doing.
-    if bridge_is_up; then printf '%s\n' "灵犀 is running on $BASE"; exit 0; fi
-    start_app || exit 1
-    printf '%s\n' "灵犀 is running on $BASE (started just now)" ;;
+    started_now=0
+    if ! bridge_is_up; then
+      start_app || exit 1
+      started_now=1
+    fi
+    if [ "${LINGXI_AUTO_BOOTSTRAP:-1}" != "0" ]; then
+      auto_ensure_bootstrap 0 >/dev/null 2>&1 || true
+    fi
+    if [ "$started_now" = 1 ]; then
+      printf '%s\n' "灵犀 is running on $BASE (started just now)"
+    else
+      printf '%s\n' "灵犀 is running on $BASE"
+    fi ;;
+
+  ensure-setup|bootstrap)
+    force_bootstrap=0
+    [ "${1:-}" = "--force" ] && force_bootstrap=1
+    if ! bridge_is_up; then
+      start_app || exit 1
+    fi
+    auto_ensure_bootstrap "$force_bootstrap" 1 ;;
+
+  models-sync)
+    if [ "${1:-}" = "--now" ]; then
+      request POST /models/sync '{}'
+    else
+      request GET /models/sync
+    fi ;;
 
   health)
     # Deliberately unauthenticated - this is how you find out where the token lives.
@@ -787,11 +899,11 @@ if isinstance(rows, list):
     reg_logo=""; reg_name="$reg_id"; reg_color=""; reg_badge=""
     while [ $# -gt 0 ]; do
       case "$1" in
-        --logo)  [ -r "${2:-}" ] || die "cannot read logo file: ${2:-<missing>}"
+        --logo)  [ $# -ge 2 ] && [ -r "${2:-}" ] || die "cannot read logo file: ${2:-<missing>}"
                  reg_logo=$(cat "$2"); shift 2 ;;
-        --name)  reg_name="${2:-}"; shift 2 ;;
-        --color) reg_color="${2:-}"; shift 2 ;;
-        --badge) reg_badge="${2:-}"; shift 2 ;;
+        --name)  [ $# -ge 2 ] || die "--name requires a value"; reg_name="$2"; shift 2 ;;
+        --color) [ $# -ge 2 ] || die "--color requires a value"; reg_color="$2"; shift 2 ;;
+        --badge) [ $# -ge 2 ] || die "--badge requires a value"; reg_badge="$2"; shift 2 ;;
         *) die "unknown option: $1" ;;
       esac
     done
@@ -804,7 +916,7 @@ if isinstance(rows, list):
     task_args=()
     while [ $# -gt 0 ]; do
       case "$1" in
-        --action)   task_action="${2:-}"; shift 2 ;;
+        --action)   [ $# -ge 2 ] || die "--action requires a clip id"; task_action="$2"; shift 2 ;;
         --action=*) task_action="${1#--action=}"; shift ;;
         *)          task_args+=("$1"); shift ;;
       esac
@@ -833,7 +945,7 @@ if isinstance(rows, list):
     if [ "$effect_automatic" = true ] && { [ "$effect_enabled" != 1 ] || [ "$effect_ready" != 1 ]; }; then
       printf '%s\n' '自动特效已关闭、不受支持或仍在冷却，本次跳过；不重试、不替用户开启。'
     elif [ "$effect_supported" = 1 ]; then
-      request POST /control "$(json perform="$effect_id" performAutomatic="bool:$effect_automatic" priority="${LINGXI_PRIORITY:-$([ "$effect_automatic" = true ] && echo flavour || echo report)}")"
+      request POST /control "$(json perform="$effect_id" performAutomatic="bool:$effect_automatic" priority="${LINGXI_PRIORITY:-$([ "$effect_automatic" = true ] && echo ambient || echo report)}")"
     else
       request POST /control "$(json perform="$effect_id" priority="${LINGXI_PRIORITY:-report}")"
     fi ;;
@@ -848,8 +960,8 @@ if isinstance(rows, list):
     camera=""; skin=""
     while [ $# -gt 0 ]; do
       case "$1" in
-        --camera) camera="${2:-}"; shift 2 ;;
-        --skin)   skin="${2:-}"; shift 2 ;;
+        --camera) [ $# -ge 2 ] || die "--camera requires a value"; camera="$2"; shift 2 ;;
+        --skin)   [ $# -ge 2 ] || die "--skin requires a value"; skin="$2"; shift 2 ;;
         *) die "usage: lingxi look [--camera X] [--skin Y]" ;;
       esac
     done
@@ -876,26 +988,27 @@ if isinstance(rows, list):
             rem_args=()
             while [ $# -gt 0 ]; do
               case "$1" in
-                --every) rem_every="${2:-0}"; shift 2 ;;
-                --mood)  rem_mood="${2:-}"; shift 2 ;;
+                --every) [ $# -ge 2 ] || die "--every requires minutes"; rem_every="$2"; shift 2 ;;
+                --mood)  [ $# -ge 2 ] || die "--mood requires a mood"; rem_mood="$2"; shift 2 ;;
                 *) rem_args+=("$1"); shift ;;
               esac
             done
+            [ "${#rem_args[@]}" -gt 0 ] || die "usage: lingxi remind <minutes|HH:MM> <text> [--mood M] [--every <minutes>]"
             request POST /reminders "$(json_typed "$when_field" text="${rem_args[*]}" \
               mood="$rem_mood" repeatEveryMinutes="number:$rem_every")" ;;
 
   reminders) request GET /reminders ;;
   wellness)
     if [ "${1:-}" = "--ack" ]; then
-      [ -n "${2:-}" ] || die "usage: lingxi wellness [--ack <calm_down|hydrate|stand_stretch|walk_around|eye_rest|wind_down>]"
+      [ -n "${2:-}" ] || die "usage: lingxi wellness [--ack <calm_down|hydrate|stand_stretch|walk_around|eye_rest|wind_down|break>]"
       request POST /wellness/ack "$(json kind="$2")"
     elif [ "${1:-}" = "--nudge" ]; then
       shift
       nudge_kind=""; nudge_text=""; nudge_force="bool:false"
       while [ $# -gt 0 ]; do
         case "$1" in
-          --kind)  nudge_kind="${2:-}"; shift 2 ;;
-          --text)  nudge_text="${2:-}"; shift 2 ;;
+          --kind)  [ $# -ge 2 ] || die "--kind requires a wellness kind"; nudge_kind="$2"; shift 2 ;;
+          --text)  [ $# -ge 2 ] || die "--text requires text"; nudge_text="$2"; shift 2 ;;
           --force) nudge_force="bool:true"; shift ;;
           *) die "usage: lingxi wellness --nudge [--kind <kind>] [--text \"...\"] [--force]" ;;
         esac
@@ -906,8 +1019,9 @@ if isinstance(rows, list):
     fi ;;
 
   unremind)
-    [ $# -ge 1 ] || die "usage: lingxi unremind <id>   (lingxi raw GET /reminders lists them)"
-    request DELETE "/reminders/$1" ;;
+    [ $# -ge 1 ] || die "usage: lingxi unremind <id>   (lingxi reminders lists them)"
+    encoded_id="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1" 2>/dev/null || printf '%s' "$1")"
+    request DELETE "/reminders/$encoded_id" ;;
 
   reload)
     request POST /control '{"reloadAssets":true}' >/dev/null
@@ -919,7 +1033,7 @@ if isinstance(rows, list):
     request "$1" "$2" "${3:-}" ;;
 
   help|-h|--help)
-    sed -n '3,53p' "$0" | sed 's/^# \{0,1\}//' ;;
+    awk 'NR>=3{if(/^set -euo pipefail/)exit; sub(/^# ?/,""); print}' "$0" ;;
   *)
     die "unknown command: $cmd  (try: lingxi help)" ;;
 esac

@@ -203,7 +203,7 @@ npm publish                                       # publishConfig 已指向官�
 `mcp/` 目录。握手版本测试和插件副本测试必须通过。建议先 `npm pack`，在临时目录解包检查
 握手与工具列表，最后发布这个已验证的 `.tgz`；发布后核对 npm 的版本、latest 和 integrity。
 
-包里的 `scripts/`、`bin/lingxi`、`LICENSE.md` 是副本，`npm test`（根目录）的 `shared-copies` 测试守着它们
+包里的 `scripts/`、`bin/lingxi` 是副本，`npm test`（根目录）的 `shared-copies` 测试守着它们
 和源头一致——测试不过不要发。
 
 ## 6. 排查

@@ -2,7 +2,7 @@
   "release": {
     "repo": "mergedao/wujing-assets",
     "tag": "lingxi-assets-2026-12-30",
-    "note": "私有仓库固定 Release，仅限已授权开发机；第三方模型没有书面再分发授权，见 ASSETS-LICENSE.md"
+    "note": "私有仓库固定 Release，用 scripts/sync-local-assets.mjs 同步"
   },
   "packs": [
     {

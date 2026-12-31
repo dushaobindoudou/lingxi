@@ -20,19 +20,21 @@ const STATES = ['queued', 'running', 'blocked', 'needs_input', 'needs_approval',
 const KINDS = ['build', 'test', 'deploy', 'review', 'search', 'write', 'chat', 'other'];
 const MOODS = ['focused', 'proud', 'tender', 'sad', 'frustrated', 'anxious', 'weary', 'playful', 'curious'];
 const PRIORITIES = ['ambient', 'status', 'report', 'alert'];
-const TOYS = ['yarn', 'feather', 'laser', 'petting', 'none'];
+const TOYS = ['yarn', 'feather', 'laser', 'pet', 'petting', 'none'];
 
-/** 与 CLI/hooks 相同的取 token 方式：0600 文件 + curl -K 配置文件，token 不进 argv。 */
+/** 与 CLI/hooks 相同的取 token 方式：支持 LINGXI_PORT/LINGXI_TOKEN/LINGXI_TOKEN_FILE，默认 0600 文件 + curl -K，token 不进 argv。 */
 function bridgeCommand(method, path, withBody) {
   const parts = [
-    'T=$(cat "$HOME/Library/Application Support/com.dushaobin.lingxi-desktop/bridge-token" 2>/dev/null)',
+    'P="${LINGXI_PORT:-' + LINGXI_PORT + '}"',
+    'TF="${LINGXI_TOKEN_FILE:-$HOME/Library/Application Support/com.dushaobin.lingxi-desktop/bridge-token}"',
+    'T="${LINGXI_TOKEN:-$(cat "$TF" 2>/dev/null)}"',
     'H=$(mktemp) || exit 9',
     'printf \'header = "Authorization: Bearer %s"\\n\' "$T" > "$H"',
     // `agent` in the body covers /control and /task-event; /memory and /reminders read the
     // tier off this header. Sending both means the two paths cannot disagree about who we are.
     // --noproxy: curl hands even 127.0.0.1 to an exported http_proxy, and a local proxy answers
     // with a 502 page - which would come back here looking like a reply.
-    "curl -s -m 3 --noproxy '*' -K \"$H\" -X " + method + " http://127.0.0.1:" + LINGXI_PORT + path +
+    "curl -s -m 3 --noproxy '*' -K \"$H\" -X " + method + ' "http://127.0.0.1:$P' + path + '"' +
       " -H 'Content-Type: application/json' -H 'X-Lingxi-Agent: " + AGENT_ID + "'",
   ];
   // 必须跟在同一段 curl 里：拼成独立语句会变成 `curl; --data-binary @-`，curl 发空 body。
@@ -238,7 +240,7 @@ function summariseCapabilities(caps) {
     if (!list || !list.map) return [];
     return list.map(pick);
   }
-  return {
+  const out = {
     actions: rows(caps.actions, function (a) {
       return { id: a.id, name: a.name, category: a.category, duration: a.duration, source: a.source };
     }),
@@ -252,6 +254,10 @@ function summariseCapabilities(caps) {
     skins: rows(caps.skins, function (s) { return { id: s.id, name: s.name, source: s.source }; }),
     autoEffects: caps.autoEffects || null,
   };
+  ['humanLines', 'style', 'form', 'model', 'coat', 'expectedForm', 'expectedHumanModel', 'stale', 'accessories'].forEach(function (k) {
+    if (caps[k] !== undefined) out[k] = caps[k];
+  });
+  return out;
 }
 
 function priorityOf(args, fallback) {
@@ -569,6 +575,7 @@ function buildTools(ctx) {
           form: { type: 'string', enum: ['cat', 'human'] },
           humanModel: { type: 'string' },
           humanLooks: { type: 'object' },
+          humanName: { type: 'string' },
           kittenModel: { type: 'string' },
           kittenCoat: { type: 'string' },
           accessory: { type: 'string' },
@@ -577,7 +584,7 @@ function buildTools(ctx) {
       },
       execute: async function (args) {
         const body = { agent: AGENT_ID };
-        ['camera', 'skin', 'form', 'humanModel', 'humanLooks', 'kittenModel', 'kittenCoat', 'accessory'].forEach(function (k) {
+        ['camera', 'skin', 'form', 'humanModel', 'humanLooks', 'humanName', 'kittenModel', 'kittenCoat', 'accessory'].forEach(function (k) {
           if (args && args[k] !== undefined) body[k] = args[k];
         });
         if (Object.keys(body).length <= 1) return { ok: false, error: 'Give at least one appearance field.' };
@@ -673,6 +680,7 @@ function buildTools(ctx) {
           taskId: { type: 'string', minLength: 1, description: '必填且稳定的任务标识；同一任务从开始到结束始终用同一个' },
           session: { type: 'string', maxLength: 128, description: '真实会话 id；不知道就不要传' },
           progress: { type: 'number', description: '0..1，用于长任务的过半提醒' },
+          action: { type: 'string', maxLength: 64, description: '可选：重要里程碑/交付时从 lingxi_capabilities 点名一个动作（每次任务最多一次）' },
         },
         required: ['state', 'taskId', 'summary'],
         additionalProperties: true,
@@ -690,6 +698,7 @@ function buildTools(ctx) {
           if (args.mood) payload.mood = args.mood;
           if (args.progress !== undefined) payload.progress = args.progress;
           if (args.session) payload.session = args.session;
+          if (args.action) payload.action = args.action;
           return callBridge(ctx, 'POST', '/task-event', payload);
         });
       },

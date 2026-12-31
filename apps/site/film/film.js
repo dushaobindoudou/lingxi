@@ -69,7 +69,7 @@
       s5title: ['演出圆满落幕，', '把灵犀带回桌面。'],
       s5sub: 'macOS 通用版，支持 Apple 芯片与 Intel，免费下载。',
       cta: '下载 macOS 版 ↓',
-      meta: 'macOS 12+ · Apple 芯片与 Intel · PolyForm Noncommercial',
+      meta: 'macOS 12+ · Apple 芯片与 Intel',
       posterHint: 'zh',
     },
     en: {
@@ -100,7 +100,7 @@
       s5title: ['Curtain call.', 'Take Lingxi home.'],
       s5sub: 'Universal macOS build for Apple silicon and Intel. Free to download.',
       cta: 'Download for Mac ↓',
-      meta: 'macOS 12+ · Apple silicon & Intel · PolyForm Noncommercial',
+      meta: 'macOS 12+ · Apple silicon & Intel',
       posterHint: 'en',
     },
   };

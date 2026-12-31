@@ -37,6 +37,7 @@ mod voice;
 mod kitten;
 mod health_plan;
 mod bootstrap;
+mod model_sync;
 
 /// Read-only trust check, never prompting. Mouse tracking needs no permission;
 /// the optional focused-input avoidance does. Its dedicated UI button is the only
@@ -5129,6 +5130,67 @@ fn next_due(previous_due: u64, every_minutes: u64, now: u64) -> u64 {
 ///
 /// Returns the text actually shown; records the nudge so the 25-minute cooldown is honoured
 /// across the auto loop and every connected agent.
+fn percent_decode_segment(raw: &str) -> Result<String, String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("incomplete percent-encoding".to_string());
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .map_err(|_| "invalid percent-encoding".to_string())?;
+            let val = u8::from_str_radix(hex, 16)
+                .map_err(|_| "invalid percent-encoding".to_string())?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid UTF-8 in reminder id".to_string())
+}
+
+fn refuse_observer_action(
+    app: &tauri::AppHandle,
+    request: &tiny_http::Request,
+    body: Option<&serde_json::Value>,
+    surface: &str,
+) -> Option<tiny_http::Response<std::io::Cursor<Vec<u8>>>> {
+    let id = write_caller_id(request, body);
+    let registry = app.state::<AgentRegistry>();
+    let permission = registry.permission_of(&id);
+    if !permission.may_perform() {
+        let reason = format!(
+            "「{id}」的权限档位是 {}（只读），不能调用 {surface}。要放行，去 主界面 → Agent 接入 →「权限与日志」把它改成 performer 或 trusted。",
+            permission.as_str()
+        );
+        registry.record(&id, surface, "write".to_string(), "denied", Some(reason.clone()));
+        return Some(json_response(
+            403,
+            serde_json::json!({ "ok": false, "reason": "permission", "rejected": [reason] }).to_string(),
+        ));
+    }
+    None
+}
+
+fn wellness_action_for_form(app: &tauri::AppHandle, cat_action: &'static str) -> &'static str {
+    let is_human = app
+        .try_state::<TrayState>()
+        .is_some_and(|s| *s.form.lock().unwrap() == "human");
+    if !is_human {
+        return cat_action;
+    }
+    match cat_action {
+        "head-bump" => "wave",
+        "stretch-front" | "yawn" => "relax",
+        "slow-blink" => "wink-tilt",
+        _ => "bow",
+    }
+}
+
 fn deliver_wellness_nudge(
     app: &tauri::AppHandle,
     rec: &health_plan::WellnessRecommendation,
@@ -5151,7 +5213,8 @@ fn deliver_wellness_nudge(
         "play-expression",
         serde_json::json!({ "name": "温柔", "holdMs": 5000 }),
     );
-    let _ = app.emit("play-action", serde_json::json!({ "id": rec.action }));
+    let action_id = wellness_action_for_form(app, rec.action);
+    let _ = app.emit("play-action", serde_json::json!({ "id": action_id }));
     let _ = app.emit(
         "say",
         serde_json::json!({
@@ -5203,9 +5266,21 @@ fn wellness_nudge_response(
         .and_then(|v| v.get("force"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    if force {
+    {
         let registry = app.state::<AgentRegistry>();
-        if !registry.permission_of(&caller).may_write_settings() {
+        let perm = registry.permission_of(&caller);
+        if !perm.may_perform() {
+            let reason = format!(
+                "「{caller}」的权限档位是 {}（只读），不能触发健康提醒；请去 主界面 → Agent 接入 →「权限与日志」把它改成 performer 或 trusted。",
+                perm.as_str()
+            );
+            registry.record(&caller, "/wellness/nudge", "write".to_string(), "denied", Some(reason.clone()));
+            return json_response(
+                403,
+                serde_json::json!({ "ok": false, "delivered": false, "reason": "permission", "rejected": [reason] }).to_string(),
+            );
+        }
+        if force && !perm.may_write_settings() {
             let reason = format!(
                 "「{caller}」的权限档位不能强制绕过健康提醒冷却；请改用不带 force 的提醒，或去 主界面 → Agent 接入 →「权限与日志」把它改成 trusted。"
             );
@@ -5957,6 +6032,50 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                     let snap = app.state::<health_plan::WellnessTracker>().snapshot(now_millis());
                     json_response(200, wellness_json(&app, &snap).to_string())
                 }
+                // --- bootstrap & model sync: let CLI/MCP/skills verify installation completeness
+                // and trigger in-app auto-adaptation for every supported agent on this machine ---
+                (tiny_http::Method::Get, "/bootstrap") => {
+                    json_response(200, bootstrap::status_json_for_app(&app).to_string())
+                }
+                (tiny_http::Method::Post, "/bootstrap") => {
+                    let body = read_body_capped(&mut request);
+                    let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+                    if let Some(refusal) = refuse_observer_action(&app, &request, parsed.as_ref(), "/bootstrap") {
+                        request.respond(refusal).ok();
+                        continue;
+                    }
+                    let caller = write_caller_id(&request, parsed.as_ref());
+                    match bootstrap::run_bootstrap_for_app(&app) {
+                        Ok(report) => {
+                            app.state::<AgentRegistry>().record(
+                                &caller,
+                                "/bootstrap",
+                                format!("hosts={}/{}", report.configured_host_count, report.detected_host_count),
+                                "applied",
+                                None,
+                            );
+                            json_response(200, bootstrap::status_json_for_app(&app).to_string())
+                        }
+                        Err(err) => json_response(
+                            500,
+                            serde_json::json!({ "ok": false, "error": err }).to_string(),
+                        ),
+                    }
+                }
+                (tiny_http::Method::Get, "/models/sync") => {
+                    let snap = model_sync::get_model_sync_status(app.clone());
+                    json_response(200, serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()))
+                }
+                (tiny_http::Method::Post, "/models/sync") => {
+                    let body = read_body_capped(&mut request);
+                    let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+                    if let Some(refusal) = refuse_observer_action(&app, &request, parsed.as_ref(), "/models/sync") {
+                        request.respond(refusal).ok();
+                        continue;
+                    }
+                    let snap = model_sync::sync_models_now(app.clone());
+                    json_response(200, serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()))
+                }
                 // On-demand built-in health reminder, callable by any connected agent (CLI/MCP).
                 // Without force it shares the automatic loop's cooldown; force requires trusted.
                 (tiny_http::Method::Post, "/wellness/nudge") => {
@@ -5965,13 +6084,20 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                 }
                 (tiny_http::Method::Post, "/wellness/ack") => {
                     let body = read_body_capped(&mut request);
-                    let kind = serde_json::from_str::<serde_json::Value>(&body)
-                        .ok()
+                    let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+                    if let Some(refusal) = refuse_observer_action(&app, &request, parsed.as_ref(), "/wellness/ack") {
+                        request.respond(refusal).ok();
+                        continue;
+                    }
+                    let caller = write_caller_id(&request, parsed.as_ref());
+                    let kind = parsed
+                        .as_ref()
                         .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
                         .unwrap_or_else(|| "general".to_string());
                     let now = now_millis();
                     let tracker = app.state::<health_plan::WellnessTracker>();
                     tracker.record_nudge(now, &kind);
+                    app.state::<AgentRegistry>().record(&caller, "/wellness/ack", kind, "applied", None);
                     let snap = tracker.snapshot(now);
                     json_response(200, wellness_json(&app, &snap).to_string())
                 }
@@ -5979,7 +6105,29 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                 // when the plan changes, and nothing could remove one before - GET listed them and
                 // POST made more.
                 (tiny_http::Method::Delete, path) if path.starts_with("/reminders/") => {
-                    let id = path.trim_start_matches("/reminders/");
+                    if let Some(refusal) = refuse_untrusted_write(&app, &request, None, "reminders") {
+                        request.respond(refusal).ok();
+                        continue;
+                    }
+                    let raw_id = path.trim_start_matches("/reminders/");
+                    let id = match percent_decode_segment(raw_id) {
+                        Ok(decoded) if !decoded.is_empty() => decoded,
+                        Ok(_) => {
+                            request
+                                .respond(json_response(400, "{\"ok\":false,\"error\":\"reminder id is required\"}".to_string()))
+                                .ok();
+                            continue;
+                        }
+                        Err(err) => {
+                            request
+                                .respond(json_response(
+                                    400,
+                                    serde_json::json!({ "ok": false, "error": err }).to_string(),
+                                ))
+                                .ok();
+                            continue;
+                        }
+                    };
                     let state = app.state::<MemoryState>();
                     let removed = {
                         let mut reminders = state.reminders.lock().unwrap();
@@ -6104,16 +6252,24 @@ fn spawn_perception_server(app: tauri::AppHandle) {
                 (tiny_http::Method::Post, "/intent") => {
                     let body = read_body_capped(&mut request);
                     match serde_json::from_str::<serde_json::Value>(&body) {
-                        Ok(intent) => match validate_intent(&intent) {
-                            Ok(()) => {
-                                let _ = app.emit("ai-intent", intent);
-                                json_response(200, "{\"ok\":true}".to_string())
+                        Ok(intent) => {
+                            if let Some(refusal) = refuse_observer_action(&app, &request, Some(&intent), "/intent") {
+                                request.respond(refusal).ok();
+                                continue;
                             }
-                            Err(message) => json_response(
-                                400,
-                                serde_json::json!({ "ok": false, "error": message }).to_string(),
-                            ),
-                        },
+                            let caller = write_caller_id(&request, Some(&intent));
+                            match validate_intent(&intent) {
+                                Ok(()) => {
+                                    app.state::<AgentRegistry>().record(&caller, "/intent", "move".to_string(), "applied", None);
+                                    let _ = app.emit("ai-intent", intent);
+                                    json_response(200, "{\"ok\":true}".to_string())
+                                }
+                                Err(message) => json_response(
+                                    400,
+                                    serde_json::json!({ "ok": false, "error": message }).to_string(),
+                                ),
+                            }
+                        }
                         Err(e) => json_response(400, format!("{{\"error\":\"invalid JSON body: {e}\"}}")),
                     }
                 }
@@ -8242,10 +8398,14 @@ fn build_management_window(app: &tauri::AppHandle, route: Option<String>) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("lingxi-models", model_sync::handle_protocol_request)
         .manage(kitten::Runtime::default())
+        .manage(model_sync::ModelSyncState::default())
         .invoke_handler(tauri::generate_handler![
             kitten::kitten_frame,
             kitten::stop_kitten,
+            model_sync::get_model_sync_status,
+            model_sync::sync_models_now,
             health_plan::set_health_plan,
             health_plan::get_wellness_summary,
             health_plan::ack_wellness_break,
@@ -8511,6 +8671,7 @@ pub fn run() {
             if !kitten_preview {
                 spawn_perception_server(app.handle().clone());
                 bootstrap::spawn_startup_bootstrap(app.handle().clone(), installed_cli_path);
+                model_sync::spawn_startup_sync(app.handle().clone());
             }
 
             Ok(())

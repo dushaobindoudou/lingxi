@@ -71,7 +71,3 @@ LINGXI_AGENT=codex npx -p lingxi-mcp lingxi task completed test proud "测试全
 | `LINGXI_AUTOINSTALL=0` | 应用没装时不要自动安装 |
 | `LINGXI_AUTOSTART=0` | 应用没开时不要启动它（也不安装） |
 | `LINGXI_PORT` | 应用桥接端口，默认 47811 |
-
-## 许可
-
-PolyForm Noncommercial 1.0.0，附来源标注要求，见 [LICENSE.md](LICENSE.md)。商业使用需另行授权。

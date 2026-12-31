@@ -2352,7 +2352,7 @@ async function run() {
   while (!window.__catToy?.ready) {
     const error = document.querySelector('#error');
     if (error && !error.hidden) throw Error(error.textContent);
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await new Promise(resolve => setTimeout(resolve, 15));
   }
   const cat = window.__catToy;
   const apply = drive(cat);
@@ -2364,7 +2364,8 @@ async function run() {
   canvas.style.height = `${renderH}px`;
   const compCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(renderW, renderH) : null;
   const compCtx = compCanvas ? compCanvas.getContext('2d') : null;
-  await cat.frames(4);
+  // main.js already rendered frame 0; one warm-up frame is enough before handshake.
+  await cat.frames(1);
   let body = new Uint8Array();
   for (;;) {
     const response = await fetch('./frame', { method: 'POST', body });
@@ -2393,11 +2394,13 @@ async function run() {
       compCtx.drawImage(canvas, 0, 0, renderW, renderH);
       cat.toy.render();
       compCtx.drawImage(toyCanvas, 0, 0, renderW, renderH);
-      body = await compCanvas.convertToBlob({ type: 'image/webp', quality: 0.78 }).catch(() => compCanvas.convertToBlob({ type: 'image/png' }));
+      body = await compCanvas.convertToBlob({ type: 'image/png' }).catch(() => null);
     } else {
-      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', input.preview ? 0.96 : 0.78));
+      // PNG lossless encode is ~3-8x faster than WebP on the main thread here; the frame is
+      // read locally over loopback (a few tens of KB), so encode time, not bytes, sets the FPS.
+      body = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       if (!body || !body.size) {
-        body = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        body = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
       }
     }
     await done;

@@ -972,10 +972,10 @@ export function createKittenRenderer(
           applyCanvasTransform(framePos, frameAnchorY);
         }
         const maskNow = performance.now();
-        // Skip synchronous CPU getImageData readback during active walking unless cursor is over
-        // the canvas (eliminates WKWebView hit-mask stalls while keeping hover/click crisp).
-        const maskInterval = isMoving && !lastCursorInsideCanvas ? 450 : 140;
-        if (!hitAlpha || switchingModel || lastCursorInsideCanvas || maskNow - lastHitMaskAt >= maskInterval) {
+        // Throttle synchronous CPU getImageData readback even while hovering so high-rate
+        // frames don't stall WKWebView every frame, while keeping hover/click masks responsive.
+        const maskInterval = lastCursorInsideCanvas ? 110 : isMoving ? 450 : 180;
+        if (!hitAlpha || switchingModel || maskNow - lastHitMaskAt >= maskInterval) {
           refreshHitMask(image);
           lastHitMaskAt = maskNow;
         }

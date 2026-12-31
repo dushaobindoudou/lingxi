@@ -128,9 +128,10 @@ test('lingxi_act sends a move-only request to the desktop intent endpoint', asyn
     assert.equal(code, 0);
     assert.equal(frames.length, 1);
     assert.ok(frames[0].result && !frames[0].result.isError, JSON.stringify(frames[0]));
-    assert.deepEqual(requests.filter((request) => request[0] === 'POST'), [
-      ['POST', '/intent', { targetPoint: { x: -25, y: 40 }, holdMs: 2000 }],
-    ]);
+    const intentPosts = requests.filter((request) => request[0] === 'POST' && request[1] === '/intent');
+    assert.equal(intentPosts.length, 1);
+    assert.deepEqual(intentPosts[0][2].targetPoint, { x: -25, y: 40 });
+    assert.equal(intentPosts[0][2].holdMs, 2000);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

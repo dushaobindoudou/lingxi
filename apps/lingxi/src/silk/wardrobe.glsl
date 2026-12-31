@@ -1,5 +1,5 @@
-// GLSL ES port of LcL-SilkAndShade @ 773b9191, Copyright (c) 2026 Li ChangLong (csdjk)
-// MIT license in LICENSE.txt. LegChart, WardrobeRain, Stocking, StockingThreads,
+// GLSL ES port of LcL-SilkAndShade @ 773b9191.
+// LegChart, WardrobeRain, Stocking, StockingThreads,
 // HosieryMotif and ToonBody.ShadeHosiery. One skinned layer in Lingxi.
 uniform vec4 _RainDrops, _RainSurface, _Hose, _HoseTrim, _KnitBreak, _KnitAnchor;
 #define _HoseHemOffset (min(uHoseHem.yx,vec2(_HoseTop)) - _HoseTop)

@@ -506,8 +506,8 @@ const CSS = `
   background: var(--bubble-glass-bg, var(--bubble-bg));
   border: var(--bubble-border-width, 1px) solid var(--bubble-border, #ffffffa8);
   outline: none;
-  -webkit-backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
-  backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  -webkit-backdrop-filter: saturate(135%) blur(var(--bubble-glass-blur, 0px));
+  backdrop-filter: saturate(135%) blur(var(--bubble-glass-blur, 0px));
   box-shadow:
     inset 0 1px 0 var(--bubble-rim-top, transparent),
     inset 1px 0 1px var(--bubble-rim-left), inset -1px 0 1px var(--bubble-rim-right),
@@ -517,9 +517,27 @@ const CSS = `
   text-shadow: var(--bubble-text-shadow, none);
   animation: var(--enter) var(--pace) cubic-bezier(.2,.75,.22,1) backwards;
 }
+.lingxi-fx-bubble.variant-liquid-glass.appearance-light {
+  /* Keep crisp ink and unmistakable frame separation even over bright white desktop apps. */
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.96), rgba(244, 248, 255, 0.93) 62%, rgba(255, 255, 255, 0.95));
+  color: #0c121b;
+  text-shadow: none;
+  box-shadow:
+    inset 0 1px 0 var(--bubble-rim-top, transparent),
+    inset 1px 0 1px var(--bubble-rim-left), inset -1px 0 1px var(--bubble-rim-right),
+    inset 0 -1px 0 var(--bubble-rim-bottom, transparent),
+    0 0 0 1px rgba(15, 23, 42, 0.16),
+    0 3px 10px rgba(15, 23, 42, 0.14),
+    0 10px 26px rgba(15, 23, 42, 0.14);
+}
+.lingxi-fx-bubble.variant-liquid-glass.appearance-light .lingxi-bubble-source {
+  color: #0c121b;
+}
 .lingxi-fx-bubble.variant-liquid-glass.appearance-dark {
   --bubble-rim-left: #ffffff30;
   --bubble-rim-right: #ffffff1a;
+  -webkit-backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
+  backdrop-filter: saturate(135%) brightness(1.025) blur(var(--bubble-glass-blur, 0px));
 }
 .lingxi-fx-bubble.variant-liquid-glass::before {
   content: "";

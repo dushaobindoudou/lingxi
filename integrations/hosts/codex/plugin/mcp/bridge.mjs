@@ -224,10 +224,56 @@ let startedByUs = false;
  * handshake must not wait on a GUI app, and a tool call that arrives mid-boot joins this same
  * attempt through `startAttempt` rather than starting a second one. Honours LINGXI_AUTOSTART=0.
  */
+let bootstrapChecked = false;
+
+/**
+ * Best-effort completeness check against the running desktop app: if any global skill, MCP
+ * launcher, or detected AI agent host on this machine is missing skills/adapters, trigger the
+ * app's built-in non-destructive auto-bootstrap once per MCP server process.
+ * Aborts immediately when stdin closes so short-lived probes exit without delay.
+ */
+export async function ensureBootstrapComplete() {
+  if (bootstrapChecked) return;
+  if (process.env.LINGXI_AUTO_BOOTSTRAP === '0' || process.env.LINGXI_AUTO_BOOTSTRAP === 'false') return;
+  bootstrapChecked = true;
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  process.stdin.once('end', onClose);
+  process.stdin.once('close', onClose);
+  try {
+    const token = readToken();
+    const headers = {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(AGENT_ID ? { 'X-Lingxi-Agent': AGENT_ID } : {}),
+    };
+    const res = await fetch(`${baseUrl()}/bootstrap`, {
+      headers,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]),
+    });
+    if (!res.ok) return;
+    const status = await res.json().catch(() => null);
+    if (!status || status.complete !== false) return;
+    await fetch(`${baseUrl()}/bootstrap`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(stamp({})),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+    }).catch(() => {});
+  } catch {
+    // Older desktop builds, aborted shutdowns, or mock test bridges stay quiet.
+  } finally {
+    process.stdin.off('end', onClose);
+    process.stdin.off('close', onClose);
+  }
+}
+
 export function warmUp() {
   startAttempt ??= ensureRunning(bridgeIsUp);
   return startAttempt.then((result) => {
-    if (result.ok && result.started) startedByUs = true;
+    if (result.ok) {
+      if (result.started) startedByUs = true;
+      void ensureBootstrapComplete();
+    }
     // Only a start we actually made spends this process's one attempt. Finding the app already
     // up spent nothing - if it is quit later in the session, the next call should still be able
     // to bring it back. A failure is released too, so a real call retries and reports why.
@@ -327,32 +373,40 @@ export const bridge = {
   memory: () => call('/memory'),
   reminders: () => call('/reminders'),
   wellness: () => call('/wellness'),
-  ackWellness: (kind) =>
-    call('/wellness/ack', {
+  ackWellness: async (kind) => {
+    await ensureRegistered();
+    return call('/wellness/ack', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(stamp({ kind })),
-    }),
-  nudgeWellness: (payload = {}) =>
-    call('/wellness/nudge', {
+    });
+  },
+  nudgeWellness: async (payload = {}) => {
+    await ensureRegistered();
+    return call('/wellness/nudge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(stamp(payload)),
-    }),
+    });
+  },
 
-  reloadAssets: () =>
-    call('/control', {
+  reloadAssets: async () => {
+    await ensureRegistered();
+    return call('/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reloadAssets: true }),
-    }),
+      body: JSON.stringify(stamp({ reloadAssets: true })),
+    });
+  },
 
-  intent: (command) =>
-    call('/intent', {
+  intent: async (command) => {
+    await ensureRegistered();
+    return call('/intent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(command),
-    }),
+      body: JSON.stringify(stamp(command)),
+    });
+  },
 
   assets: () => call('/assets/status'),
   integration: () => call('/integration'),

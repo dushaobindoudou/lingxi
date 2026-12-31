@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "directory": "human-models",
+  "version": "2026-12-31",
+  "site": {
+    "baseUrl": "https://lingxi.vyagent.com/models/human-models",
+    "manifest": "https://lingxi.vyagent.com/models/human-models/manifest.json"
+  },
+  "required": [
+    "keqing.glb",
+    "huangquan.glb",
+    "jinliu.glb",
+    "yaemiko.glb",
+    "raiden.glb",
+    "furina.glb",
+    "fiber.png",
+    "floral.png",
+    "jacquard.png",
+    "mesh-knit.png"
+  ]
+}

@@ -24,7 +24,6 @@
   "bugs": {
     "url": "https://github.com/dushaobindoudou/lingxi/issues"
   },
-  "license": "SEE LICENSE IN LICENSE.md",
   "author": "dushaobin (https://github.com/dushaobindoudou)",
   "bin": {
     "lingxi-mcp": "src/index.mjs",
@@ -34,8 +33,7 @@
     "src/",
     "scripts/",
     "bin/",
-    "README.md",
-    "LICENSE.md"
+    "README.md"
   ],
   "engines": {
     "node": ">=22"

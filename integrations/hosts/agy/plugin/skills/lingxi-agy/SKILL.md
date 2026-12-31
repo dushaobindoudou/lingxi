@@ -1,13 +1,14 @@
 ---
 name: lingxi-agy
 description: >-
-  在 Antigravity（agy）中驱动灵犀桌面伙伴（猫与小伙伴角色）：通过 lingxi_* MCP 工具与 6 阶段生命周期钩子，
-  在会话开始、一轮开始、需要用户回答、工具失败与回合结束时同步状态；钩子只报关键节点，其余由模型补内容与心情。
+  Read alongside the lingxi skill when driving 灵犀 desktop companions from Antigravity (agy):
+  通过 lingxi_* MCP 工具与 6 阶段生命周期钩子，在会话开始、一轮开始、需要用户回答、工具失败与回合结束时同步状态；
+  钩子只报关键节点，其余由模型补内容与心情。
 ---
 
 # lingxi-agy — 灵犀桌面伙伴的 Antigravity 宿主技能
 
-当用户在 Antigravity 会话中提到「灵犀」「桌面猫」「小猫」「小伙伴」或希望和桌面角色互动、设提醒、查状态，或执行重要多步任务时激活本技能。
+当用户在 Antigravity 会话中提到「灵犀」「桌面猫」「小猫」「小伙伴」或希望和桌面角色互动、设提醒、查状态，或执行重要多步任务时激活本技能；通用契约与互动预算以共享 `lingxi` 技能为准。
 
 ## 钩子已经报了什么（只报关键节点）
 
@@ -43,7 +44,7 @@ description: >-
 | `lingxi_act` | 一步组合触发动作（支持中英文别名）、表情、说话或移动 |
 | `lingxi_say` | 让桌面角色在头顶气泡说一句话 |
 | `lingxi_express` | 设置表情或播放单个动作 |
-| `lingxi_play` | 放下或收走玩具（`yarn` 毛线球、`feather` 逗猫棒、`laser` 激光笔、`petting` 撸猫、`none` 收走） |
+| `lingxi_play` | 放下或收走玩具（`yarn` 毛线球、`feather` 逗猫棒、`laser` 激光笔、`pet`/`petting` 撸猫、`none` 收走） |
 | `lingxi_perform` | 触发特效（遵守自动特效开关与冷却） |
 | `lingxi_state` | 查看角色当前位置、姿态、心情与附近状态 |
 | `lingxi_capabilities` | 列出当前可用的全部动作、表情、主题与特效 |
@@ -60,3 +61,7 @@ description: >-
 1. **先读状态再决定**：不确定角色正在做什么时先调 `lingxi_state`；不确定动作名时先调 `lingxi_capabilities`。
 2. **稳定身份**：插件钩子已在 `SessionStart` 注册 `agy`（`Antigravity` / `AG`），无需新建临时 agent id。
 3. **桥接不可达时如实说明**：如果工具返回桥接不可达，提示用户确认 `/Applications/灵犀.app` 是否正在运行（默认监听 `127.0.0.1:47811`），不要假装执行成功。
+
+## 接入引导
+
+遵循系统层 `lingxi` 的接入引导规则：需要检查或连通本机其他 AI 宿主时运行 `lingxi connect`（不要手改其他宿主配置）。

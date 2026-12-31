@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "灵犀",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "identifier": "com.dushaobin.lingxi-desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node ../../scripts/prepare-kitten-pack-assets.mjs && npm run build",
+    "beforeBuildCommand": "node ../../scripts/prepare-kitten-pack-assets.mjs && node ../../scripts/prepare-human-models.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -28,8 +28,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob: ipc: http://ipc.localhost",
-      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob: ipc: http://ipc.localhost ws://localhost:1420"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: lingxi-models: http://lingxi-models.localhost; font-src 'self' data:; media-src 'self' blob: lingxi-models: http://lingxi-models.localhost; connect-src 'self' blob: ipc: http://ipc.localhost lingxi-models: http://lingxi-models.localhost",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: lingxi-models: http://lingxi-models.localhost; font-src 'self' data:; media-src 'self' blob: lingxi-models: http://lingxi-models.localhost; connect-src 'self' blob: ipc: http://ipc.localhost lingxi-models: http://lingxi-models.localhost ws://localhost:1420"
     },
     "macOSPrivateApi": true
   },

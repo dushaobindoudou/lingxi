@@ -1,4 +1,5 @@
 import { HumanLoading } from './fx/human-loading.ts';
+import { prewarmHumanBundle } from './human-prewarm.ts';
 import { GroundContact } from './human-contact.ts';
 import { HumanStageFx } from './fx/human-stage.ts';
 import { HumanBodyRain3D } from './fx/human-body-rain.ts';
@@ -25,6 +26,7 @@ import {
   type HumanModelId,
 } from './data/human-catalogue.ts';
 import { HUMAN_MODEL_URL } from './human-preview.ts';
+import { resolveModelAssetUrl } from './model-assets.ts';
 import {
   upgradeGltfToAnimeToon,
   type HumanCharacterBundle,
@@ -108,6 +110,23 @@ export function createHumanRenderer(
   let loadToken = 0;
   let disposed = false;
   let needsRebuild = false;
+  // Cached upgraded bundles paired with initialized animator & grounding so switching
+  // back skips GLB parse, texture decode, skin repair, rig rebuild and shader compilation.
+  const BUNDLE_CACHE_LIMIT = 6;
+  interface CachedHumanEntry {
+    bundle: HumanCharacterBundle;
+    animator: HumanRigAnimator;
+    grounding: GroundContact;
+    modelHeight: number;
+    modelWidth: number;
+    centerOffset: THREE.Vector3;
+  }
+  const bundleCache = new Map<HumanModelId, CachedHumanEntry>();
+  let cachedRainParams = rainParamsFromLooks(currentLooks);
+  const _upAxis = new THREE.Vector3(0, 1, 0);
+  const _localPull = new THREE.Vector3();
+  let lastMaskCursorX = -9999;
+  let lastMaskCursorY = -9999;
 
   // Interactive prop / petting / fabric state
   let gesture: WardrobeGesture | null = null;
@@ -186,6 +205,9 @@ export function createHumanRenderer(
       powerPreference: 'high-performance',
     });
     webgl.setClearColor(0x000000, 0);
+    // Shader error logs force a synchronous GPU diagnostic read on first use of every
+    // program (~hundreds of ms across the toon/outline variants); only needed in dev.
+    webgl.debug.checkShaderErrors = import.meta.env.DEV && import.meta.env.VITE_SHADER_DEBUG !== '0';
     webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     webgl.outputColorSpace = THREE.SRGBColorSpace;
     webgl.toneMapping = THREE.NoToneMapping;
@@ -203,6 +225,7 @@ export function createHumanRenderer(
   let prevHoseLook = 'black';
 
   function applyEffectiveLooks(): void {
+    cachedRainParams = rainParamsFromLooks(currentLooks);
     if (!bundle) return;
     const merged: HumanLookState = propForceRain
       ? { ...currentLooks, raindrops: 'on' }
@@ -287,6 +310,88 @@ export function createHumanRenderer(
     }
   }
 
+  function rememberBundle(entry: CachedHumanEntry): void {
+    const id = entry.bundle.characterId as HumanModelId;
+    bundleCache.delete(id);
+    bundleCache.set(id, entry);
+    for (const [key, item] of bundleCache) {
+      if (bundleCache.size <= BUNDLE_CACHE_LIMIT) break;
+      if (item.bundle === bundle) continue;
+      bundleCache.delete(key);
+      try { item.bundle.dispose(); } catch { /* stale GPU resources */ }
+    }
+  }
+
+  /** Install a (re)loaded bundle, re-align it and refresh every derived metric. */
+  function applyLoadedBundle(
+    nextBundle: HumanCharacterBundle,
+    nextAnim: HumanRigAnimator,
+    nextGrounding: GroundContact,
+    viaMorph: boolean,
+    cachedMetrics?: { modelHeight: number; modelWidth: number; centerOffset: THREE.Vector3 },
+  ): void {
+    bundle = nextBundle;
+    animator = nextAnim;
+    grounding = nextGrounding;
+    applyEffectiveLooks();
+
+    pivot.add(bundle.root);
+    pivot.position.set(0, 0, 0);
+    pivot.rotation.set(0, 0, 0);
+    bundle.root.visible = true;
+
+    let centerOffset: THREE.Vector3;
+    if (cachedMetrics) {
+      nextAnim.resetForReuse();
+      centerOffset = cachedMetrics.centerOffset;
+      bundle.root.position.copy(centerOffset);
+      nextAnim.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
+      pivot.updateMatrixWorld(true);
+      nextGrounding.alignAndMeasure(pivot, bundle.root, 0);
+      modelHeight = cachedMetrics.modelHeight;
+      modelWidth = cachedMetrics.modelWidth;
+    } else {
+      // Measure live skinned bounding dimensions (NOT raw bind-pose BBox!)
+      bundle.root.position.set(0, 0, 0);
+      nextAnim.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
+      pivot.updateMatrixWorld(true);
+
+      // Horizontally center pelvis/feet and measure true skinned height
+      const headW = nextAnim.getHeadWorldPosition(new THREE.Vector3());
+      nextGrounding.alignAndMeasure(pivot, bundle.root, 0);
+      const centerX = (nextGrounding.footL.x + nextGrounding.footR.x) * 0.5;
+      const centerZ = (nextGrounding.footL.z + nextGrounding.footR.z) * 0.5;
+      centerOffset = new THREE.Vector3(-centerX, 0, -centerZ);
+      bundle.root.position.copy(centerOffset);
+      nextGrounding.alignAndMeasure(pivot, bundle.root, 0);
+      const groundedHead = nextAnim.getHeadWorldPosition(new THREE.Vector3());
+      modelHeight = THREE.MathUtils.clamp(Math.max(groundedHead.y + 0.08, headW.y), 1.38, 1.95);
+      modelWidth = 0.74;
+    }
+
+    if (viaMorph) morph?.attach(bundle);
+    stageFx.entrance(nextAnim);
+    previousContact=null; footOffset=0;
+    locomotion.reset(pos);
+    computeCanvasMetrics();
+    updateCameraFraming();
+    applyCanvasTransform();
+    if (webgl) {
+      if (bundle.root.visible) bundle.renderKnitTransfer(webgl, camera);
+      webgl.render(scene, camera);
+      if (!morph?.active) refreshHitMask();
+      bundle.preparePicking(webgl,camera);
+    }
+    rememberBundle({
+      bundle,
+      animator: nextAnim,
+      grounding: nextGrounding,
+      modelHeight,
+      modelWidth,
+      centerOffset,
+    });
+  }
+
   function loadModel(id: HumanModelId): Promise<void> {
     gesture?.finish(true);
     gesture=null;
@@ -294,10 +399,39 @@ export function createHumanRenderer(
     currentModel = id;
     const token = ++loadToken;
     stageFx.clear();
+
+    // Re-opening a cached character: swap synchronously (no GLB parse, decode, repair, rig rebuild or compile).
+    const cached = !disposed ? bundleCache.get(id) : undefined;
+    if (cached && cached.bundle !== bundle) {
+      const prevBundle = bundle;
+      try {
+        morph?.cancel();
+        morph?.prepare(cached.bundle);
+        if (prevBundle) pivot.remove(prevBundle.root);
+        applyLoadedBundle(cached.bundle, cached.animator, cached.grounding, false, {
+          modelHeight: cached.modelHeight,
+          modelWidth: cached.modelWidth,
+          centerOffset: cached.centerOffset,
+        });
+        return Promise.resolve();
+      } catch (error) {
+        console.warn('[lingxi-human-renderer] cached bundle unusable, reloading', id, error);
+        if (bundleCache.get(id) === cached) bundleCache.delete(id);
+        if (prevBundle && bundle !== prevBundle && !prevBundle.root.parent) {
+          pivot.add(prevBundle.root);
+          bundle = prevBundle;
+        }
+        if (cached.bundle !== bundle) {
+          try { cached.bundle.dispose(); } catch { /* already broken */ }
+        }
+        // Fall through to the normal load path below.
+      }
+    }
+
     morph?.begin(id, bundle);
     return new Promise<void>((resolve, reject) => {
       loader.load(
-        HUMAN_MODEL_URL[id],
+        resolveModelAssetUrl(HUMAN_MODEL_URL[id]),
         async (gltf) => {
           if (disposed || token !== loadToken) {
             resolve();
@@ -310,50 +444,23 @@ export function createHumanRenderer(
               resolve();
               return;
             }
+            // Patch the transition shader before anything compiles, then prewarm every
+            // program (toon, outline and pick variants) while the particle state runs.
+            // Otherwise the first materialize frame blocks the main thread on shader links.
+            morph?.prepare(nextBundle);
+            await prewarmHumanBundle(webgl, camera, nextBundle, true);
+            if (disposed || token !== loadToken) {
+              nextBundle.dispose();
+              resolve();
+              return;
+            }
             const nextAnim = new HumanRigAnimator(nextBundle);
             const nextGrounding = new GroundContact(nextBundle.root);
 
             if (bundle) {
               pivot.remove(bundle.root);
-              bundle.dispose();
             }
-            bundle = nextBundle;
-            animator = nextAnim;
-            grounding = nextGrounding;
-            applyEffectiveLooks();
-
-            // Measure live skinned bounding dimensions (NOT raw bind-pose BBox!)
-            pivot.add(bundle.root);
-            pivot.position.set(0, 0, 0);
-            pivot.rotation.set(0, 0, 0);
-            bundle.root.position.set(0, 0, 0);
-            nextAnim.update({ dt: 0, gazeX: 0, gazeY: 0, walkAmount: 0, walkPhase: 0, voiceOpen: 0, dragged: false });
-            pivot.updateMatrixWorld(true);
-
-            // Horizontally center pelvis/feet and measure true skinned height
-            const headW = nextAnim.getHeadWorldPosition(new THREE.Vector3());
-            nextGrounding.alignAndMeasure(pivot, bundle.root, 0);
-            const centerX = (nextGrounding.footL.x + nextGrounding.footR.x) * 0.5;
-            const centerZ = (nextGrounding.footL.z + nextGrounding.footR.z) * 0.5;
-            bundle.root.position.set(-centerX, 0, -centerZ);
-            nextGrounding.alignAndMeasure(pivot, bundle.root, 0);
-            const groundedHead = nextAnim.getHeadWorldPosition(new THREE.Vector3());
-            modelHeight = THREE.MathUtils.clamp(Math.max(groundedHead.y + 0.08, headW.y), 1.38, 1.95);
-            modelWidth = 0.74;
-
-            morph?.attach(bundle);
-            stageFx.entrance(nextAnim);
-            previousContact=null; footOffset=0;
-            locomotion.reset(pos);
-            computeCanvasMetrics();
-            updateCameraFraming();
-            applyCanvasTransform();
-            if (webgl) {
-              if (bundle.root.visible) bundle.renderKnitTransfer(webgl, camera);
-              webgl.render(scene, camera);
-              if (!morph?.active) refreshHitMask();
-              bundle.preparePicking(webgl,camera);
-            }
+            applyLoadedBundle(nextBundle, nextAnim, nextGrounding, true);
             resolve();
           } catch (error) {
             if (disposed || token !== loadToken) { resolve(); return; }
@@ -739,7 +846,7 @@ export function createHumanRenderer(
         const baseWind = windU <= 0.04 ? 0 : windU * windU * 1.45;
         const windStrength = baseWind + propBreezeBoost;
 
-        const localPull = pull.displacement.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-pivot.rotation.y);
+        const localPull = _localPull.copy(pull.displacement).applyAxisAngle(_upAxis, -pivot.rotation.y);
         animator.update({
           dt:realDt,
           gazeX,
@@ -814,7 +921,7 @@ export function createHumanRenderer(
       }
 
       const rainOn = propForceRain || rainEnabled(currentLooks);
-      const rainParams = rainParamsFromLooks(currentLooks);
+      const rainParams = cachedRainParams;
       rainOverlay?.setParams(rainParams);
       rainOverlay?.update(dt, rainOn);
       const windNumForFx = Number(currentLooks.wind);
@@ -828,12 +935,17 @@ export function createHumanRenderer(
       renderedFrames++;
       if (morph?.active) return; // Particle pixels must never enter the click-through mask.
 
-      // Throttle CPU alpha readback aggressively while moving (420ms unless cursor is over canvas)
+      // Throttle synchronous WebGL->2D getImageData readback to avoid 30Hz Metal/GPU stalls.
       const now = performance.now();
       const cursorNear = Boolean(cursor && cursor.x >= canvasLeft - 32 && cursor.x <= canvasLeft + canvasW + 32 && cursor.y >= canvasTop - 32 && cursor.y <= canvasTop + canvasH + 32);
-      const maskInterval = cursorNear ? 33 : loco.moveBlend > 0.1 ? 420 : 160;
+      const cursorMoved = cursor ? (Math.abs(cursor.x - lastMaskCursorX) > 2 || Math.abs(cursor.y - lastMaskCursorY) > 2) : false;
+      const maskInterval = cursorNear ? (cursorMoved ? 110 : 220) : loco.moveBlend > 0.1 ? 450 : 280;
       if (!hitAlpha || now - lastHitMaskAt > maskInterval) {
         lastHitMaskAt = now;
+        if (cursor) {
+          lastMaskCursorX = cursor.x;
+          lastMaskCursorY = cursor.y;
+        }
         refreshHitMask();
       }
     },
@@ -841,7 +953,13 @@ export function createHumanRenderer(
       disposed = true;
       loadToken++;
       morph?.dispose();
-      bundle?.dispose();
+      const cachedBundles = new Set<HumanCharacterBundle>();
+      for (const item of bundleCache.values()) cachedBundles.add(item.bundle);
+      bundleCache.clear();
+      if (bundle) cachedBundles.add(bundle);
+      for (const entry of cachedBundles) {
+        try { entry.dispose(); } catch { /* already disposed */ }
+      }
       bundle = null;
       animator = null;
       grounding = null;

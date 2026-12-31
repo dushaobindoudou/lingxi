@@ -25,7 +25,7 @@ test('automatic MCP effects skip disabled, cooling-down and older apps without p
 test('automatic MCP effects identify themselves and use a priority that will not wait behind work',async()=>{
   await fixture({enabled:true,remainingCooldownMs:0},async posted=>{
     await perform.run({id:'zoomies'});
-    assert.deepEqual(posted,[{perform:'zoomies',performAutomatic:true,priority:'flavour'}]);
+    assert.deepEqual(posted,[{perform:'zoomies',performAutomatic:true,priority:'ambient'}]);
   });
 });
 

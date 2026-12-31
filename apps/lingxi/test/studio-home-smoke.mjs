@@ -18,7 +18,9 @@ try {
   await page.route('**/__kitten/preview?*',async route=>{
     const input=route.request().postDataJSON();
     assert.equal(input.preview,true);
-    assert.equal(input.renderW,1296);
+    // Preview frames are rendered at the CSS size (capped at 768, 960 in the lightbox),
+    // aligned to 48px multiples with an exact 3:2 aspect ratio.
+    assert.ok(input.renderW>=528&&input.renderW<=960&&input.renderW%48===0&&input.renderH===Math.round(input.renderW*2/3),`unexpected preview render size ${input.renderW}x${input.renderH}`);
     assert.equal(input.walk,0);
     await route.fulfill({path:process.env.LINGXI_TEST_CAT || 'src/assets/app-icon.png',contentType:'image/png'});
   });

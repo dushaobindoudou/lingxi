@@ -11,7 +11,11 @@ import { fileURLToPath } from 'node:url';
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(REPO, rel), 'utf8');
 const SYSTEM = 'integrations/skills/lingxi/SKILL.md';
-const HOSTS = ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh', 'hermes'];
+const HOSTS = ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh', 'hermes', 'agy'];
+const hostSkillPath = (host) =>
+  host === 'agy'
+    ? 'integrations/hosts/agy/plugin/skills/lingxi-agy/SKILL.md'
+    : `integrations/hosts/${host}/skills/lingxi-${host}/SKILL.md`;
 
 test('the system layer names no host: host facts belong in the host layer', () => {
   const system = read(SYSTEM);
@@ -23,7 +27,7 @@ test('the system layer names no host: host facts belong in the host layer', () =
 
 test('every host has its own layer, named lingxi-<host>, that defers to the system layer', () => {
   for (const host of HOSTS) {
-    const rel = `integrations/hosts/${host}/skills/lingxi-${host}/SKILL.md`;
+    const rel = hostSkillPath(host);
     assert.ok(existsSync(join(REPO, rel)), `${rel} missing`);
     const text = read(rel);
     assert.match(text, new RegExp(`^---\\nname: lingxi-${host}\\n`), `${rel}: wrong name`);
@@ -64,8 +68,8 @@ test('every host layer points at the onboarding rule, and the system layer defin
   assert.match(system, /### 第二步：接入引导/);
   assert.match(system, /lingxi connect --all/);
   assert.match(system, /lingxi connect --decline/);
-  for (const host of ['claude', 'codex', 'cursor', 'doubao', 'workbuddy', 'dsh', 'hermes']) {
-    const layer = readFileSync(join(REPO, `integrations/hosts/${host}/skills/lingxi-${host}/SKILL.md`), 'utf8');
+  for (const host of HOSTS) {
+    const layer = readFileSync(join(REPO, hostSkillPath(host)), 'utf8');
     assert.match(layer, /## 接入引导/, `lingxi-${host} must point at the onboarding rule (PLUGIN-STANDARD U5)`);
     assert.match(layer, /lingxi"? connect/, `lingxi-${host} must say how to run the scan here`);
   }

@@ -14,7 +14,7 @@
 <img src="apps/site/public/studio/home.png" width="800" alt="灵犀 2.1 的陪伴界面">
 </div>
 
-> **使用 3D 伙伴前**，请准备支持 WebGPU 的 Google Chrome。安装包已内置经过校验的奶猫模型包，首次安装即可直接加载；公开下载不含外部角色模型和角色音频。
+> **使用 3D 伙伴前**，请准备支持 WebGPU 的 Google Chrome。安装包已内置经过校验的奶猫模型包，首次安装即可直接加载。
 
 ## 把休息排进工作日
 
@@ -54,7 +54,7 @@ _截图和无声演示来自新版界面的浏览器实录，使用实时 WebGPU
 |:---:|:---:|:---:|:---:|
 | **灵犀奶猫** · 初始伙伴 | **修长短毛猫** · 橘色虎斑 | **圆润短毛猫** · 蓝灰短毛 | **长毛巴厘猫** · 重点色长毛 |
 
-六位真人伙伴各有衣装、丝袜图案与光照选项，以及动作、舞蹈和奥义特效（如芙宁娜的「圣泉星澜」）。3D 伙伴需支持 WebGPU 的 Chrome 与已获授权的匹配本地模型包。
+六位真人伙伴各有衣装、丝袜图案与光照选项，以及动作、舞蹈和奥义特效（如芙宁娜的「圣泉星澜」）。3D 伙伴需支持 WebGPU 的 Chrome。
 
 ## 安装与升级
 
@@ -74,5 +74,3 @@ _截图和无声演示来自新版界面的浏览器实录，使用实时 WebGPU
 ## 参与项目
 
 [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [Discussions](https://github.com/dushaobindoudou/lingxi/discussions) · [Issues](https://github.com/dushaobindoudou/lingxi/issues) · [安全报告](SECURITY.md)
-
-[PolyForm Noncommercial 1.0.0](LICENSE.md) · [素材授权与分发范围](ASSETS-LICENSE.md)

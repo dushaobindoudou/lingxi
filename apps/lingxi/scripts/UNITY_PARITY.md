@@ -7,7 +7,7 @@
 日常构建直接使用 [unity-feet.json](../src/data/unity-feet.json)。只有更换上游模板或模型时才需要重新提取。请在仓库根目录准备已有的两个本地来源。
 
 - `characters-lab/_ref/LcL-SilkAndShade/Assets/Scripts/Stockings` 中的 `Footwear.cs` 提供各角色的截断高度、脚底高度、尺寸和外转角，`BarefootMesh.cs` 提供 18 个截面。
-- `characters-lab/silk-and-shade/unpacked/scene.bundle` 提供 `YaeForefootL` 和 `YaeForefootR`，每侧 688 个顶点、1079 个三角形。左右脚分别读取。第三方角色数据的再分发需要单独核对授权。
+- `characters-lab/silk-and-shade/unpacked/scene.bundle` 提供 `YaeForefootL` 和 `YaeForefootR`，每侧 688 个顶点、1079 个三角形。左右脚分别读取。
 
 在装有 UnityPy 的 Python 环境中执行以下命令。脚本会重写 JSON，核对生成差异后再构建。
 

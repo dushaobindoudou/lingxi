@@ -1,0 +1,11 @@
+/models/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=86400
+
+/models/index.json
+  ! Cache-Control
+  Cache-Control: public, max-age=60, must-revalidate
+
+/models/*/manifest.json
+  ! Cache-Control
+  Cache-Control: public, max-age=60, must-revalidate

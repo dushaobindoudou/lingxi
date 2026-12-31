@@ -1,5 +1,4 @@
 // Adapted from TearProfile.cs, StockingDamage.cs and HosieryCollection.cs.
-// Copyright (c) 2026 Li ChangLong (csdjk), MIT, see LICENSE.txt.
 import type { Tear } from '../human-fabric.ts';
 
 const tau = Math.PI*2;

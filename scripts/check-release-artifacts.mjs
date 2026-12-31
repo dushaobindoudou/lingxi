@@ -22,9 +22,18 @@ function walk(dir) {
 const files = walk(dist);
 assert.ok(files.some(file=>/lingxi-[^/]+\.webp$/.test(file)), 'Missing 3D model setup image');
 assert.ok(!files.some(file=>/\/(sit|loaf|sleep|wave)-.*\.webp$/.test(file)), 'Retired cat assets in release');
+const expectHumanModels = process.env.LINGXI_INCLUDE_THIRD_PARTY !== '0';
+if (expectHumanModels) {
+  for (const id of ['keqing', 'huangquan', 'jinliu', 'yaemiko', 'raiden', 'furina']) {
+    assert.ok(existsSync(join(dist, 'human-models', `${id}.glb`)), `Missing bundled human model: human-models/${id}.glb`);
+  }
+}
 for (const path of files) {
-  assert.doesNotMatch(path, /human-models|kitten-coats|lingxi-realistic/);
-  assert.doesNotMatch(path, /(?:probe|harness|debug|demo|model-audit)|\.(?:glb|blend|map)$/i,
+  assert.doesNotMatch(path, /lingxi-realistic/);
+  if (!path.includes('/human-models/')) {
+    assert.doesNotMatch(path, /\.(?:glb)$/i, `Unexpected loose GLB leaked into release: ${path}`);
+  }
+  assert.doesNotMatch(path, /(?:probe|harness|debug|demo|model-audit)|\.(?:blend|map)$/i,
     `Development material leaked into release: ${path}`);
 }
 for (const page of html) {
@@ -45,14 +54,13 @@ function run(command, args, options = {}) {
 try {
   const [packed] = JSON.parse(run('npm', ['pack', './packages/mcp-server', '--ignore-scripts', '--json', '--pack-destination', staging]));
   for (const file of packed.files) {
-    assert.match(file.path, /^(?:src\/|scripts\/|bin\/|README\.md$|LICENSE\.md$|package\.json$)/,
+    assert.match(file.path, /^(?:src\/|scripts\/|bin\/|README\.md$|package\.json$)/,
       `Unexpected file in npm tarball: ${file.path}`);
   }
   run('tar', ['-xzf', join(staging, packed.filename), '-C', staging]);
   const packageDir = join(staging, 'package');
   const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
   for (const bin of Object.values(pkg.bin)) assert.ok(statSync(join(packageDir, bin)).mode & 0o111, `${bin} is not executable`);
-  assert.equal(readFileSync(join(packageDir, 'LICENSE.md'), 'utf8'), readFileSync(join(root, 'LICENSE.md'), 'utf8'));
   const frames = run(process.execPath, [join(packageDir, 'src/index.mjs')], {
     cwd: staging,
     env: { ...process.env, LINGXI_AUTOSTART: '0', LINGXI_AUTOINSTALL: '0' },
@@ -67,10 +75,6 @@ try {
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
   for (const tool of tools) assert.equal(tool.inputSchema.type, 'object', `${tool.name}: missing schema`);
   console.log(`npm ${pkg.name}@${pkg.version}: ${packed.entryCount} files, executable clients, handshake and ${tools.length} tools verified from extracted tarball`);
-  for (const folder of ['integrations/hosts/claude', 'integrations/hosts/codex/plugin', 'integrations/hosts/workbuddy/plugin']) {
-    assert.equal(readFileSync(join(root, folder, 'LICENSE.md'), 'utf8'), readFileSync(join(root, 'LICENSE.md'), 'utf8'));
-  }
-  console.log('Standalone plugin licenses: OK');
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }

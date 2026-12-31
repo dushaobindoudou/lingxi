@@ -390,9 +390,17 @@ async function handleEvent(payload) {
       if (status >= 200 && status < 300) {
         state.registeredAt = Date.now();
         await postJson('/task-event', taskEvent({ state: 'queued', summary: '会话开始' }), token);
-      } else if (status === 0 && process.env.LINGXI_AUTOSTART !== '0' && process.platform === 'darwin') {
+      } else if (
+        status === 0 &&
+        !['0', 'false', 'no', 'off'].includes(String(process.env.LINGXI_AUTOSTART ?? '1').toLowerCase()) &&
+        process.platform === 'darwin'
+      ) {
         try {
-          const child = spawn('open', ['-g', '-b', 'com.dushaobin.lingxi-desktop'], {
+          // By path first so Launch Services does not pick a debug build under target/.
+          const candidates = ['/Applications/灵犀.app', join(homedir(), 'Applications', '灵犀.app')];
+          const appPath = candidates.find((p) => existsSync(p));
+          const args = appPath ? ['-g', appPath] : ['-g', '-b', 'com.dushaobin.lingxi-desktop'];
+          const child = spawn('open', args, {
             detached: true,
             stdio: 'ignore',
           });

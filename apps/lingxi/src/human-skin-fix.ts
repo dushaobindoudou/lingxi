@@ -24,6 +24,16 @@ function distSegT(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): [number
   return [_ap.addScaledVector(_ab, -t).length(), t];
 }
 
+/** Allocation-free distance-only variant of distSegT (hot per-vertex loops). */
+function distSeg(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+  _ab.subVectors(b, a);
+  const lenSq = _ab.lengthSq();
+  if (lenSq < 1e-10) return p.distanceTo(a);
+  _ap.subVectors(p, a);
+  const t = THREE.MathUtils.clamp(_ap.dot(_ab) / lenSq, 0, 1);
+  return _ap.addScaledVector(_ab, -t).length();
+}
+
 function addWeightToVertex(
   si: THREE.BufferAttribute,
   sw: THREE.BufferAttribute,
@@ -353,8 +363,8 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
           if (wLowAll[vi] > 0.15) hasLow = true;
           _vR.fromBufferAttribute(pos, vi);
           if (_vR.y < minY) minY = _vR.y;
-          const dL = Math.min(distSegT(_vR, segL.pU, segL.pF)[0], distSegT(_vR, segL.pF, segL.pH)[0]);
-          const dR = Math.min(distSegT(_vR, segR.pU, segR.pF)[0], distSegT(_vR, segR.pF, segR.pH)[0]);
+          const dL = Math.min(distSeg(_vR, segL.pU, segL.pF), distSeg(_vR, segL.pF, segL.pH));
+          const dR = Math.min(distSeg(_vR, segR.pU, segR.pF), distSeg(_vR, segR.pF, segR.pH));
           if (dL > maxDL) maxDL = dL;
           if (dR > maxDR) maxDR = dR;
           sumDL += dL;
@@ -491,21 +501,26 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
     if (pelvisIdx < 0) continue;
 
     const toRoot = mRootInv.clone().multiply(sm.matrixWorld);
+    const e = toRoot.elements;
+    const rootY = (i: number) =>
+      e[1] * pos.getX(i) + e[5] * pos.getY(i) + e[9] * pos.getZ(i) + e[13];
     let maxY = -1e9;
     for (let i = 0; i < pos.count; i++) {
       if (Math.abs(Math.abs(sc.getW(i)) - 1) > 0.15) continue;
-      _vR.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
-      if (_vR.y > maxY) maxY = _vR.y;
+      const y = rootY(i);
+      if (y > maxY) maxY = y;
     }
     if (maxY <= 0.5) continue;
     if (maxY > actorLegTopY) actorLegTopY = maxY;
 
+    // Once already known true (huangquan/jinliu/furina or an earlier mesh), this scan can
+    // only confirm true again — skip its full-vertex pass.
+    if (actorNeedsThighStitch) continue;
     let topCnt = 0;
     let pelCnt = 0;
     for (let i = 0; i < pos.count; i++) {
       if (Math.abs(Math.abs(sc.getW(i)) - 1) > 0.15) continue;
-      _vR.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
-      if (_vR.y < maxY - 0.045) continue;
+      if (rootY(i) < maxY - 0.045) continue;
       topCnt++;
       for (let k = 0; k < 4; k++) {
         if (si.getComponent(i, k) === pelvisIdx && sw.getComponent(i, k) > 0.08) {
@@ -550,10 +565,13 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
     const bandTop = legTopY;
 
     let modified = false;
+    const e = toRoot.elements;
     for (let i = 0; i < pos.count; i++) {
-      _vR.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
-      const y = _vR.y;
-      const x = _vR.x;
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const lz = pos.getZ(i);
+      const x = e[0] * lx + e[4] * ly + e[8] * lz + e[12];
+      const y = e[1] * lx + e[5] * ly + e[9] * lz + e[13];
       const isLegVert = sc ? Math.abs(Math.abs(sc.getW(i)) - 1) <= 0.15 : false;
 
       if (isLegVert) {
@@ -627,6 +645,8 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
         );
         const toRoot1 = mRootInv.clone().multiply(body1.matrixWorld);
         const toRoot2 = mRootInv.clone().multiply(body2.matrixWorld);
+        const e1 = toRoot1.elements;
+        const e2 = toRoot2.elements;
 
         let mod1 = false;
 
@@ -634,8 +654,13 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
         // so the upper boot stays locked to R_Thigh instead of tearing 8.8cm off the thigh.
         if (pelvisIdx >= 0 && rThighIdx >= 0) {
           for (let i = 0; i < pos1.count; i++) {
-            _vR.fromBufferAttribute(pos1, i).applyMatrix4(toRoot1);
-            if (_vR.x <= 0.004 || _vR.y < 0.54 || _vR.y > 0.808) continue;
+            const lx = pos1.getX(i);
+            const ly = pos1.getY(i);
+            const lz = pos1.getZ(i);
+            const px = e1[0] * lx + e1[4] * ly + e1[8] * lz + e1[12];
+            if (px <= 0.004) continue;
+            const py = e1[1] * lx + e1[5] * ly + e1[9] * lz + e1[13];
+            if (py < 0.54 || py > 0.808) continue;
             let hasRThigh = 0;
             let hasPelvis = 0;
             let hasOther = 0;
@@ -649,7 +674,7 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
             }
             if (hasRThigh > 0.15 && hasPelvis > 0.02 && hasOther < 0.05) {
               // Remove Pelvis contamination below y=0.795; smoothly transfer to R_Thigh.
-              const keepPelvis = THREE.MathUtils.smoothstep(_vR.y, 0.792, 0.812) * hasPelvis;
+              const keepPelvis = THREE.MathUtils.smoothstep(py, 0.792, 0.812) * hasPelvis;
               const addThigh = hasPelvis - keepPelvis;
               const nb = [si1.getX(i), si1.getY(i), si1.getZ(i), si1.getW(i)];
               const nw = [sw1.getX(i), sw1.getY(i), sw1.getZ(i), sw1.getW(i)];
@@ -671,27 +696,38 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
         // 4b. Cross-mesh seam weight unification: build spatial hash of Body_2 leg vertices and
         // synchronize every nearby Body_1 leg/hip/boot-cuff vertex to Body_2's exact smooth weights.
         const CELL = 0.018;
-        const hash = new Map<string, Array<{ idx: number; x: number; y: number; z: number }>>();
-        const keyOf = (gx: number, gy: number, gz: number) => `${gx},${gy},${gz}`;
+        const hash = new Map<number, Array<{ idx: number; x: number; y: number; z: number }>>();
+        const keyOf = (gx: number, gy: number, gz: number) =>
+          ((gx + 32768) * 65536 + (gy + 32768)) * 65536 + (gz + 32768);
         for (let i = 0; i < pos2.count; i++) {
-          _vR.fromBufferAttribute(pos2, i).applyMatrix4(toRoot2);
-          const gx = Math.floor(_vR.x / CELL);
-          const gy = Math.floor(_vR.y / CELL);
-          const gz = Math.floor(_vR.z / CELL);
+          const lx = pos2.getX(i);
+          const ly = pos2.getY(i);
+          const lz = pos2.getZ(i);
+          const px = e2[0] * lx + e2[4] * ly + e2[8] * lz + e2[12];
+          const py = e2[1] * lx + e2[5] * ly + e2[9] * lz + e2[13];
+          const pz = e2[2] * lx + e2[6] * ly + e2[10] * lz + e2[14];
+          const gx = Math.floor(px / CELL);
+          const gy = Math.floor(py / CELL);
+          const gz = Math.floor(pz / CELL);
           const k = keyOf(gx, gy, gz);
           let bucket = hash.get(k);
           if (!bucket) {
             bucket = [];
             hash.set(k, bucket);
           }
-          bucket.push({ idx: i, x: _vR.x, y: _vR.y, z: _vR.z });
+          bucket.push({ idx: i, x: px, y: py, z: pz });
         }
 
         const MAX_SEAM_DIST = 0.030;
         const MAX_SEAM_DIST2 = MAX_SEAM_DIST * MAX_SEAM_DIST;
         for (let i = 0; i < pos1.count; i++) {
-          _vR.fromBufferAttribute(pos1, i).applyMatrix4(toRoot1);
-          if (_vR.y < 0.45 || _vR.y > 0.925 || Math.abs(_vR.x) > 0.175) continue;
+          const lx = pos1.getX(i);
+          const ly = pos1.getY(i);
+          const lz = pos1.getZ(i);
+          const px = e1[0] * lx + e1[4] * ly + e1[8] * lz + e1[12];
+          const py = e1[1] * lx + e1[5] * ly + e1[9] * lz + e1[13];
+          const pz = e1[2] * lx + e1[6] * ly + e1[10] * lz + e1[14];
+          if (py < 0.45 || py > 0.925 || Math.abs(px) > 0.175) continue;
 
           // Only unify vertices whose weights belong strictly to Pelvis / Thigh / Calf (never hands/bowknots/skirts).
           let coreSum = 0;
@@ -702,9 +738,9 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
           }
           if (coreSum < 0.92) continue;
 
-          const gx = Math.floor(_vR.x / CELL);
-          const gy = Math.floor(_vR.y / CELL);
-          const gz = Math.floor(_vR.z / CELL);
+          const gx = Math.floor(px / CELL);
+          const gy = Math.floor(py / CELL);
+          const gz = Math.floor(pz / CELL);
           let bestIdx = -1;
           let bestD2 = MAX_SEAM_DIST2;
           for (let dx = -2; dx <= 2; dx++) {
@@ -713,9 +749,9 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
                 const bucket = hash.get(keyOf(gx + dx, gy + dy, gz + dz));
                 if (!bucket) continue;
                 for (const c of bucket) {
-                  const ddx = c.x - _vR.x;
-                  const ddy = c.y - _vR.y;
-                  const ddz = c.z - _vR.z;
+                  const ddx = c.x - px;
+                  const ddy = c.y - py;
+                  const ddz = c.z - pz;
                   const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
                   if (d2 < bestD2) {
                     bestD2 = d2;
@@ -836,14 +872,27 @@ export function repairHumanSkinning(root: THREE.Group, characterId: string): voi
     if (!pos || !nrm) continue;
     const sc = geo.attributes._stocking_coords as THREE.BufferAttribute | undefined;
     const toRoot = mRootInv.clone().multiply(sm.matrixWorld);
+    const e = toRoot.elements;
 
-    const seamGroups = new Map<string, number[]>();
+    // Numeric 0.5mm spatial key (three ints packed into one safe integer) instead of
+    // building a fresh string per vertex on every body mesh.
+    const seamGroups = new Map<number | string, number[]>();
     for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const lz = pos.getZ(i);
       const isLegVert = sc ? Math.abs(Math.abs(sc.getW(i)) - 1) <= 0.15 : false;
-      _vR.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
-      if (!isLegVert && _vR.y > 0.92) continue;
+      if (!isLegVert) {
+        const y = e[1] * lx + e[5] * ly + e[9] * lz + e[13];
+        if (y > 0.92) continue;
+      }
       // 0.5mm spatial quantization catches coincident UV split seams without merging distinct edges
-      const key = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+      const qx = Math.round(lx * 2000);
+      const qy = Math.round(ly * 2000);
+      const qz = Math.round(lz * 2000);
+      const key = qx > -8192 && qx < 8192 && qy > -8192 && qy < 8192 && qz > -8192 && qz < 8192
+        ? ((qx + 8192) * 16384 + (qy + 8192)) * 16384 + (qz + 8192)
+        : `${qx},${qy},${qz}`;
       let g = seamGroups.get(key);
       if (!g) {
         g = [];

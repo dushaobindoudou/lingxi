@@ -14,7 +14,7 @@ A 3D cat for your Mac that keeps you company, reminds you to take breaks and let
 <img src="apps/site/public/studio/home.png" width="800" alt="Lingxi 2.1 companion view">
 </div>
 
-> **For the 3D companion**, you need Google Chrome with WebGPU and a compatible model pack you have permission to use. Public downloads exclude external character models and character audio.
+> **For the 3D companion**, you need Google Chrome with WebGPU. The installer bundles the verified kitten model pack, so it loads right after a fresh install.
 
 ## Make room for breaks
 
@@ -54,7 +54,7 @@ Four desktop cats and six 3D companions, each with their own accent colours, loo
 |:---:|:---:|:---:|:---:|
 | **Lingxi kitten** · starter | **Lean shorthair** · orange tabby | **Round shorthair** · blue-grey | **Balinese** · colorpoint long coat |
 
-The six 3D companions each come with outfits, hosiery patterns and lighting options, plus actions, dances and ultimate effects (such as Furina's “Fountain of Stars”). 3D companions need Chrome with WebGPU and a compatible local model pack you have permission to use.
+The six 3D companions each come with outfits, hosiery patterns and lighting options, plus actions, dances and ultimate effects (such as Furina's “Fountain of Stars”). 3D companions need Chrome with WebGPU.
 
 ## Install or upgrade
 
@@ -74,5 +74,3 @@ Use bubbles and gestures to signal completion, errors or approval requests. Revi
 ## Get involved
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/dushaobindoudou/lingxi/discussions) · [Issues](https://github.com/dushaobindoudou/lingxi/issues) · [Security](SECURITY.md)
-
-[PolyForm Noncommercial 1.0.0](LICENSE.md) · [Asset licenses and distribution](ASSETS-LICENSE.md)

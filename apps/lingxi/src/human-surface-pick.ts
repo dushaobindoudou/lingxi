@@ -29,17 +29,58 @@ export function createSurfacePicker(root: THREE.Group, sourceShader: string) {
   });
   const byMesh = new Map(surfaces.map(s => [s.mesh,s.material]));
   const bind = new Float32Array(4), world = new Float32Array(4), chart = new Float32Array(4);
+  let prewarmedFor: THREE.WebGLRenderer | null = null;
+  const swapIn = () => surfaces.map(({mesh,material}) => {
+    const original = mesh.material;
+    mesh.material = material;
+    return original;
+  });
+  const restore = (originals: THREE.Mesh['material'][]) => {
+    surfaces.forEach(({mesh},i)=>{ mesh.material = originals[i]; });
+  };
   function prepare(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+    if (prewarmedFor === renderer) return;
     if (!renderer.extensions.has('EXT_color_buffer_float')) return;
     // Submit variants during load to avoid compiling the whole set on pointerdown.
-    const originals = surfaces.map(({mesh})=>mesh.material);
     const previous = renderer.getRenderTarget();
+    const originals = swapIn();
     try {
-      for (const {mesh,material} of surfaces) mesh.material=material;
       renderer.setRenderTarget(target);
       renderer.compile(root,camera);
+      prewarmedFor = renderer;
     } finally {
-      surfaces.forEach(({mesh},i)=>mesh.material=originals[i]);
+      restore(originals);
+      renderer.setRenderTarget(previous);
+    }
+  }
+  // Non-blocking variant for the loading phase: keeps the particle state animating
+  // while KHR_parallel_shader_compile finishes the pick variants on worker threads.
+  async function prepareAsync(renderer: THREE.WebGLRenderer, camera: THREE.Camera): Promise<void> {
+    if (prewarmedFor === renderer) return;
+    if (!renderer.extensions.has('EXT_color_buffer_float')) return;
+    if (typeof renderer.compileAsync !== 'function') {
+      prepare(renderer, camera);
+      return;
+    }
+    const previous = renderer.getRenderTarget();
+    const originals = swapIn();
+    try {
+      renderer.setRenderTarget(target);
+      await renderer.compileAsync(root, camera);
+      // Warm uniform/attribute introspection too, not just the link.
+      const properties = (renderer as unknown as {
+        properties?: { get(m: THREE.Material): { currentProgram?: { getUniforms(): unknown; getAttributes(): unknown } | null } };
+      }).properties;
+      for (const pass of passes) {
+        try {
+          const program = properties?.get(pass)?.currentProgram;
+          program?.getUniforms();
+          program?.getAttributes();
+        } catch { /* lazy on first pick */ }
+      }
+      prewarmedFor = renderer;
+    } finally {
+      restore(originals);
       renderer.setRenderTarget(previous);
     }
   }
@@ -87,7 +128,7 @@ export function createSurfacePicker(root: THREE.Group, sourceShader: string) {
       renderer.setRenderTarget(previous);
     }
   }
-  return {pick, prepare, dispose() {
+  return {pick, prepare, prepareAsync, dispose() {
     target.dispose();
     for (const pass of passes) pass.dispose();
   }};

@@ -72,7 +72,37 @@ export function setupCatPreview(): CatPreviewController {
   let dragStartElev = orbitElevation;
   let isDragging = false;
   let justDraggedUntil = 0;
+  let loopTimer: ReturnType<typeof setTimeout> | null = null;
   const visible = () => active && !host.hidden && !document.hidden;
+
+  function scheduleNext(delayMs = 42) {
+    if (loopTimer !== null) {
+      clearTimeout(loopTimer);
+      loopTimer = null;
+    }
+    if (!supported || !visible() || failures >= 4) return;
+    loopTimer = window.setTimeout(() => {
+      loopTimer = null;
+      void render();
+    }, delayMs);
+  }
+
+  function stopLoop() {
+    if (loopTimer !== null) {
+      clearTimeout(loopTimer);
+      loopTimer = null;
+    }
+  }
+
+  function previewRenderDimensions(): { w: number; h: number } {
+    const inLightbox = Boolean(large?.parentElement?.getClientRects().length);
+    if (inLightbox) return { w: 960, h: 640 };
+    const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+    const cssW = Math.max(360, host.clientWidth || 520);
+    // Align to 48px multiples so 3:2 aspect stays exact without oversampling to 1296x864.
+    const rawW = Math.min(768, Math.max(528, Math.ceil((cssW * dpr) / 48) * 48));
+    return { w: rawW, h: Math.round((rawW * 2) / 3) };
+  }
 
   function draw(target: HTMLCanvasElement, frame: HTMLImageElement) {
     if (target.width !== frame.width || target.height !== frame.height) {
@@ -88,18 +118,24 @@ export function setupCatPreview(): CatPreviewController {
   async function render() {
     if (!supported || !visible() || busy || failures >= 4) return;
     const now = performance.now();
-    if (now - previous < (failures ? 1500 : isDragging ? 28 : 40)) return;
+    const minInterval = failures ? 1500 : isDragging ? 28 : 42;
+    const wait = minInterval - (now - previous);
+    if (wait > 4) {
+      scheduleNext(wait);
+      return;
+    }
     busy = true;
     const start = generation;
-    const dt = Math.max(.016, Math.min(.12, (now - previous) / 1000));
+    const dt = previous > 0 ? Math.max(.016, Math.min(.12, (now - previous) / 1000)) : 0.04;
     previous = now;
     const petting = now < petUntil;
+    const dim = previewRenderDimensions();
     const input = {
       preview: true, model, coat, x, y, dt, elevation: orbitElevation, walk: 0, stand: 0, run: 0,
       heading: 0, turn: 0, nap: false, dragged: false, petting,
       syncBodyYaw: orbitYaw, syncYawVel: 0,
       action: petting ? { id: activePetClip, progress: 1 - (petUntil - now) / 1800 } : null,
-      renderW: 1296, renderH: 864, toyMode: false, toyDrawLocal: false, toyActive: false, toyTap: 0,
+      renderW: dim.w, renderH: dim.h, toyMode: false, toyDrawLocal: false, toyActive: false, toyTap: 0,
     };
     let url = '';
     try {
@@ -149,10 +185,14 @@ export function setupCatPreview(): CatPreviewController {
     } finally {
       if (url) URL.revokeObjectURL(url);
       busy = false;
+      if (visible() && failures < 4) {
+        scheduleNext(failures ? 1500 : isDragging ? 28 : 42);
+      }
     }
   }
 
   function restart() {
+    stopLoop();
     generation++;
     petUntil = failures = previous = 0;
     x = .5;
@@ -163,8 +203,10 @@ export function setupCatPreview(): CatPreviewController {
     canvas.hidden = true;
     still.hidden = true;
     loader.hidden = !visible() || !supported;
+    // Keep the warm preview renderer alive (Rust reaps it on its own idle timer) so
+    // reopening the preview or switching app/models reuses the Chrome/WebGPU session
+    // instead of paying another cold start.
     if (visible()) void render();
-    else if (isTauri()) void invoke('stop_kitten').catch(() => {});
   }
 
   host.addEventListener('selectstart', e => e.preventDefault());
@@ -217,10 +259,13 @@ export function setupCatPreview(): CatPreviewController {
   host.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); host.click(); }
   });
-  document.addEventListener('visibilitychange', () => { if (active) restart(); });
-  const timer = window.setInterval(render, 42);
+  document.addEventListener('visibilitychange', () => {
+    if (!active) return;
+    if (document.hidden) stopLoop();
+    else restart();
+  });
   window.addEventListener('pagehide', () => {
-    clearInterval(timer);
+    stopLoop();
     if (active) { active = false; restart(); }
   }, {once:true});
 
@@ -233,8 +278,14 @@ export function setupCatPreview(): CatPreviewController {
       if (modelChanged) {
         orbitYaw = -0.38;
         orbitElevation = 0.22;
+        if (active) restart();
+      } else if (active && visible()) {
+        // Coat swaps only update shader uniforms + repaint pass (<5ms); keep the live frame
+        // mounted with zero blank flash or silhouette re-measurement.
+        failures = 0;
+        previous = 0;
+        void render();
       }
-      if (active) restart();
     },
     setActive(next) {
       if (active === next) return;

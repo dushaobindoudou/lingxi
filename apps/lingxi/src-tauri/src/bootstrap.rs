@@ -36,6 +36,7 @@ const SKILL_AUTHORING: &str = include_str!("../../../../integrations/skills/ling
 const SKILL_LINES: &str = include_str!("../../../../integrations/skills/lingxi-lines/SKILL.md");
 const SKILL_LINES_DEFAULTS: &str = include_str!("../../../../integrations/skills/lingxi-lines/assets/lines.json");
 const SKILL_DANCE: &str = include_str!("../../../../integrations/skills/lingxi-dance/SKILL.md");
+const SKILL_DANCE_AGENT: &str = include_str!("../../../../integrations/skills/lingxi-dance/agents/openai.yaml");
 
 // --- Embedded host-layer skills ---
 const SKILL_CLAUDE: &str = include_str!("../../../../integrations/hosts/claude/skills/lingxi-claude/SKILL.md");
@@ -45,6 +46,7 @@ const SKILL_WORKBUDDY: &str = include_str!("../../../../integrations/hosts/workb
 const SKILL_AGY: &str = include_str!("../../../../integrations/hosts/agy/plugin/skills/lingxi-agy/SKILL.md");
 const SKILL_DOUBAO: &str = include_str!("../../../../integrations/hosts/doubao/skills/lingxi-doubao/SKILL.md");
 const SKILL_HERMES: &str = include_str!("../../../../integrations/hosts/hermes/skills/lingxi-hermes/SKILL.md");
+const SKILL_DSH: &str = include_str!("../../../../integrations/hosts/dsh/skills/lingxi-dsh/SKILL.md");
 
 // --- Embedded host plugins (standalone .app init never depends on a repo checkout) ---
 const HERMES_PLUGIN_FILES: [(&str, &str); 3] = [
@@ -91,6 +93,8 @@ pub struct BootstrapReport {
     pub detected_host_count: usize,
     pub configured_host_count: usize,
     pub at_least_one_agent_ready: bool,
+    pub complete: bool,
+    pub missing_hosts: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -222,7 +226,7 @@ fn install_core_skills_into(skills_root: &Path, host_layer: Option<(&str, &str)>
         ),
         ("lingxi-authoring", SKILL_AUTHORING, vec![]),
         ("lingxi-lines", SKILL_LINES, vec![("assets/lines.json", SKILL_LINES_DEFAULTS)]),
-        ("lingxi-dance", SKILL_DANCE, vec![]),
+        ("lingxi-dance", SKILL_DANCE, vec![("agents/openai.yaml", SKILL_DANCE_AGENT)]),
     ];
 
     for (name, md, extras) in bundles {
@@ -644,7 +648,7 @@ fn enable_hermes_plugin_in_config(config_path: &Path) -> Result<bool, String> {
     }
     let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
     let trailing_newline = text.ends_with('\n');
-    let mut changed = false;
+    let changed;
     if let Some(pi) = lines.iter().position(|l| l.trim() == "plugins:") {
         let block_end = (pi + 1..lines.len())
             .find(|&i| !lines[i].trim().is_empty() && !lines[i].starts_with(' ') && !lines[i].starts_with('\t'))
@@ -659,9 +663,11 @@ fn enable_hermes_plugin_in_config(config_path: &Path) -> Result<bool, String> {
             let indent = lines[ei].len() - lines[ei].trim_start().len();
             if cur.is_empty() {
                 lines.insert(ei + 1, format!("{}- lingxi", " ".repeat(indent)));
+                changed = true;
             } else if cur == "[]" {
                 lines[ei] = format!("{}enabled:", " ".repeat(indent));
                 lines.insert(ei + 1, format!("{}- lingxi", " ".repeat(indent)));
+                changed = true;
             } else if cur.starts_with('[') && cur.ends_with(']') {
                 let inner = cur.trim_matches(&['[', ']'][..]).trim();
                 let joined = if inner.is_empty() {
@@ -670,8 +676,10 @@ fn enable_hermes_plugin_in_config(config_path: &Path) -> Result<bool, String> {
                     format!("{inner}, lingxi")
                 };
                 lines[ei] = format!("{}enabled: [{joined}]", " ".repeat(indent));
+                changed = true;
+            } else {
+                changed = false;
             }
-            changed = true;
         } else {
             lines.insert(pi + 1, "  enabled:".into());
             lines.insert(pi + 2, "  - lingxi".into());
@@ -1023,6 +1031,7 @@ pub fn run_bootstrap_for_home(
     // --- Antigravity (agy / Gemini) ---
     let gemini_dir = home.join(".gemini");
     let agy_detected = gemini_dir.is_dir()
+        || gemini_dir.join("antigravity-cli").is_dir()
         || Path::new("/Applications/Antigravity.app").exists()
         || find_command_in_common_paths("agy", home);
     let agy_plugin_installed = gemini_dir.join("config/plugins/lingxi/mcp_config.json").is_file();
@@ -1031,11 +1040,12 @@ pub fn run_bootstrap_for_home(
         let (now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-agy", SKILL_AGY)));
         warnings.extend(w);
         let skills_ok = skills_present_in(&skills_root, &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-agy"]);
-        let (mcp_ok, mcp_now, mcp_detail) = if agy_plugin_installed {
-            (true, false, "已由 Antigravity 原生插件提供 MCP，全局 skill 已补齐".to_string())
-        } else if let Some(ref launcher) = mcp_launcher_path {
+        // Antigravity reads its global MCP servers from ~/.gemini/config/mcp_config.json.
+        // The plugin's own mcp_config.json is only loaded when the plugin is active and the
+        // session is signed in, so always ensure the global entry as well.
+        let (mcp_ok, mcp_now, mcp_detail) = if let Some(ref launcher) = mcp_launcher_path {
             match ensure_json_mcp_entry(
-                &gemini_dir.join("antigravity/mcp_config.json"),
+                &gemini_dir.join("config/mcp_config.json"),
                 launcher,
                 Some(&[("LINGXI_AGENT", "agy"), ("LINGXI_AGENT_NAME", "Antigravity")]),
             ) {
@@ -1043,14 +1053,20 @@ pub fn run_bootstrap_for_home(
                     true,
                     added,
                     if added {
-                        "已自动写入 Antigravity MCP 配置并补全全局 skill".to_string()
+                        "已自动写入 ~/.gemini/config/mcp_config.json 并补全全局 skill".to_string()
+                    } else if agy_plugin_installed {
+                        "Antigravity 全局 MCP、原生插件与全局 skill 均已就绪".to_string()
                     } else {
                         "Antigravity MCP 与全局 skill 均已就绪".to_string()
                     },
                 ),
                 Err(err) => {
                     warnings.push(format!("Antigravity MCP 自动配置跳过：{err}"));
-                    (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+                    if agy_plugin_installed {
+                        (true, false, format!("原生插件已安装，全局 MCP 配置跳过：{err}"))
+                    } else {
+                        (false, false, format!("skill 已就绪，MCP 配置跳过：{err}"))
+                    }
                 }
             }
         } else {
@@ -1212,19 +1228,29 @@ pub fn run_bootstrap_for_home(
     let dsh_dir = home.join(".dsh");
     let dsh_detected = dsh_dir.is_dir() || find_command_in_common_paths("dsh", home);
     if dsh_detected {
+        let skills_root = dsh_dir.join("skills");
+        let (mut now_skills, w) = install_core_skills_into(&skills_root, Some(("lingxi-dsh", SKILL_DSH)));
+        warnings.extend(w);
+        let dsh_skills_ok = skills_present_in(
+            &skills_root,
+            &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance", "lingxi-dsh"],
+        );
         let (dsh_ready, dsh_changed, dsh_detail) = match provision_dsh_plugin(home, app_config_dir) {
             Ok(v) => v,
             Err(err) => {
                 warnings.push(format!("DSH 插件自动安装跳过：{err}"));
-                (false, false, format!("DSH 插件安装跳过：{err}"))
+                (false, false, format!("skill 已补齐，DSH 插件安装跳过：{err}"))
             }
         };
+        if dsh_changed {
+            now_skills.push("dsh-lingxi".into());
+        }
         hosts.push(HostBootstrapReport {
             id: "dsh".into(),
             name: "DSH".into(),
             detected: true,
-            skills_installed: dsh_ready,
-            skills_installed_now: if dsh_changed { vec!["dsh-lingxi".into()] } else { vec![] },
+            skills_installed: dsh_skills_ok,
+            skills_installed_now: now_skills,
             mcp_configured: dsh_ready,
             mcp_configured_now: dsh_changed,
             detail: dsh_detail,
@@ -1260,6 +1286,18 @@ pub fn run_bootstrap_for_home(
         .filter(|h| h.detected && h.skills_installed && (h.mcp_configured || h.id == "doubao"))
         .count();
     let at_least_one_agent_ready = configured_host_count > 0;
+    let global_skills_ok = skills_present_in(
+        &global_skills_dir,
+        &["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance"],
+    );
+    let missing_hosts: Vec<String> = hosts
+        .iter()
+        .filter(|h| h.detected && !(h.skills_installed && (h.mcp_configured || h.id == "doubao")))
+        .map(|h| h.id.clone())
+        .collect();
+    let complete = global_skills_ok
+        && mcp_launcher_path.is_some()
+        && missing_hosts.is_empty();
 
     if !at_least_one_agent_ready {
         warnings.push(
@@ -1287,8 +1325,172 @@ pub fn run_bootstrap_for_home(
         detected_host_count,
         configured_host_count,
         at_least_one_agent_ready,
+        complete,
+        missing_hosts,
         warnings,
     }
+}
+
+/// Fast, read-only completeness scan used by `GET /bootstrap` (and CLI/MCP skill triggers)
+/// to detect any missing core skill, missing launcher, or newly installed unsupported host
+/// without touching disk or spawning Node. Returns a list of missing items (empty == complete).
+pub fn needs_bootstrap_repair(home: &Path, app_config_dir: &Path) -> Vec<String> {
+    let mut missing = Vec::new();
+    let core = ["lingxi", "lingxi-health", "lingxi-authoring", "lingxi-lines", "lingxi-dance"];
+    let global_skills_dir = home.join(".agents").join("skills");
+    if !skills_present_in(&global_skills_dir, &core) {
+        missing.push("global-skills".into());
+    }
+    if !app_config_dir.join("bin/lingxi-mcp").is_file() || !home.join(".lingxi/mcp-config.json").is_file() {
+        missing.push("mcp-launcher".into());
+    }
+
+    let check_host = |missing: &mut Vec<String>, id: &str, skills_dir: &Path, host_skill: &str, extra_ok: bool| {
+        let mut required = core.to_vec();
+        required.push(host_skill);
+        if !skills_present_in(skills_dir, &required) || !extra_ok {
+            missing.push(id.to_string());
+        }
+    };
+
+    // Claude Code
+    let claude_dir = home.join(".claude");
+    if claude_dir.is_dir() || Path::new("/Applications/Claude.app").exists() || find_command_in_common_paths("claude", home) {
+        let plugin_ok = std::fs::read_to_string(claude_dir.join("plugins/installed_plugins.json"))
+            .ok()
+            .is_some_and(|s| s.contains("\"lingxi@"));
+        let mcp_ok = plugin_ok
+            || std::fs::read_to_string(home.join(".claude.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .is_some_and(|v| v.pointer("/mcpServers/lingxi").is_some());
+        check_host(&mut missing, "claude", &claude_dir.join("skills"), "lingxi-claude", mcp_ok);
+    }
+
+    // Codex
+    let codex_dir = home.join(".codex");
+    if codex_dir.is_dir() || find_command_in_common_paths("codex", home) {
+        let mcp_ok = std::fs::read_to_string(codex_dir.join("config.toml"))
+            .ok()
+            .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
+            .is_some_and(|doc| {
+                doc.get("mcp_servers")
+                    .and_then(|t| t.as_table_like())
+                    .is_some_and(|t| t.contains_key("lingxi"))
+            });
+        check_host(&mut missing, "codex", &codex_dir.join("skills"), "lingxi-codex", mcp_ok);
+    }
+
+    // Cursor
+    let cursor_dir = home.join(".cursor");
+    if cursor_dir.is_dir() || Path::new("/Applications/Cursor.app").exists() {
+        let mcp_ok = std::fs::read_to_string(cursor_dir.join("mcp.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|v| v.pointer("/mcpServers/lingxi").is_some());
+        check_host(&mut missing, "cursor", &cursor_dir.join("skills"), "lingxi-cursor", mcp_ok);
+    }
+
+    // Antigravity
+    let gemini_dir = home.join(".gemini");
+    if gemini_dir.is_dir()
+        || gemini_dir.join("antigravity-cli").is_dir()
+        || Path::new("/Applications/Antigravity.app").exists()
+        || find_command_in_common_paths("agy", home)
+    {
+        let mcp_ok = gemini_dir.join("config/plugins/lingxi/mcp_config.json").is_file()
+            || std::fs::read_to_string(gemini_dir.join("config/mcp_config.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .is_some_and(|v| v.pointer("/mcpServers/lingxi").is_some());
+        check_host(&mut missing, "agy", &gemini_dir.join("skills"), "lingxi-agy", mcp_ok);
+    }
+
+    // WorkBuddy
+    let wb_dir = home.join(".workbuddy");
+    if wb_dir.is_dir() || Path::new("/Applications/WorkBuddy.app").exists() {
+        let mcp_ok = std::fs::read_to_string(wb_dir.join("mcp.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|v| v.pointer("/mcpServers/lingxi").is_some());
+        check_host(&mut missing, "workbuddy", &wb_dir.join("skills"), "lingxi-workbuddy", mcp_ok);
+    }
+
+    // Doubao
+    if home.join("Library/Application Support/Doubao").is_dir() || Path::new("/Applications/Doubao.app").exists() {
+        check_host(&mut missing, "doubao", &global_skills_dir, "lingxi-doubao", true);
+    }
+
+    // Hermes
+    let hermes_dir = home.join(".hermes");
+    if hermes_dir.is_dir() || find_command_in_common_paths("hermes", home) {
+        let plugin_ok = hermes_dir.join("plugins/lingxi/plugin.yaml").is_file()
+            && std::fs::read_to_string(hermes_dir.join("config.yaml"))
+                .ok()
+                .is_some_and(|s| s.lines().any(|l| l.trim() == "- lingxi"));
+        check_host(&mut missing, "hermes", &hermes_dir.join("skills"), "lingxi-hermes", plugin_ok);
+    }
+
+    // DSH
+    let dsh_dir = home.join(".dsh");
+    if dsh_dir.is_dir() || find_command_in_common_paths("dsh", home) {
+        let has_profiles = std::fs::read_dir(dsh_dir.join("profiles"))
+            .ok()
+            .is_some_and(|mut it| it.any(|e| e.ok().is_some_and(|p| p.path().join("package.json").is_file())));
+        let plugin_ok = !has_profiles
+            || std::fs::read_dir(dsh_dir.join("profiles"))
+                .ok()
+                .is_some_and(|it| {
+                    it.flatten().any(|e| {
+                        let p = e.path();
+                        p.join("node_modules/dsh-lingxi/package.json").is_file()
+                            && std::fs::read_to_string(p.join("package.json"))
+                                .ok()
+                                .is_some_and(|s| s.contains("\"dsh-lingxi\""))
+                    })
+                });
+        check_host(&mut missing, "dsh", &dsh_dir.join("skills"), "lingxi-dsh", plugin_ok);
+    }
+
+    missing
+}
+
+pub fn run_bootstrap_for_app(app: &tauri::AppHandle) -> Result<BootstrapReport, String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "找不到 HOME 目录".to_string())?;
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法获取配置目录：{e}"))?;
+    let cli_path = config_dir.join("bin/lingxi");
+    let report = run_bootstrap_for_home(
+        &home,
+        &config_dir,
+        cli_path.is_file().then_some(cli_path.as_path()),
+        true,
+    );
+    *app.state::<BootstrapState>().latest.lock().unwrap() = report.clone();
+    let _ = app.emit("bootstrap-status", &report);
+    Ok(report)
+}
+
+pub fn status_json_for_app(app: &tauri::AppHandle) -> serde_json::Value {
+    let report = app.state::<BootstrapState>().latest.lock().unwrap().clone();
+    let needs_repair = match (
+        std::env::var_os("HOME").map(PathBuf::from),
+        app.path().app_config_dir().ok(),
+    ) {
+        (Some(home), Some(cfg)) => needs_bootstrap_repair(&home, &cfg),
+        _ => Vec::new(),
+    };
+    let complete = needs_repair.is_empty() && report.checked_at > 0;
+    let mut val = serde_json::to_value(&report).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("complete".into(), serde_json::json!(complete));
+        obj.insert("needsRepair".into(), serde_json::json!(needs_repair));
+    }
+    val
 }
 
 /// Spawn startup auto-bootstrap off the main thread once the HTTP bridge is up.
@@ -1326,24 +1528,8 @@ pub fn get_bootstrap_status(state: State<'_, BootstrapState>) -> BootstrapReport
 }
 
 #[tauri::command]
-pub fn run_auto_bootstrap(app: tauri::AppHandle, state: State<'_, BootstrapState>) -> Result<BootstrapReport, String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| "找不到 HOME 目录".to_string())?;
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("无法获取配置目录：{e}"))?;
-    let cli_path = config_dir.join("bin/lingxi");
-    let report = run_bootstrap_for_home(
-        &home,
-        &config_dir,
-        cli_path.is_file().then_some(cli_path.as_path()),
-        true,
-    );
-    *state.latest.lock().unwrap() = report.clone();
-    let _ = app.emit("bootstrap-status", &report);
-    Ok(report)
+pub fn run_auto_bootstrap(app: tauri::AppHandle, _state: State<'_, BootstrapState>) -> Result<BootstrapReport, String> {
+    run_bootstrap_for_app(&app)
 }
 
 #[cfg(test)]
@@ -1360,6 +1546,10 @@ mod tests {
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         std::fs::create_dir_all(home.join(".cursor")).unwrap();
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
+        // A native plugin may already be installed; global MCP still has to be written because
+        // Antigravity only loads plugin MCP servers in a signed-in session.
+        std::fs::create_dir_all(home.join(".gemini/config/plugins/lingxi")).unwrap();
+        std::fs::write(home.join(".gemini/config/plugins/lingxi/mcp_config.json"), "{}").unwrap();
         std::fs::create_dir_all(home.join(".workbuddy")).unwrap();
         std::fs::create_dir_all(home.join(".hermes")).unwrap();
         std::fs::write(
@@ -1405,6 +1595,8 @@ mod tests {
         assert!(home.join(".gemini/skills/lingxi-agy/SKILL.md").is_file());
         assert!(home.join(".workbuddy/skills/lingxi-workbuddy/SKILL.md").is_file());
         assert!(home.join(".hermes/skills/lingxi-hermes/SKILL.md").is_file());
+        assert!(home.join(".dsh/skills/lingxi/SKILL.md").is_file());
+        assert!(home.join(".dsh/skills/lingxi-dsh/SKILL.md").is_file());
         assert!(home.join(".hermes/plugins/lingxi/plugin.yaml").is_file());
         assert!(home.join(".hermes/plugins/lingxi/tools.py").is_file());
         let hermes_cfg = std::fs::read_to_string(home.join(".hermes/config.yaml")).unwrap();
@@ -1440,10 +1632,33 @@ mod tests {
         assert!(wb_json.pointer("/mcpServers/lingxi/command").is_some());
         assert!(wb_json.pointer("/mcpServers/lingxi/env").is_none());
 
+        // Antigravity global MCP lives in ~/.gemini/config/mcp_config.json, even with a plugin installed.
+        let agy_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap()).unwrap();
+        assert!(agy_json.pointer("/mcpServers/lingxi/command").is_some());
+        assert_eq!(
+            agy_json.pointer("/mcpServers/lingxi/env/LINGXI_AGENT").and_then(|v| v.as_str()),
+            Some("agy")
+        );
+        assert!(!home.join(".gemini/antigravity/mcp_config.json").exists());
+        assert!(report.hosts.iter().find(|h| h.id == "agy").unwrap().mcp_configured);
+
         // 4. Universal config & MCP self-check passed (on machines with Node >= 22)
         assert!(home.join(".lingxi/mcp-config.json").is_file());
         assert!(report.configured_host_count >= 5);
         assert!(report.at_least_one_agent_ready);
+        assert!(report.complete, "missing_hosts={:?}", report.missing_hosts);
+        assert!(needs_bootstrap_repair(&home, &cfg).is_empty());
+
+        // 4b. Removing a skill or adding a new host triggers needs_bootstrap_repair immediately,
+        // and re-running bootstrap repairs it cleanly.
+        std::fs::remove_file(home.join(".cursor/skills/lingxi/SKILL.md")).unwrap();
+        let repair = needs_bootstrap_repair(&home, &cfg);
+        assert!(repair.contains(&"cursor".to_string()), "repair={repair:?}");
+        let repaired = run_bootstrap_for_home(&home, &cfg, None, false);
+        assert!(repaired.complete);
+        assert!(home.join(".cursor/skills/lingxi/SKILL.md").is_file());
+        assert!(needs_bootstrap_repair(&home, &cfg).is_empty());
         if report.node_path.is_some() {
             assert!(report.mcp_ready, "mcp_error={:?}", report.mcp_error);
             assert!(report.mcp_tool_count >= 16);

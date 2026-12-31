@@ -1,4 +1,7 @@
 import { tearsOf } from './human-fabric.ts';
+import { initModelAssets, onModelsSynced, resolveModelAssetUrl } from './model-assets.ts';
+import { resetSharedWardrobeAtlases } from './silk/wardrobe.ts';
+import { resetSharedMeshKnitTexture } from './human-toon-shader.ts';
 // Management window ("主界面"): the tray's primary entry point. Talks to the same
 // Rust-side state (TrayState in src-tauri/src/lib.rs) as the tray menu, via commands +
 // events, so changing something here updates the tray's checkmarks and vice versa.
@@ -87,7 +90,6 @@ let activeKittenCoatGroup = '全部';
 let kittenAvailability = 'missing-pack';
 let hasModelE = true;
 let companionForm: CompanionForm = 'cat';
-let humanReloadPending = false;
 let companionName = '灵犀';
 let humanNames: Record<string, string> = {};
 let humanLines: Record<string, string[]> = {};
@@ -220,7 +222,6 @@ const THEME_VARIABLES = [
 
 function setCompanionForm(value: string | null | undefined): void {
   const next: CompanionForm = import.meta.env.LINGXI_PRIVATE_MODELS && value === 'human' ? 'human' : 'cat';
-  if (companionForm !== 'human' && next === 'human') humanReloadPending = true;
   companionForm = next;
 }
 
@@ -623,7 +624,7 @@ function renderBrand() {
   if (document.activeElement !== input) input.value = name;
   input.placeholder = isHuman ? currentHuman().name : '灵犀';
   const avatar = document.getElementById('choose-avatar') as HTMLImageElement | null;
-  if (avatar) avatar.src = isHuman ? currentHuman().avatar : catAvatarUrl;
+  if (avatar) avatar.src = isHuman ? resolveModelAssetUrl(currentHuman().avatar) : catAvatarUrl;
 }
 
 function setTraitSliders(traits: PersonalityTraits) {
@@ -716,7 +717,6 @@ function renderKittenModelOptions(activeModel: string) {
 
 function selectCompanionForm(form: CompanionForm): boolean {
   if (companionForm === form) return false;
-  if (companionForm !== 'human' && form === 'human') humanReloadPending = true;
   companionForm = form;
   void invoke('set_form', { form }).catch(() => {});
   renderCompanionForm();
@@ -730,11 +730,33 @@ function selectHumanModel(model: HumanModelId) {
     void invoke('set_human_model', { model }).catch(() => {});
   }
   if (!selectCompanionForm('human')) renderCompanionForm();
-  broadcastHumanLooks(currentHuman());
+  // renderCompanionForm() -> syncHumanPreviews() already applied current looks to every visible
+  // preview; only sync the toolbar/stage environment and backend without calling applyLooks twice.
+  const human = currentHuman();
+  const looks = currentHumanLookMap(human);
+  updateSceneTools();
+  syncStageEnvironmentVisuals(looks);
+  void invoke('set_human_looks', { model: human.id, looks }).catch(() => {});
 }
 
 function renderHomeModelSwitcher() {
   const homeSwitcher = document.getElementById('home-style-switcher')!;
+  // The roster itself is static; on ordinary companion switches only the active chip changes.
+  const rosterModels = import.meta.env.LINGXI_PRIVATE_MODELS ? HUMAN_MODELS : [];
+  const rosterSignature = JSON.stringify([companionName, rosterModels.map((m) => [m.id, m.name, humanNames[m.id] ?? ''])]);
+  if (homeSwitcher.dataset.rosterSignature === rosterSignature) {
+    homeSwitcher.querySelectorAll<HTMLButtonElement>('.roster-pet-card').forEach((btn) => {
+      const active = companionForm === 'cat';
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    homeSwitcher.querySelectorAll<HTMLButtonElement>('button[data-human-model]').forEach((btn) => {
+      const active = companionForm === 'human' && btn.dataset.humanModel === activeHumanModel;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    return;
+  }
   const petGroup = document.createElement('div');
   petGroup.className = 'roster-group roster-group-pet';
   const petLabel = document.createElement('span');
@@ -765,7 +787,7 @@ function renderHomeModelSwitcher() {
     const isActive = companionForm === 'human' && model.id === activeHumanModel;
     btn.classList.toggle('active', isActive);
     btn.style.setProperty('--chip-accent', model.theme.accent);
-    btn.innerHTML = `<img src="${model.avatar}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(humanNames[model.id] || model.name)}</b><small>${escapeHtml(humanNames[model.id] ? model.name : model.title)}</small></span>`;
+    btn.innerHTML = `<img src="${resolveModelAssetUrl(model.avatar)}" alt="${escapeHtml(model.name)}" /><span class="roster-copy"><b>${escapeHtml(humanNames[model.id] || model.name)}</b><small>${escapeHtml(humanNames[model.id] ? model.name : model.title)}</small></span>`;
     btn.addEventListener('click', () => selectHumanModel(model.id));
     return btn;
   });
@@ -777,6 +799,7 @@ function renderHomeModelSwitcher() {
   for (const button of [catBtn, ...humanBtns]) {
     button.setAttribute('aria-pressed', String(button.classList.contains('active')));
   }
+  homeSwitcher.dataset.rosterSignature = rosterSignature;
 }
 
 function renderKittenCoatCards(activeCoat: string) {
@@ -824,7 +847,7 @@ function renderKittenCoatCards(activeCoat: string) {
       media.className = 'skin-coat-media';
       const thumb = document.createElement('img');
       thumb.className = 'skin-coat-thumb';
-      if (import.meta.env.LINGXI_PRIVATE_MODELS) thumb.src = `/kitten-coats/${coat.id}.webp`;
+      if (import.meta.env.LINGXI_PRIVATE_MODELS) thumb.src = resolveModelAssetUrl(`/kitten-coats/${coat.id}.webp`);
       thumb.alt = coat.name;
       thumb.loading = 'lazy';
       thumb.decoding = 'async';
@@ -1133,6 +1156,13 @@ function closeHeroLightbox() {
   if (modal && !modal.hidden) {
     modal.hidden = true;
     catPreview?.closeLightbox();
+    // Dispose the secondary lightbox WebGL context & cached models when closed so it never
+    // sits idle holding GPU memory or competing with the main stage renderer.
+    const lightboxPreview = humanPreviews.get('lightbox-human-stage');
+    if (lightboxPreview) {
+      lightboxPreview.dispose();
+      humanPreviews.delete('lightbox-human-stage');
+    }
     document.querySelector<HTMLElement>('.studio')!.inert = false;
     document.getElementById(companionForm === 'human' ? 'stage-open-lightbox' : 'pet-expand-preview')?.focus();
   }
@@ -1342,7 +1372,7 @@ function renderHumanConfig() {
           thumbWrap.className = 'option-thumb-wrap';
           const img = document.createElement('img');
           img.className = 'option-thumb';
-          img.src = option.preview;
+          img.src = resolveModelAssetUrl(option.preview);
           img.alt = option.label;
           img.loading = 'lazy';
           img.draggable = false;
@@ -1502,9 +1532,9 @@ function syncHumanPreviews() {
       });
       humanPreviews.set(slot.id, preview);
     }
-    preview.show(activeHumanModel, looks, humanReloadPending);
+    // Switching back to the human form reuses the cached bundle instead of forcing a reload.
+    preview.show(activeHumanModel, looks);
   }
-  humanReloadPending = false;
 }
 
 function renderHumanPanel() {
@@ -1534,7 +1564,7 @@ function renderHumanActionGrid() {
 
   // 1. 舞蹈模块（独立成栏，不与普通互动动作混排）
   const danceGrid = document.getElementById('human-dance-grid');
-  if (danceGrid) {
+  if (danceGrid && !danceGrid.childElementCount) {
     danceGrid.replaceChildren(
       ...HUMAN_ACTIONS.filter((a) => a.id.startsWith('dance-')).map((action) => {
         const chip = document.createElement('button');
@@ -1546,7 +1576,7 @@ function renderHumanActionGrid() {
         chip.addEventListener('click', () => {
           humanPreviews.get('home-portrait-stage')?.playAction(action.id);
           void invoke('play_action', { id: action.id }).catch(() => {});
-          if (result) result.textContent = `${human.name} · ${chip.title}`;
+          if (result) result.textContent = `${currentHuman().name} · ${chip.title}`;
         });
         return chip;
       }),
@@ -1555,7 +1585,7 @@ function renderHumanActionGrid() {
 
   // 2. 互动动作模块（登场 + 抽象互动动作，不含舞蹈与特效）
   const motionGrid = document.getElementById('human-motion-grid');
-  if (motionGrid) {
+  if (motionGrid && !motionGrid.childElementCount) {
     motionGrid.replaceChildren(
       ...HUMAN_ACTIONS.filter((a) => a.id === 'entrance').map((action) => {
         const chip = document.createElement('button');
@@ -1567,7 +1597,7 @@ function renderHumanActionGrid() {
         chip.addEventListener('click', () => {
           humanPreviews.get('home-portrait-stage')?.playAction(action.id);
           void invoke('play_action', { id: action.id }).catch(() => {});
-          if (result) result.textContent = `${human.name} · ${chip.title}`;
+          if (result) result.textContent = `${currentHuman().name} · ${chip.title}`;
         });
         return chip;
       }),
@@ -1578,6 +1608,7 @@ function renderHumanActionGrid() {
         chip.title = act.description;
         chip.textContent = act.label;
         chip.addEventListener('click', () => {
+          const human = currentHuman();
           const resp = resolveCompanionAction('human', act.id, human.id);
           void invoke('play_action', { id: act.id }).catch(() => {});
           humanPreviews.get('home-portrait-stage')?.playAction(resp.clip);
@@ -1593,7 +1624,7 @@ function renderHumanActionGrid() {
   const fxPanel = document.getElementById('human-fx-panel');
   const fxGrid = document.getElementById('human-fx-grid');
   if (fxPanel) fxPanel.hidden = HUMAN_ULTIMATES.length === 0;
-  if (fxGrid) {
+  if (fxGrid && !fxGrid.childElementCount) {
     fxGrid.replaceChildren(
       ...HUMAN_ULTIMATES.map((action) => {
         const chip = document.createElement('button');
@@ -1618,7 +1649,7 @@ function renderHumanActionGrid() {
         chip.addEventListener('click', () => {
           humanPreviews.get('home-portrait-stage')?.playAction(action.id);
           void invoke('play_action', { id: action.id }).catch(() => {});
-          if (result) result.textContent = `${human.name} · ${chip.title}`;
+          if (result) result.textContent = `${currentHuman().name} · ${chip.title}`;
         });
         return chip;
       }),
@@ -1627,7 +1658,7 @@ function renderHumanActionGrid() {
 
   // 4. 桌面游戏模块（与托盘「游戏」菜单一致：追灵蝶 / 接流星 / 拂清风 / 听烟雨）
   const gameGrid = document.getElementById('human-game-grid');
-  if (gameGrid) {
+  if (gameGrid && !gameGrid.childElementCount) {
     const games = [
       { id: 'butterfly', title: '追灵蝶', desc: '灵蝶绕光标飞舞，角色随行追逐' },
       { id: 'stargaze', title: '接流星', desc: '收集飘落星愿，角色奔跑接星' },
@@ -2938,6 +2969,7 @@ async function initClaudeAdapter() {
 }
 
 async function main() {
+  await initModelAssets();
   mountIcons();
   setupNav();
   setupHomeHero();
@@ -3218,8 +3250,12 @@ async function main() {
     renderCompanionForm();
   });
   void listen<string>('set-human-model', (event) => {
+    const next = normalizeHumanModel(event.payload);
+    // selectHumanModel() already updated local state and re-rendered before the backend echo
+    // arrives; re-rendering again on the echo doubles the per-switch DOM cost.
+    const changed = next !== activeHumanModel || companionForm !== 'human';
     setHumanModel(event.payload);
-    renderCompanionForm();
+    if (changed) renderCompanionForm();
   });
   void listen<{ model: string; loading: boolean }>('kitten-model-loading', (event) => {
     loadingKittenModel = event.payload.loading ? normalizeKittenModel(event.payload.model) : null;
@@ -3236,6 +3272,54 @@ async function main() {
   );
 
   startPerceptionPolling();
+  onModelsSynced(({ addedPaths }) => {
+    if (!addedPaths.length) return;
+    if (addedPaths.some((p) => p.startsWith('human-models/avatars/'))) {
+      const homeSwitcher = document.getElementById('home-model-switcher');
+      if (homeSwitcher) delete homeSwitcher.dataset.rosterSignature;
+      renderBrand();
+      renderHomeModelSwitcher();
+    }
+    if (addedPaths.some((p) => p.startsWith('human-models/hosiery/'))) {
+      renderHumanConfig();
+    }
+    if (addedPaths.some((p) => p.startsWith('kitten-coats/'))) {
+      renderKittenCoatCards(activeKittenCoat);
+    }
+    if (addedPaths.some((p) => p === 'human-models/mesh-knit.png')) {
+      resetSharedMeshKnitTexture();
+    }
+    if (
+      addedPaths.some((p) =>
+        ['human-models/fiber.png', 'human-models/floral.png', 'human-models/jacquard.png', 'human-models/mesh-knit.png'].includes(p),
+      )
+    ) {
+      resetSharedWardrobeAtlases();
+    }
+    const syncedGlbs = addedPaths
+      .filter((p) => p.startsWith('human-models/') && p.endsWith('.glb'))
+      .map((p) => p.slice('human-models/'.length, -'.glb'.length) as HumanModelId);
+    if (syncedGlbs.length) {
+      for (const preview of humanPreviews.values()) {
+        for (const id of syncedGlbs) preview.handleSyncedModel(id);
+        preview.retryIfError();
+      }
+    }
+    if (addedPaths.some((p) => p.startsWith('kitten-v2/')) && !catPreview) {
+      void invoke<Status>('get_status')
+        .then((fresh) => {
+          if (fresh?.kittenAvailability === 'available' && !catPreview) {
+            hasModelE = fresh.kittenModelE !== false;
+            catPreview = setupCatPreview();
+            const skinSection = document.getElementById('skin-title')?.closest('section');
+            if (skinSection) skinSection.hidden = false;
+            renderKittenModelOptions(activeKittenModel);
+            renderKittenCoatCards(activeKittenCoat);
+          }
+        })
+        .catch(() => {});
+    }
+  });
   void initClaudeAdapter();
   void initCodexAdapter();
   void initAgentPermissions();

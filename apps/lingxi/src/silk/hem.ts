@@ -1,6 +1,5 @@
 // Vertex-stage stocking hem displacement, ported 1:1 from
 // LcL-SilkAndShade ToonBody.shader::HoseHemDisplacement + Stocking.hlsl
-// (Copyright (c) 2026 Li ChangLong (csdjk), MIT license in LICENSE.txt).
 // The fragment stage reuses its own copies of these helpers inside
 // wardrobe.glsl; names are prefixed here so both stages can coexist.
 export const hosieryHemShader = /* glsl */ `

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { HumanLookState } from '../human-toon-shader.ts';
 import { tearsOf } from '../human-fabric.ts';
 import { drawTear, atlasSize, cuffTop } from './tear-profile.ts';
+import { resolveModelAssetUrl } from '../model-assets.ts';
 
 // Preset order matches HosieryCollection.cs.
 const patterns=['stars','plain','gradient','lace','diamond','net','thigh'];
@@ -20,17 +21,42 @@ function atlas(size:number) {
 const empty=atlas(1);
 
 // The public upstream repository ships the real fibre, floral, jacquard and
-// mesh-knit atlases (three/assets/tex). They are streamed straight into the
-// uniforms; before the first decode the slot holds a 1x1 blank, never a
-// synthetic pattern.
+// mesh-knit atlases (three/assets/tex). Share one module-level instance per
+// atlas across all Wardrobe/character instances so switching characters never
+// re-downloads, re-decodes or leaks GPU textures.
 function loadAtlas(file:string){
-  return new THREE.TextureLoader().load('/human-models/'+file);
+  return new THREE.TextureLoader().load(resolveModelAssetUrl('/human-models/'+file));
 }
 function configureAtlas(t:THREE.Texture){
   t.wrapS=t.wrapT=THREE.RepeatWrapping;
   t.colorSpace=THREE.NoColorSpace;
   t.anisotropy=4;
   return t;
+}
+let sharedAtlases:{
+  fiber:THREE.Texture;
+  floral:THREE.Texture;
+  jacquard:THREE.Texture;
+  meshknit:THREE.Texture;
+}|null=null;
+export function resetSharedWardrobeAtlases(){
+  if(!sharedAtlases)return;
+  sharedAtlases.fiber.dispose();
+  sharedAtlases.floral.dispose();
+  sharedAtlases.jacquard.dispose();
+  sharedAtlases.meshknit.dispose();
+  sharedAtlases=null;
+}
+function getSharedAtlases(){
+  if(sharedAtlases)return sharedAtlases;
+  sharedAtlases={
+    fiber:configureAtlas(loadAtlas('fiber.png')),
+    floral:configureAtlas(loadAtlas('floral.png')),
+    jacquard:configureAtlas(loadAtlas('jacquard.png')),
+    // RGBA MeshKnit (coverage R, yarn normals GB, crossing occlusion A).
+    meshknit:configureAtlas(loadAtlas('mesh-knit.png')),
+  };
+  return sharedAtlases;
 }
 
 export class Wardrobe {
@@ -66,11 +92,11 @@ export class Wardrobe {
     // Node unit tests construct Wardrobe without a DOM; atlases stay blank there.
     if(typeof document==='undefined')return;
     const u=this.uniforms;
-    this.realFiber=configureAtlas(loadAtlas('fiber.png'));
-    this.realFloral=configureAtlas(loadAtlas('floral.png'));
-    this.realJacquard=configureAtlas(loadAtlas('jacquard.png'));
-    // RGBA MeshKnit (coverage R, yarn normals GB, crossing occlusion A).
-    this.realMeshknit=configureAtlas(loadAtlas('mesh-knit.png'));
+    const shared=getSharedAtlases();
+    this.realFiber=shared.fiber;
+    this.realFloral=shared.floral;
+    this.realJacquard=shared.jacquard;
+    this.realMeshknit=shared.meshknit;
     u._FiberTile.value=this.realFiber;
     u._HosePattern.value=this.hosePattern();
   }

@@ -4,6 +4,7 @@ import type { HumanCharacterBundle } from '../human-toon-shader.ts';
 import { attachTransitionToHumanBundle, createTransitionUniforms } from './avatar-transition.ts';
 import { humanStageThemes } from './human-stage.ts';
 import { loadPrebakedParticleCloud, ParticleMorphLoader } from './particle-morph-loader.ts';
+import { resolveModelAssetUrl } from '../model-assets.ts';
 
 // Use each baked sample once. The larger lab view can still request extra points.
 const POINTS = 10_000;
@@ -38,7 +39,7 @@ export class HumanLoading {
     u.uTransProgress.value = 0;
     const generation = this.generation;
     // The GLB and optional silhouette load independently. A slow/missing cloud never blocks the mesh.
-    void loadPrebakedParticleCloud(id, `/human-models/clouds/${id}.pcloud`, POINTS).then(cloud => {
+    void loadPrebakedParticleCloud(id, resolveModelAssetUrl(`/human-models/clouds/${id}.pcloud`), POINTS).then(cloud => {
       if (cloud && generation === this.generation && this.active && this.particles.currentPhase !== 'coalesce') {
         this.particles.setTargetProxyCloud(cloud);
       }
@@ -48,6 +49,15 @@ export class HumanLoading {
 
   progress(event: ProgressEvent): void {
     if (event.total > 0) this.particles.setProgress(0.04 + 0.86 * event.loaded / event.total);
+  }
+
+  /**
+   * Make sure a bundle's toon/outline materials carry the transition shader hooks.
+   * Used when a cached bundle is shown without running the particle morph, so the next
+   * morph that uses it as the outgoing model can still dissolve it.
+   */
+  prepare(bundle: HumanCharacterBundle): void {
+    attachTransitionToHumanBundle(bundle, this.uniforms);
   }
 
   attach(bundle: HumanCharacterBundle): void {

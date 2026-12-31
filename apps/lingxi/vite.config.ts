@@ -8,28 +8,30 @@ import { copyVoicePack } from "../../scripts/copy-voice-pack.mjs";
 const host = process.env.TAURI_DEV_HOST;
 const resolve = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-// public/ is dev-only (publicDir: false on build), so the human companion GLBs need their
-// own explicit copy step - same idea as the realistic cat assets and voice pack below.
+// public/ is dev-only (publicDir: false on build), so the human companion GLBs and kitten coat
+// thumbnails need their own explicit copy step - same idea as the voice pack below.
 //
-// The human models are third-party character data (see ASSETS-LICENSE.md): they never ship in a
-// normal/release build. Local private builds that need them opt in explicitly:
-//   LINGXI_INCLUDE_THIRD_PARTY=1 npm run build
-const includeThirdParty = process.env.LINGXI_INCLUDE_THIRD_PARTY === "1";
+// Bundle all models by default so distributed builds include every cat and humanoid companion.
+// Set LINGXI_INCLUDE_THIRD_PARTY=0 to build a slim installer that downloads humanoid models
+// automatically from https://lingxi.vyagent.com/models/ on first launch.
+const includeThirdParty = process.env.LINGXI_INCLUDE_THIRD_PARTY !== "0";
+// Keep humanoid companion UI enabled even for slim builds so post-install auto-sync unlocks
+// every companion seamlessly. Set LINGXI_DISABLE_HUMAN_MODELS=1 to hide humanoid UI entirely.
+const enableHumanModelsUi = process.env.LINGXI_DISABLE_HUMAN_MODELS !== "1";
 
 async function copyHumanModels(dist: string): Promise<void> {
   if (!includeThirdParty) {
-    console.log("[human-models] skipped: third-party models are local-only (set LINGXI_INCLUDE_THIRD_PARTY=1 to bundle them)");
+    console.log("[human-models] skipped (LINGXI_INCLUDE_THIRD_PARTY=0)");
     return;
   }
   const fs = await import("node:fs");
   const source = resolve("public/human-models");
   if (!fs.existsSync(source)) {
-    console.warn("[human-models] LINGXI_INCLUDE_THIRD_PARTY=1 but public/human-models is missing; skipped");
+    console.warn("[human-models] public/human-models is missing; run `node scripts/prepare-human-models.mjs` first");
     return;
   }
   const destination = resolve("dist/human-models");
   fs.mkdirSync(destination, { recursive: true });
-  fs.copyFileSync(resolve("src/silk/LICENSE.txt"), destination + "/SilkAndShade-LICENSE.txt");
   for (const name of fs.readdirSync(source)) {
     if (name.endsWith(".glb") || name.endsWith(".png") || name.endsWith(".webp")) {
       fs.copyFileSync(`${source}/${name}`, `${destination}/${name}`);
@@ -66,7 +68,7 @@ async function copyKittenCoats(dist: string): Promise<void> {
 // https://vite.dev/config/
 export default defineConfig(async ({ command }) => ({
   // Local look-dev files in public/ must never enter a release bundle.
-  define: { 'import.meta.env.LINGXI_PRIVATE_MODELS': JSON.stringify(command === 'serve' || includeThirdParty) },
+  define: { 'import.meta.env.LINGXI_PRIVATE_MODELS': JSON.stringify(command === 'serve' || enableHumanModelsUi) },
   publicDir: command === "build" ? false : "public",
   plugins: [
     // @ts-expect-error local Node-only preview plugin

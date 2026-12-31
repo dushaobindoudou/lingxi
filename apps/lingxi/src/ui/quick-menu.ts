@@ -73,19 +73,19 @@ function ensureStyles() {
       width: 224px;
       padding: 10px;
       border-radius: 20px;
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(247, 250, 255, 0.86) 62%, rgba(255, 255, 255, 0.90));
-      border: 1px solid rgba(255, 255, 255, 0.72);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.96), rgba(244, 248, 255, 0.92) 62%, rgba(255, 255, 255, 0.95));
+      border: 1px solid rgba(15, 23, 42, 0.16);
       box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.94),
-        inset 1px 0 0 rgba(255, 255, 255, 0.44),
-        inset -1px 0 0 rgba(255, 255, 255, 0.24),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.48),
-        0 0 0 0.5px rgba(18, 24, 38, 0.10),
-        0 14px 36px rgba(22, 26, 41, 0.18),
-        0 2px 6px rgba(22, 26, 41, 0.08);
+        inset 0 1px 0 rgba(255, 255, 255, 0.96),
+        inset 1px 0 0 rgba(255, 255, 255, 0.50),
+        inset -1px 0 0 rgba(255, 255, 255, 0.28),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.52),
+        0 0 0 0.75px rgba(15, 23, 42, 0.14),
+        0 14px 36px rgba(15, 23, 42, 0.22),
+        0 2px 6px rgba(15, 23, 42, 0.12);
       backdrop-filter: blur(32px) saturate(185%);
       -webkit-backdrop-filter: blur(32px) saturate(185%);
-      color: #141a24;
+      color: #0e1420;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
       pointer-events: auto;
       user-select: none;
@@ -118,7 +118,7 @@ function ensureStyles() {
       padding: 2px 6px 8px;
       font-size: 12px;
       font-weight: 600;
-      color: rgba(20, 26, 36, 0.62);
+      color: rgba(14, 20, 32, 0.82);
     }
     .lx-qm[data-appearance="dark"] .lx-qm-head {
       color: rgba(214, 226, 244, 0.72);
@@ -133,11 +133,11 @@ function ensureStyles() {
       align-items: center;
       gap: 6px;
       padding: 8px 9px;
-      border: 0.75px solid rgba(255, 255, 255, 0.46);
+      border: 0.75px solid rgba(15, 23, 42, 0.12);
       border-radius: 12px;
-      background: rgba(255, 255, 255, 0.54);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 2px rgba(22, 26, 41, 0.06);
-      color: #141a24;
+      background: rgba(240, 244, 251, 0.84);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), 0 1px 2px rgba(15, 23, 42, 0.08);
+      color: #0e1420;
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
@@ -151,8 +151,8 @@ function ensureStyles() {
       color: rgba(244, 248, 255, 0.94);
     }
     .lx-qm-btn:hover {
-      background: rgba(255, 255, 255, 0.80);
-      border-color: rgba(255, 255, 255, 0.72);
+      background: rgba(228, 236, 248, 0.96);
+      border-color: rgba(15, 23, 42, 0.22);
       transform: translateY(-1px);
     }
     .lx-qm[data-appearance="dark"] .lx-qm-btn:hover {
@@ -197,7 +197,7 @@ function ensureStyles() {
       width: 15px;
       height: 15px;
       flex-shrink: 0;
-      color: rgba(20, 26, 36, 0.62);
+      color: rgba(14, 20, 32, 0.78);
     }
     .lx-qm[data-appearance="dark"] .lx-qm-ico {
       color: rgba(214, 226, 244, 0.78);

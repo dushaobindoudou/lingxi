@@ -138,7 +138,7 @@ test('the hooks report turn start, a question, the answer and the real reply to 
     hook_event_name, model: 'seed', permission_mode: 'auto', runtime_type: 'cloud', ...fields,
   });
   try {
-    // 1. UserPromptSubmit -> running with the user's first line as the bubble's name
+    // 1. UserPromptSubmit -> running with workspace dir as label (never forwarding raw user prompt)
     let result = await hook('UserPromptSubmit', { prompt: '@灵犀 帮我查一下发布状态\n第二行细节' });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, '', 'hooks must keep stdout empty');
@@ -148,7 +148,8 @@ test('the hooks report turn start, a question, the answer and the real reply to 
         origin: events[0].origin, taskId: events[0].taskId, session: events[0].session, summary: events[0].summary },
       { state: 'running', kind: 'chat', provider: 'doubao', agent: 'doubao', origin: 'hook',
         taskId: '38450804149383170', session: '38450804149383170', summary: '新一轮对话开始' });
-    assert.equal(events[0].label, '帮我查一下发布状态');
+    assert.equal(events[0].label, 'new-chat');
+    assert.ok(!JSON.stringify(events[0]).includes('帮我查一下发布状态'), 'hooks must never forward raw user prompt text');
     assert.equal(read(join(state, 'active-conversation')), '38450804149383170');
     assert.ok(existsSync(join(state, 'plugin-hooks')), 'hooks must leave the mark the fallback watcher looks for');
     assert.equal(agents.length, 1, 'doubao identity registered once per app instance');
