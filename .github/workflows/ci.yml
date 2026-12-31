@@ -80,14 +80,18 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - name: Show the toolchain actually in use
         run: rustc --version && cargo --version
-      # tauri-build does not need frontendDist for tests. Hook integration tests below need Node.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Cargo invokes tauri-build directly, without Tauri CLI's beforeBuildCommand.
+      # Stage the same verified model pack as the release workflow before cargo test.
+      - name: Prepare verified kitten model pack
+        run: node scripts/prepare-kitten-pack-assets.mjs
+      # tauri-build does not need frontendDist for tests.
       - name: Rust tests
         working-directory: apps/lingxi/src-tauri
         run: cargo test
       # Deduplication uses Apple's plutil. Linux exercises the portable hooks; these two
       # integration tests must run on macOS, where that system API actually exists.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
       - name: macOS hook deduplication
         run: node --test --test-name-pattern='one-click|一键接入|partial Claude settings' integrations/test/claude-plugin.test.mjs
