@@ -10,12 +10,13 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { FIXED_LINES } from '../apps/lingxi/src/data/voice-lines.ts';
 import { speakableText, voiceKey, VOICE_DELIVERY } from '../apps/lingxi/src/voice.ts';
 
 const run = promisify(execFile);
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'apps/lingxi/public/voice');
 const manifest = join(root, 'apps/lingxi/src/data/voice-pack.json');
 const edgeTts = process.env.EDGE_TTS ?? [join(homedir(), '.local/bin/edge-tts'), '/opt/homebrew/bin/edge-tts', '/usr/local/bin/edge-tts'].find(existsSync);

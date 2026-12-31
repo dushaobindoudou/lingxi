@@ -3,8 +3,9 @@
 // listed recording that is missing fails the build rather than shipping a cat that falls back to the slow voice.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const app = new URL('../apps/lingxi/', import.meta.url).pathname;
+const app = fileURLToPath(new URL('../apps/lingxi/', import.meta.url));
 
 export function copyVoicePack(dist) {
   const pack = JSON.parse(readFileSync(join(app, 'src/data/voice-pack.json'), 'utf8'));
