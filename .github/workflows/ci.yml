@@ -40,8 +40,12 @@ jobs:
         working-directory: apps/lingxi
         run: npm ci --ignore-scripts
 
-      - name: Prepare verified production cat assets
-        run: node scripts/prepare-realcat-assets.mjs
+      - name: Prepare verified production cat and companion assets
+        run: |
+          node scripts/prepare-realcat-assets.mjs
+          # The release check requires the lightweight prebaked clouds that ship
+          # with both slim and full builds. Reuse the release workflow’s verified sync.
+          node scripts/prepare-human-models.mjs
 
       # Run as separate steps rather than through `npm run validate`, so a red run names
       # which gate failed in the job summary instead of "validate".
